@@ -19,6 +19,14 @@ import type {
 } from './types/studio';
 import { AudioStudioEngine, extractWaveformPeaks } from './utils/audioAnalysis';
 import {
+  clearAllProjectMedia,
+  deleteAllMediaForProject,
+  deleteProjectMediaSlot,
+  loadProjectMedia,
+  saveProjectMedia,
+  type MediaSlot,
+} from './utils/mediaStorage';
+import {
   createDefaultTracks,
   createNewProject,
   getActiveProjectId,
@@ -57,6 +65,7 @@ export default function App() {
   }
   const audioEngine = audioEngineRef.current;
 
+  const hydratedBlobUrlsRef = useRef<string[]>([]);
   const [hasAudioBuffer, setHasAudioBuffer] = useState(false);
   const [isPlaying, setIsPlaying] = useState(false);
   const [currentAbsoluteTime, setCurrentAbsoluteTime] = useState(0);
@@ -67,6 +76,17 @@ export default function App() {
     channelTitle: null,
     channelId: null,
   });
+
+  const revokeHydratedUrls = useCallback(() => {
+    for (const url of hydratedBlobUrlsRef.current) {
+      try {
+        URL.revokeObjectURL(url);
+      } catch {
+        // ignore
+      }
+    }
+    hydratedBlobUrlsRef.current = [];
+  }, []);
 
   // Sync activeId if initial was empty
   useEffect(() => {
@@ -84,6 +104,91 @@ export default function App() {
       setActiveProjectId(resolvedActiveProject.id);
     }
   }, [projects, resolvedActiveProject, settings.autoSaveLocal]);
+
+  // Hydrate saved IndexedDB media (audio, logo, background image/video) for the active project on boot or project switch
+  const activeProjId = resolvedActiveProject?.id;
+  useEffect(() => {
+    if (!activeProjId) return;
+    let cancelled = false;
+
+    const hydrateMedia = async () => {
+      revokeHydratedUrls();
+
+      const [savedAudio, savedLogo, savedBgImg, savedBgVid] = await Promise.all([
+        loadProjectMedia(activeProjId, 'audio'),
+        loadProjectMedia(activeProjId, 'logo'),
+        loadProjectMedia(activeProjId, 'bgImage'),
+        loadProjectMedia(activeProjId, 'bgVideo'),
+      ]);
+      if (cancelled) return;
+
+      if (savedAudio) {
+        try {
+          const audioFile = new File([savedAudio.blob], savedAudio.fileName, {
+            type: savedAudio.mimeType || 'audio/mpeg',
+          });
+          const buffer = await audioEngine.loadFile(audioFile);
+          if (cancelled) return;
+
+          setHasAudioBuffer(true);
+          setIsPlaying(false);
+
+          setProjects((prevList) =>
+            prevList.map((proj) => {
+              if (proj.id !== activeProjId) return proj;
+              const trimStart = proj.audioMeta
+                ? Math.max(0, Math.min(proj.audioMeta.trimStart, buffer.duration - 0.25))
+                : 0;
+              const trimEnd = proj.audioMeta
+                ? Math.max(trimStart + 0.25, Math.min(proj.audioMeta.trimEnd, buffer.duration))
+                : buffer.duration;
+              const vol = proj.audioMeta?.volume ?? 0.9;
+              const audioEnabled = proj.tracks.find((t) => t.id === 'audio')?.enabled ?? true;
+              audioEngine.setTrimBounds(trimStart, trimEnd);
+              audioEngine.setVolume(audioEnabled ? vol : 0);
+              setCurrentAbsoluteTime(trimStart);
+              return proj;
+            }),
+          );
+        } catch {
+          // Ignore corrupt/unplayable cached audio gracefully
+        }
+      }
+
+      if (savedLogo || savedBgImg || savedBgVid) {
+        const logoUrl = savedLogo ? URL.createObjectURL(savedLogo.blob) : null;
+        const bgImgUrl = savedBgImg ? URL.createObjectURL(savedBgImg.blob) : null;
+        const bgVidUrl = savedBgVid ? URL.createObjectURL(savedBgVid.blob) : null;
+        if (logoUrl) hydratedBlobUrlsRef.current.push(logoUrl);
+        if (bgImgUrl) hydratedBlobUrlsRef.current.push(bgImgUrl);
+        if (bgVidUrl) hydratedBlobUrlsRef.current.push(bgVidUrl);
+
+        setProjects((prevList) =>
+          prevList.map((proj) => {
+            if (proj.id !== activeProjId) return proj;
+            return {
+              ...proj,
+              logo: logoUrl
+                ? { ...proj.logo, dataUrl: logoUrl, fileName: savedLogo?.fileName ?? proj.logo.fileName }
+                : proj.logo,
+              background: {
+                ...proj.background,
+                imageUrl: bgImgUrl ?? proj.background.imageUrl,
+                imageName: savedBgImg?.fileName ?? proj.background.imageName,
+                videoUrl: bgVidUrl ?? proj.background.videoUrl,
+                videoName: savedBgVid?.fileName ?? proj.background.videoName,
+              },
+            };
+          }),
+        );
+      }
+    };
+
+    void hydrateMedia();
+    return () => {
+      cancelled = true;
+    };
+  }, [activeProjId, audioEngine, revokeHydratedUrls]);
 
   // Wire audio engine ended callback & timer polling while playing
   useEffect(() => {
@@ -105,12 +210,21 @@ export default function App() {
     return () => cancelAnimationFrame(rafId);
   }, [isPlaying, audioEngine]);
 
+  // Keep live audio engine volume synced with Audio Track visibility toggle
+  const audioTrackEnabled =
+    resolvedActiveProject.tracks.find((t) => t.id === 'audio')?.enabled ?? true;
+  const activeVolume = resolvedActiveProject.audioMeta?.volume ?? 0.9;
+  useEffect(() => {
+    audioEngine.setVolume(audioTrackEnabled ? activeVolume : 0);
+  }, [audioEngine, audioTrackEnabled, activeVolume]);
+
   // Dispose audio engine & object URLs on unmount
   useEffect(() => {
     return () => {
       audioEngine.dispose();
+      revokeHydratedUrls();
     };
-  }, [audioEngine]);
+  }, [audioEngine, revokeHydratedUrls]);
 
   const updateActiveProject = useCallback(
     (updater: (prev: StudioProject) => StudioProject) => {
@@ -125,6 +239,18 @@ export default function App() {
     [resolvedActiveProject.id],
   );
 
+  const handleSaveMediaFile = useCallback(
+    (slot: MediaSlot, file: File | null) => {
+      const pid = resolvedActiveProject.id;
+      if (!file) {
+        void deleteProjectMediaSlot(pid, slot);
+      } else {
+        void saveProjectMedia(pid, slot, file, file.name);
+      }
+    },
+    [resolvedActiveProject.id],
+  );
+
   const handleUploadAudio = async (file: File) => {
     const buffer = await audioEngine.loadFile(file);
     const channelData = buffer.getChannelData(0);
@@ -132,10 +258,15 @@ export default function App() {
     const duration = buffer.duration;
 
     audioEngine.setTrimBounds(0, duration);
-    audioEngine.setVolume(resolvedActiveProject.audioMeta?.volume ?? 0.9);
+    const baseVol = resolvedActiveProject.audioMeta?.volume ?? 0.9;
+    audioEngine.setVolume(audioTrackEnabled ? baseVol : 0);
     setHasAudioBuffer(true);
     setIsPlaying(false);
     setCurrentAbsoluteTime(0);
+
+    if (settings.autoSaveLocal) {
+      void saveProjectMedia(resolvedActiveProject.id, 'audio', file, file.name);
+    }
 
     updateActiveProject((p) => ({
       ...p,
@@ -160,6 +291,7 @@ export default function App() {
     setHasAudioBuffer(false);
     setIsPlaying(false);
     setCurrentAbsoluteTime(0);
+    void deleteProjectMediaSlot(resolvedActiveProject.id, 'audio');
     updateActiveProject((p) => ({
       ...p,
       audioMeta: null,
@@ -204,23 +336,39 @@ export default function App() {
     }
   };
 
-  const handleUpdateTrim = (trimStart: number, trimEnd: number) => {
+  const handleUpdateTrim = (rawStart: number, rawEnd: number) => {
+    const maxDur = resolvedActiveProject.audioMeta?.duration ?? rawEnd;
+    const trimEnd = Math.max(0.5, Math.min(maxDur, rawEnd));
+    const trimStart = Math.max(0, Math.min(trimEnd - 0.5, rawStart));
     audioEngine.setTrimBounds(trimStart, trimEnd);
-    const trimmedDur = Math.max(1, trimEnd - trimStart);
-    updateActiveProject((p) => ({
-      ...p,
-      audioMeta: p.audioMeta ? { ...p.audioMeta, trimStart, trimEnd } : null,
-      tracks: p.tracks.map((t) => ({
-        ...t,
-        startTime: Math.min(t.startTime, Math.max(0, trimmedDur - 0.5)),
-        endTime: Math.min(trimmedDur, Math.max(0.5, t.endTime === (p.audioMeta ? p.audioMeta.trimEnd - p.audioMeta.trimStart : 180) ? trimmedDur : t.endTime)),
-      })),
-    }));
+    const trimmedDur = Math.max(0.5, Math.round((trimEnd - trimStart) * 10) / 10);
+
+    updateActiveProject((p) => {
+      const prevTrimmedRounded = p.audioMeta
+        ? Math.round((p.audioMeta.trimEnd - p.audioMeta.trimStart) * 10) / 10
+        : 180;
+      return {
+        ...p,
+        audioMeta: p.audioMeta ? { ...p.audioMeta, trimStart, trimEnd } : null,
+        tracks: p.tracks.map((t) => {
+          const syncedToEnd = Math.abs(t.endTime - prevTrimmedRounded) < 0.15;
+          const nextStart = Math.min(t.startTime, Math.max(0, trimmedDur - 0.5));
+          const nextEnd = syncedToEnd
+            ? trimmedDur
+            : Math.min(trimmedDur, Math.max(nextStart + 0.5, t.endTime));
+          return {
+            ...t,
+            startTime: nextStart,
+            endTime: nextEnd,
+          };
+        }),
+      };
+    });
     setCurrentAbsoluteTime((cur) => Math.max(trimStart, Math.min(trimEnd, cur)));
   };
 
   const handleUpdateVolume = (volume: number) => {
-    audioEngine.setVolume(volume);
+    audioEngine.setVolume(audioTrackEnabled ? volume : 0);
     updateActiveProject((p) => ({
       ...p,
       audioMeta: p.audioMeta ? { ...p.audioMeta, volume } : null,
@@ -228,6 +376,9 @@ export default function App() {
   };
 
   const handleApplyTemplate = (template: VideoTemplate) => {
+    if (template.background.mode === 'image') {
+      void deleteProjectMediaSlot(resolvedActiveProject.id, 'bgImage');
+    }
     updateActiveProject((p) => ({
       ...p,
       activeTemplateId: template.id,
@@ -274,9 +425,14 @@ export default function App() {
 
   const handleDeleteProject = (id: string) => {
     if (projects.length <= 1) return;
+    void deleteAllMediaForProject(id);
     setProjects((prev) => {
       const next = prev.filter((p) => p.id !== id);
       if (id === activeId && next[0]) {
+        audioEngine.clear();
+        setHasAudioBuffer(false);
+        setIsPlaying(false);
+        setCurrentAbsoluteTime(0);
         setActiveId(next[0].id);
       }
       return next;
@@ -349,6 +505,11 @@ export default function App() {
               onUpdateTrim={handleUpdateTrim}
               onUpdateVolume={handleUpdateVolume}
               onUpdateProject={updateActiveProject}
+              onSaveMediaFile={(slot, file) => {
+                if (settings.autoSaveLocal || !file) {
+                  handleSaveMediaFile(slot, file);
+                }
+              }}
               onApplyTemplate={handleApplyTemplate}
               onExportComplete={(res) => {
                 if (lastExportedVideo?.url && lastExportedVideo.url !== res.url) {
@@ -410,6 +571,12 @@ export default function App() {
                 saveSettingsToStorage(next);
               }}
               onClearLocalProjects={() => {
+                audioEngine.clear();
+                setHasAudioBuffer(false);
+                setIsPlaying(false);
+                setCurrentAbsoluteTime(0);
+                revokeHydratedUrls();
+                void clearAllProjectMedia();
                 const fresh = createNewProject('Studio Session 1');
                 setProjects([fresh]);
                 setActiveId(fresh.id);

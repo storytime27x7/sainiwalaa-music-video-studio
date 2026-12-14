@@ -103,6 +103,23 @@ export function ExportPanel({
     setFps(project.fps);
   }, [project.fps]);
 
+  useEffect(() => {
+    if (abortRef.current) {
+      abortRef.current.abort();
+      abortRef.current = null;
+    }
+    setResult(null);
+    setErrorMsg(null);
+    setDownloadedOnce(false);
+    setLiveElapsed(0);
+    setProgress({
+      phase: 'idle',
+      percent: 0,
+      message: 'Ready to render MP4 in browser.',
+      elapsedSeconds: 0,
+    });
+  }, [project.id]);
+
   const isRunning =
     progress.phase === 'preparing-audio' ||
     progress.phase === 'preparing-visuals' ||
@@ -141,10 +158,7 @@ export function ExportPanel({
     setErrorMsg(null);
     setDownloadedOnce(false);
     setLiveElapsed(0);
-    if (result?.url) {
-      URL.revokeObjectURL(result.url);
-      setResult(null);
-    }
+    setResult(null);
 
     const controller = new AbortController();
     abortRef.current = controller;
@@ -470,7 +484,10 @@ export function ExportPanel({
 
       {/* 6-Stage Progress Panel */}
       {progress.phase !== 'idle' && (
-        <div className="p-4 rounded-xl bg-[#080C17] border border-white/[0.08] space-y-3.5">
+        <div
+          aria-live="polite"
+          className="p-4 rounded-xl bg-[#080C17] border border-white/[0.08] space-y-3.5"
+        >
           <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
             <span className="flex items-center gap-2 font-medium text-slate-100">
               {isRunning && <Loader2 className="h-4 w-4 text-amber-400 animate-spin" />}

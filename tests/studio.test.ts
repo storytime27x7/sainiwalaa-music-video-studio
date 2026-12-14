@@ -21,11 +21,17 @@ import {
   extractWaveformPeaks,
 } from '../src/utils/audioAnalysis.ts';
 import {
+  createDefaultTracks,
   createNewProject,
   exportProjectToJson,
   importProjectFromJson,
 } from '../src/utils/projectStorage.ts';
-import { buildExportPlan, isFfmpegCached, validateMp4Bytes } from '../src/utils/videoExporter.ts';
+import {
+  buildExportPlan,
+  isFfmpegCached,
+  validateMp4Bytes,
+  validatePlayableMp4Bytes,
+} from '../src/utils/videoExporter.ts';
 import { canUseStaticBackgroundCache } from '../src/utils/canvasRenderer.ts';
 import { sanitizeYouTubeMetadata } from '../src/utils/youtubeUploader.ts';
 
@@ -104,15 +110,22 @@ test('audioAnalysis: extracts waveform peaks, computes FFT energy, and encodes v
   assert.ok(wav.byteLength > 44);
 });
 
-test('projectStorage: exports and imports project JSON safely without blob URLs', () => {
+test('projectStorage: exports and imports project JSON safely without blob URLs or oversized inline data', () => {
   const project = createNewProject('Test Song');
   project.background.videoUrl = 'blob:https://example.com/123';
+  project.logo.dataUrl = `data:image/png;base64,${'A'.repeat(70000)}`;
   const json = exportProjectToJson(project);
   const imported = importProjectFromJson(json);
 
   assert.equal(imported.name, 'Test Song');
   assert.equal(imported.background.videoUrl, null);
+  assert.equal(imported.logo.dataUrl, null);
   assert.equal(imported.audioMeta, null);
+
+  const shortTracks = createDefaultTracks(2.5);
+  assert.equal(shortTracks.length, 7);
+  assert.equal(shortTracks[0].endTime, 2.5);
+
   assert.throws(() => importProjectFromJson('{bad json'));
 });
 
@@ -127,6 +140,13 @@ test('videoExporter: validates MP4 ftyp header, export plans, and background cac
   const badMp4 = new Uint8Array(64);
   assert.equal(validateMp4Bytes(badMp4).valid, false);
   assert.equal(validateMp4Bytes(new Uint8Array(8)).valid, false);
+  assert.equal(validatePlayableMp4Bytes(validMp4).valid, false);
+
+  const playableMp4 = new Uint8Array(64);
+  playableMp4.set(validMp4.slice(0, 8), 0);
+  playableMp4.set([109, 111, 111, 118], 16); // 'moov'
+  playableMp4.set([109, 100, 97, 116], 32); // 'mdat'
+  assert.equal(validatePlayableMp4Bytes(playableMp4).valid, true);
 
   const hdPlan = buildExportPlan('landscape', 30, 60, '1080p', 'high');
   assert.equal(hdPlan.width, 1920);

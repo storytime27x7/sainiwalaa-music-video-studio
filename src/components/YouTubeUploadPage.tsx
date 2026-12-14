@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
   CheckCircle2,
@@ -72,6 +72,23 @@ export function YouTubeUploadPage({
   const [uploadStage, setUploadStage] = useState('');
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [uploadResult, setUploadResult] = useState<YouTubeUploadResult | null>(null);
+
+  useEffect(() => {
+    setTitle(
+      project.textOverlay.title
+        ? `${project.textOverlay.title}${project.textOverlay.artist ? ` - ${project.textOverlay.artist}` : ''}`
+        : project.name,
+    );
+    setDescription(
+      `${project.textOverlay.title || project.name}\nArtist: ${project.textOverlay.artist || 'Independent'}\nCreated with SAINIWALAA Music Video Studio.`,
+    );
+  }, [project.id, project.name, project.textOverlay.title, project.textOverlay.artist]);
+
+  useEffect(() => {
+    if (lastExportedVideo) {
+      setUseExportedVideo(true);
+    }
+  }, [lastExportedVideo]);
 
   const mp4InputRef = useRef<HTMLInputElement>(null);
   const thumbInputRef = useRef<HTMLInputElement>(null);

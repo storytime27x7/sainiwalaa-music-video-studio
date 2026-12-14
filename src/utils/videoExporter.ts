@@ -64,6 +64,20 @@ export function isFfmpegCached(): boolean {
   return sharedFfmpegLoaded && sharedFfmpeg !== null;
 }
 
+function containsAsciiBox(bytes: Uint8Array, boxName: string): boolean {
+  const limit = bytes.byteLength - 4;
+  const b0 = boxName.charCodeAt(0);
+  const b1 = boxName.charCodeAt(1);
+  const b2 = boxName.charCodeAt(2);
+  const b3 = boxName.charCodeAt(3);
+  for (let i = 0; i <= limit; i++) {
+    if (bytes[i] === b0 && bytes[i + 1] === b1 && bytes[i + 2] === b2 && bytes[i + 3] === b3) {
+      return true;
+    }
+  }
+  return false;
+}
+
 export function validateMp4Bytes(bytes: Uint8Array): { valid: boolean; reason?: string } {
   if (!bytes || bytes.byteLength < 32) {
     return { valid: false, reason: 'Generated MP4 output is empty or truncated.' };
@@ -71,6 +85,18 @@ export function validateMp4Bytes(bytes: Uint8Array): { valid: boolean; reason?: 
   const ftyp = String.fromCharCode(bytes[4], bytes[5], bytes[6], bytes[7]) === 'ftyp';
   if (!ftyp) {
     return { valid: false, reason: 'Output file failed MP4 ISO BMFF (ftyp) header validation.' };
+  }
+  return { valid: true };
+}
+
+export function validatePlayableMp4Bytes(bytes: Uint8Array): { valid: boolean; reason?: string } {
+  const base = validateMp4Bytes(bytes);
+  if (!base.valid) return base;
+  if (!containsAsciiBox(bytes, 'moov') || !containsAsciiBox(bytes, 'mdat')) {
+    return {
+      valid: false,
+      reason: 'Generated MP4 is missing required video/audio container atoms (moov/mdat).',
+    };
   }
   return { valid: true };
 }
@@ -152,8 +178,13 @@ function seekVideoTo(video: HTMLVideoElement, timeSec: number): Promise<void> {
 }
 
 function checkCodecAndCanvasSupport(): void {
-  if (typeof document === 'undefined' || typeof WebAssembly === 'undefined') {
-    throw new Error('This browser does not support WebAssembly or HTML5 Canvas rendering.');
+  if (
+    typeof document === 'undefined' ||
+    typeof WebAssembly === 'undefined' ||
+    typeof Blob === 'undefined' ||
+    typeof URL?.createObjectURL !== 'function'
+  ) {
+    throw new Error('This browser does not support WebAssembly, Blob URLs, or HTML5 Canvas rendering required for MP4 export.');
   }
   const testCanvas = document.createElement('canvas');
   if (!testCanvas.getContext('2d')) {
@@ -307,7 +338,9 @@ export async function exportProjectToMp4(options: ExportOptions): Promise<Export
   });
   checkAbort();
 
-  const wavBytes = encodeAudioBufferToWav(audioBuffer, trimStart, trimEnd, volume);
+  const audioTrack = project.tracks.find((t) => t.id === 'audio');
+  const effectiveVolume = audioTrack && !audioTrack.enabled ? 0 : volume;
+  const wavBytes = encodeAudioBufferToWav(audioBuffer, trimStart, trimEnd, effectiveVolume);
 
   // Stage 2: Preparing visuals & reusable FFmpeg instance
   onProgress({
@@ -528,7 +561,7 @@ export async function exportProjectToMp4(options: ExportOptions): Promise<Export
     createdFiles.push('output.mp4');
     const mp4Bytes = rawOut instanceof Uint8Array ? rawOut : new Uint8Array();
 
-    const validation = validateMp4Bytes(mp4Bytes);
+    const validation = validatePlayableMp4Bytes(mp4Bytes);
     if (!validation.valid) {
       throw new Error(validation.reason || 'Generated MP4 failed validation.');
     }

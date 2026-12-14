@@ -10,7 +10,7 @@ const SETTINGS_KEY = 'sainiwalaa_studio_settings_v1';
 const ACTIVE_PROJECT_KEY = 'sainiwalaa_studio_active_project_v1';
 
 export function createDefaultTracks(duration = 180): TimelineTrack[] {
-  const end = Math.max(10, Math.round(duration * 10) / 10);
+  const end = Math.max(0.5, Math.round(duration * 10) / 10);
   return [
     { id: 'audio', label: 'Audio Track', enabled: true, startTime: 0, endTime: end, color: '#F59E0B' },
     { id: 'background', label: 'Background', enabled: true, startTime: 0, endTime: end, color: '#38BDF8' },
@@ -112,27 +112,35 @@ export function getDefaultSettings(): StudioSettings {
   };
 }
 
+const MAX_INLINE_DATA_URL_CHARS = 65536;
+
+function sanitizePersistedUrl(url: string | null): string | null {
+  if (!url) return null;
+  if (url.startsWith('blob:')) return null;
+  // Large uploaded images/logos are stored in IndexedDB instead of localStorage
+  if (url.startsWith('data:') && url.length > MAX_INLINE_DATA_URL_CHARS) return null;
+  return url;
+}
+
 function stripTransientFields(project: StudioProject): StudioProject {
-  // Never store blob: object URLs or oversized audio waveform binaries unnecessarily;
-  // Keep lightweight project JSON and exclude any video blob URLs.
+  // Never store blob: object URLs or large media binaries in localStorage;
+  // IndexedDB handles audio, video, and high-res image persistence separately.
   const cleanBg = {
     ...project.background,
-    videoUrl:
-      project.background.videoUrl && !project.background.videoUrl.startsWith('blob:')
-        ? project.background.videoUrl
-        : null,
-    imageUrl:
-      project.background.imageUrl && !project.background.imageUrl.startsWith('blob:')
-        ? project.background.imageUrl
-        : project.background.imageUrl?.startsWith('blob:')
-          ? null
-          : project.background.imageUrl,
+    videoUrl: sanitizePersistedUrl(project.background.videoUrl),
+    imageUrl: sanitizePersistedUrl(project.background.imageUrl),
+  };
+
+  const cleanLogo = {
+    ...project.logo,
+    dataUrl: sanitizePersistedUrl(project.logo.dataUrl),
   };
 
   return {
     ...project,
     name: sanitizeText(project.name, 80) || 'Untitled Music Video',
     background: cleanBg,
+    logo: cleanLogo,
     textOverlay: {
       ...project.textOverlay,
       title: sanitizeText(project.textOverlay.title, 120),

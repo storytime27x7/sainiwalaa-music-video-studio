@@ -99,10 +99,10 @@ export function SettingsPage({
             />
             <div>
               <span className="text-sm font-medium text-white block">
-                Auto-Save Project Settings to Browser LocalStorage
+                Auto-Save Projects Locally (LocalStorage + IndexedDB)
               </span>
               <span className="text-xs text-slate-400">
-                Saves visualizers, lyrics, and timeline positions locally. Audio files, videos, and OAuth tokens are never stored.
+                Saves visualizers, lyrics, and timeline metadata in LocalStorage and large audio, image, and video blobs in browser IndexedDB. OAuth tokens are never stored. Clearing browser site data removes local projects.
               </span>
             </div>
           </label>

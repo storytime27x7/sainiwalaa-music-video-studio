@@ -40,6 +40,8 @@ import {
   validateVideoBgFile,
 } from '../utils/security';
 
+import type { MediaSlot } from '../utils/mediaStorage';
+
 export type DesignSection = 'background' | 'logo' | 'visualizer' | 'lyrics' | 'effects';
 
 interface VideoDesignerPanelProps {
@@ -49,6 +51,7 @@ interface VideoDesignerPanelProps {
   onChangeSection?: (section: DesignSection) => void;
   onApplyTemplate?: (template: VideoTemplate) => void;
   onUpdateProject: (updater: (prev: StudioProject) => StudioProject) => void;
+  onSaveMediaFile?: (slot: MediaSlot, file: File | null) => void;
 }
 
 const VISUALIZERS: Array<{ id: VisualizerType; label: string }> = [
@@ -78,6 +81,7 @@ export function VideoDesignerPanel({
   onChangeSection,
   onApplyTemplate,
   onUpdateProject,
+  onSaveMediaFile,
 }: VideoDesignerPanelProps) {
   const [internalSection, setInternalSection] = useState<DesignSection>('background');
   const section = activeSection ?? internalSection;
@@ -109,6 +113,7 @@ export function VideoDesignerPanel({
       setMediaError(check.error || 'Invalid logo file.');
       return;
     }
+    onSaveMediaFile?.('logo', file);
     const reader = new FileReader();
     reader.onload = () => {
       if (typeof reader.result === 'string') {
@@ -129,6 +134,7 @@ export function VideoDesignerPanel({
       setMediaError(check.error || 'Invalid background photo.');
       return;
     }
+    onSaveMediaFile?.('bgImage', file);
     const reader = new FileReader();
     reader.onload = () => {
       if (typeof reader.result === 'string') {
@@ -154,6 +160,7 @@ export function VideoDesignerPanel({
       setMediaError(check.error || 'Invalid background video.');
       return;
     }
+    onSaveMediaFile?.('bgVideo', file);
     const prevUrl = project.background.videoUrl;
     if (prevUrl && prevUrl.startsWith('blob:')) {
       URL.revokeObjectURL(prevUrl);
@@ -615,12 +622,13 @@ export function VideoDesignerPanel({
               {project.logo.dataUrl && (
                 <button
                   type="button"
-                  onClick={() =>
+                  onClick={() => {
+                    onSaveMediaFile?.('logo', null);
                     onUpdateProject((p) => ({
                       ...p,
                       logo: { ...p.logo, dataUrl: null, fileName: null },
-                    }))
-                  }
+                    }));
+                  }}
                   className="text-xs text-rose-300 hover:text-rose-200"
                 >
                   Remove Logo

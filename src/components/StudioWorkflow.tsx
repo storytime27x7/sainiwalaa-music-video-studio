@@ -16,6 +16,7 @@ import type {
   VideoTemplate,
 } from '../types/studio';
 import type { AudioStudioEngine } from '../utils/audioAnalysis';
+import type { MediaSlot } from '../utils/mediaStorage';
 import { sanitizeText } from '../utils/security';
 import { AudioEditorPanel } from './AudioEditorPanel';
 import { ExportPanel } from './ExportPanel';
@@ -43,6 +44,7 @@ interface StudioWorkflowProps {
   onUpdateTrim: (start: number, end: number) => void;
   onUpdateVolume: (vol: number) => void;
   onUpdateProject: (updater: (prev: StudioProject) => StudioProject) => void;
+  onSaveMediaFile?: (slot: MediaSlot, file: File | null) => void;
   onApplyTemplate: (template: VideoTemplate) => void;
   onExportComplete: (res: ExportedVideoResult) => void;
   onSendToYouTube: (res: ExportedVideoResult) => void;
@@ -78,6 +80,7 @@ export function StudioWorkflow({
   onUpdateTrim,
   onUpdateVolume,
   onUpdateProject,
+  onSaveMediaFile,
   onApplyTemplate,
   onExportComplete,
   onSendToYouTube,
@@ -193,6 +196,7 @@ export function StudioWorkflow({
                 onChangeSection={setDesignSection}
                 onApplyTemplate={onApplyTemplate}
                 onUpdateProject={onUpdateProject}
+                onSaveMediaFile={onSaveMediaFile}
               />
             </div>
           </div>

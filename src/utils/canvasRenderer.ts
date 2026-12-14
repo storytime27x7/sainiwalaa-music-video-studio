@@ -109,6 +109,32 @@ function getTrackFadeAlpha(tracks: TimelineTrack[], id: TrackId, timeSec: number
   return Math.min(inAlpha, outAlpha);
 }
 
+function drawRoundedRect(
+  ctx: CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  radii: number | number[],
+): void {
+  if (typeof ctx.roundRect === 'function') {
+    ctx.roundRect(x, y, w, h, radii);
+    return;
+  }
+  const r = Array.isArray(radii) ? radii[0] : radii;
+  const safeR = Math.max(0, Math.min(r, w / 2, h / 2));
+  ctx.moveTo(x + safeR, y);
+  ctx.lineTo(x + w - safeR, y);
+  ctx.quadraticCurveTo(x + w, y, x + w, y + safeR);
+  ctx.lineTo(x + w, y + h - safeR);
+  ctx.quadraticCurveTo(x + w, y + h, x + w - safeR, y + h);
+  ctx.lineTo(x + safeR, y + h);
+  ctx.quadraticCurveTo(x, y + h, x, y + h - safeR);
+  ctx.lineTo(x, y + safeR);
+  ctx.quadraticCurveTo(x, y, x + safeR, y);
+  ctx.closePath();
+}
+
 function drawCoverImageOrVideo(
   ctx: CanvasRenderingContext2D,
   media: HTMLImageElement | HTMLVideoElement,
@@ -379,7 +405,7 @@ export function renderStudioFrame(
         const y = centerY - barH;
         const radius = Math.min(barW / 2, 4 * scaleRef);
         ctx.beginPath();
-        ctx.roundRect(x, y, barW, barH, [radius, radius, 2, 2]);
+        drawRoundedRect(ctx, x, y, barW, barH, [radius, radius, 2, 2]);
         ctx.fill();
       }
     } else if (visualizer.type === 'waveform') {
@@ -671,7 +697,7 @@ export function renderStudioFrame(
 
       ctx.fillStyle = 'rgba(7, 11, 20, 0.68)';
       ctx.beginPath();
-      ctx.roundRect((width - boxW) / 2, lyricY - boxH / 2, boxW, boxH, 10 * scaleRef);
+      drawRoundedRect(ctx, (width - boxW) / 2, lyricY - boxH / 2, boxW, boxH, 10 * scaleRef);
       ctx.fill();
 
       ctx.fillStyle = '#FFFFFF';

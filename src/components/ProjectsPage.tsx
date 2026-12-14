@@ -1,5 +1,6 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
+  Database,
   Download,
   Edit3,
   FolderOpen,
@@ -8,8 +9,9 @@ import {
   Upload,
 } from 'lucide-react';
 import { FORMAT_SPECS, type StudioProject } from '../types/studio';
+import { getBrowserStorageEstimate } from '../utils/mediaStorage';
 import { exportProjectToJson, importProjectFromJson } from '../utils/projectStorage';
-import { FILE_LIMITS, sanitizeText } from '../utils/security';
+import { FILE_LIMITS, formatBytes, sanitizeText } from '../utils/security';
 
 interface ProjectsPageProps {
   projects: StudioProject[];
@@ -35,6 +37,11 @@ export function ProjectsPage({
   const [draftName, setDraftName] = useState('');
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [storageInfo, setStorageInfo] = useState<{ usageBytes: number; quotaBytes: number } | null>(null);
+
+  useEffect(() => {
+    void getBrowserStorageEstimate().then(setStorageInfo);
+  }, [projects.length]);
 
   const handleDownloadJson = (project: StudioProject) => {
     const json = exportProjectToJson(project);
@@ -222,6 +229,24 @@ export function ProjectsPage({
             </div>
           );
         })}
+      </div>
+
+      {/* Browser Storage & Recovery Info */}
+      <div className="p-4 rounded-xl bg-[#080C17] border border-white/[0.08] flex flex-wrap items-start justify-between gap-4 text-xs text-slate-400">
+        <div className="flex items-start gap-2.5 max-w-2xl">
+          <Database className="h-4 w-4 text-amber-400 shrink-0 mt-0.5" />
+          <div className="space-y-1">
+            <p className="font-medium text-slate-200">Browser-Local Storage & Limitations</p>
+            <p className="leading-relaxed">
+              Project settings stay in <code className="text-slate-300">localStorage</code> while large uploaded MP3/WAV audio, logos, and background media are cached in <code className="text-slate-300">IndexedDB</code> on this device so projects can recover after page refresh. Private/incognito sessions or clearing browser site data will erase cached media, and JSON exports store settings only (re-upload audio if moving between devices).
+            </p>
+          </div>
+        </div>
+        {storageInfo && storageInfo.quotaBytes > 0 && (
+          <div className="font-mono tabular-nums text-[11px] text-slate-300 shrink-0">
+            Browser Quota Used: {formatBytes(storageInfo.usageBytes)} / {formatBytes(storageInfo.quotaBytes)}
+          </div>
+        )}
       </div>
     </div>
   );

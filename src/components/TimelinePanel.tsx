@@ -105,9 +105,9 @@ export function TimelinePanel({
                 </button>
               </div>
 
-              <div className="relative h-9 rounded-lg bg-[#070B14] border border-white/[0.06] flex items-center px-2 gap-2">
+              <div className="rounded-lg bg-[#070B14] border border-white/[0.06] flex flex-wrap sm:flex-nowrap items-center px-2 py-1.5 gap-2">
                 {/* Visual span bar */}
-                <div className="relative flex-1 h-5 rounded bg-white/[0.03] overflow-hidden">
+                <div className="relative flex-1 min-w-[120px] h-5 rounded bg-white/[0.03] overflow-hidden">
                   <div
                     style={{
                       left: `${leftPct}%`,
@@ -125,7 +125,7 @@ export function TimelinePanel({
                 </div>
 
                 {/* Numeric Start / End Timing Controls */}
-                <div className="hidden md:flex items-center gap-1 text-[10px] font-mono tabular-nums shrink-0">
+                <div className="flex items-center gap-1 text-[10px] font-mono tabular-nums shrink-0">
                   <input
                     type="number"
                     min={0}
