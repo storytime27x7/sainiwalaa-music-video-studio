@@ -1,0 +1,6 @@
+{
+  "name": "SAINIWALAA Music Video Studio",
+  "description": "Browser-based music video production studio with audio trimming, audio-reactive visualizers, multi-track timeline, SRT captions, FFmpeg.wasm MP4 export, and optional YouTube upload.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,0 +1,431 @@
+export interface AudioAnalysisFrame {
+  frequencyData: Uint8Array;
+  timeDomainData: Uint8Array;
+  rms: number;
+  bass: number;
+  mid: number;
+  treble: number;
+}
+
+/**
+ * Downsamples an AudioBuffer into normalized peak amplitudes (0..1) for waveform rendering.
+ */
+export function extractWaveformPeaks(
+  channelData: Float32Array,
+  bucketCount = 240,
+): number[] {
+  if (channelData.length === 0 || bucketCount <= 0) return [];
+  const blockSize = Math.max(1, Math.floor(channelData.length / bucketCount));
+  const peaks: number[] = new Array(bucketCount).fill(0);
+
+  let globalMax = 0.0001;
+  for (let i = 0; i < bucketCount; i++) {
+    const start = i * blockSize;
+    const end = Math.min(channelData.length, start + blockSize);
+    let maxVal = 0;
+    const step = Math.max(1, Math.floor((end - start) / 64));
+    for (let j = start; j < end; j += step) {
+      const abs = Math.abs(channelData[j]);
+      if (abs > maxVal) maxVal = abs;
+    }
+    peaks[i] = maxVal;
+    if (maxVal > globalMax) globalMax = maxVal;
+  }
+
+  return peaks.map((p) => Number((p / globalMax).toFixed(4)));
+}
+
+/**
+ * Fast Radix-2 Cooley-Tukey FFT over real PCM window for deterministic offline rendering.
+ * Ensures exported MP4 visualizers match the audio frame-for-frame.
+ */
+export function computeDeterministicAudioFrame(
+  leftChannel: Float32Array,
+  rightChannel: Float32Array | null,
+  sampleRate: number,
+  timeSeconds: number,
+  fftSize = 256,
+): AudioAnalysisFrame {
+  const binCount = fftSize / 2;
+  const frequencyData = new Uint8Array(binCount);
+  const timeDomainData = new Uint8Array(binCount);
+
+  const centerSample = Math.floor(timeSeconds * sampleRate);
+  const startSample = centerSample - fftSize / 2;
+
+  const real = new Float64Array(fftSize);
+  const imag = new Float64Array(fftSize);
+
+  let sumSq = 0;
+  for (let i = 0; i < fftSize; i++) {
+    const idx = startSample + i;
+    let sample = 0;
+    if (idx >= 0 && idx < leftChannel.length) {
+      sample = rightChannel ? (leftChannel[idx] + rightChannel[idx]) * 0.5 : leftChannel[idx];
+    }
+    sumSq += sample * sample;
+    // Hann window
+    const win = 0.5 * (1 - Math.cos((2 * Math.PI * i) / (fftSize - 1)));
+    real[i] = sample * win;
+
+    if (i < binCount) {
+      const idx2 = startSample + i * 2;
+      let tdSample = 0;
+      if (idx2 >= 0 && idx2 < leftChannel.length) {
+        tdSample = rightChannel
+          ? (leftChannel[idx2] + rightChannel[idx2]) * 0.5
+          : leftChannel[idx2];
+      }
+      timeDomainData[i] = Math.max(0, Math.min(255, Math.round((tdSample * 0.5 + 0.5) * 255)));
+    }
+  }
+
+  // Bit-reversal permutation
+  let j = 0;
+  for (let i = 0; i < fftSize; i++) {
+    if (i < j) {
+      const tr = real[i];
+      real[i] = real[j];
+      real[j] = tr;
+    }
+    let m = fftSize >> 1;
+    while (m >= 1 && j >= m) {
+      j -= m;
+      m >>= 1;
+    }
+    j += m;
+  }
+
+  // Butterfly stages
+  for (let size = 2; size <= fftSize; size <<= 1) {
+    const half = size >> 1;
+    const step = (-2 * Math.PI) / size;
+    for (let i = 0; i < fftSize; i += size) {
+      for (let k = 0; k < half; k++) {
+        const angle = step * k;
+        const wr = Math.cos(angle);
+        const wi = Math.sin(angle);
+        const idx1 = i + k;
+        const idx2 = idx1 + half;
+        const tr = wr * real[idx2] - wi * imag[idx2];
+        const ti = wr * imag[idx2] + wi * real[idx2];
+        real[idx2] = real[idx1] - tr;
+        imag[idx2] = imag[idx1] - ti;
+        real[idx1] += tr;
+        imag[idx1] += ti;
+      }
+    }
+  }
+
+  let bassSum = 0;
+  let midSum = 0;
+  let trebleSum = 0;
+  const bassEnd = Math.max(2, Math.floor(binCount * 0.12));
+  const midEnd = Math.max(bassEnd + 2, Math.floor(binCount * 0.45));
+
+  for (let i = 0; i < binCount; i++) {
+    const mag = Math.sqrt(real[i] * real[i] + imag[i] * imag[i]) / (fftSize * 0.25);
+    // Log-compressed dB-like mapping similar to Web Audio AnalyserNode
+    const db = 20 * Math.log10(Math.max(1e-5, mag));
+    const norm = Math.max(0, Math.min(1, (db + 68) / 62));
+    const byteVal = Math.round(norm * 255);
+    frequencyData[i] = byteVal;
+
+    if (i < bassEnd) bassSum += norm;
+    else if (i < midEnd) midSum += norm;
+    else trebleSum += norm;
+  }
+
+  const rms = Math.min(1, Math.sqrt(sumSq / fftSize) * 2.2);
+  return {
+    frequencyData,
+    timeDomainData,
+    rms,
+    bass: bassSum / bassEnd,
+    mid: midSum / (midEnd - bassEnd),
+    treble: trebleSum / Math.max(1, binCount - midEnd),
+  };
+}
+
+/**
+ * Encodes a trimmed AudioBuffer slice into a 16-bit PCM WAV Blob in memory.
+ */
+export function encodeAudioBufferToWav(
+  audioBuffer: AudioBuffer,
+  trimStartSec: number,
+  trimEndSec: number,
+  volume = 1,
+): Uint8Array {
+  const sampleRate = audioBuffer.sampleRate;
+  const numChannels = Math.min(2, audioBuffer.numberOfChannels);
+  const startSample = Math.max(0, Math.floor(trimStartSec * sampleRate));
+  const endSample = Math.min(audioBuffer.length, Math.floor(trimEndSec * sampleRate));
+  const frameCount = Math.max(1, endSample - startSample);
+
+  const bytesPerSample = 2;
+  const dataByteLength = frameCount * numChannels * bytesPerSample;
+  const buffer = new ArrayBuffer(44 + dataByteLength);
+  const view = new DataView(buffer);
+
+  const writeStr = (offset: number, str: string) => {
+    for (let i = 0; i < str.length; i++) {
+      view.setUint8(offset + i, str.charCodeAt(i));
+    }
+  };
+
+  writeStr(0, 'RIFF');
+  view.setUint32(4, 36 + dataByteLength, true);
+  writeStr(8, 'WAVE');
+  writeStr(12, 'fmt ');
+  view.setUint32(16, 16, true); // PCM chunk size
+  view.setUint16(20, 1, true); // Linear PCM
+  view.setUint16(22, numChannels, true);
+  view.setUint32(24, sampleRate, true);
+  view.setUint32(28, sampleRate * numChannels * bytesPerSample, true);
+  view.setUint16(32, numChannels * bytesPerSample, true);
+  view.setUint16(34, 16, true);
+  writeStr(36, 'data');
+  view.setUint32(40, dataByteLength, true);
+
+  const channels: Float32Array[] = [];
+  for (let c = 0; c < numChannels; c++) {
+    channels.push(audioBuffer.getChannelData(c));
+  }
+
+  let offset = 44;
+  const safeVol = Math.max(0, Math.min(1.5, volume));
+  for (let i = 0; i < frameCount; i++) {
+    for (let c = 0; c < numChannels; c++) {
+      const raw = channels[c][startSample + i] * safeVol;
+      const clamped = Math.max(-1, Math.min(1, raw));
+      view.setInt16(offset, clamped < 0 ? clamped * 0x8000 : clamped * 0x7fff, true);
+      offset += 2;
+    }
+  }
+
+  return new Uint8Array(buffer);
+}
+
+/**
+ * Live Web Audio API engine managing playback, trimming bounds, volume, and AnalyserNode.
+ */
+export class AudioStudioEngine {
+  private ctx: AudioContext | null = null;
+  private analyser: AnalyserNode | null = null;
+  private gainNode: GainNode | null = null;
+  private source: AudioBufferSourceNode | null = null;
+  private audioBuffer: AudioBuffer | null = null;
+  private freqArray = new Uint8Array(128);
+  private timeArray = new Uint8Array(128);
+
+  private isPlayingState = false;
+  private startCtxTime = 0;
+  private offsetSeconds = 0; // absolute position in audioBuffer
+  private trimStart = 0;
+  private trimEnd = 0;
+  private volume = 0.9;
+  private onEndedCb: (() => void) | null = null;
+
+  private ensureContext(): AudioContext {
+    if (!this.ctx) {
+      const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+      this.ctx = new AudioCtx();
+      this.analyser = this.ctx.createAnalyser();
+      this.analyser.fftSize = 256;
+      this.analyser.smoothingTimeConstant = 0.78;
+      this.gainNode = this.ctx.createGain();
+      this.gainNode.gain.value = this.volume;
+      this.analyser.connect(this.gainNode);
+      this.gainNode.connect(this.ctx.destination);
+      this.freqArray = new Uint8Array(this.analyser.frequencyBinCount);
+      this.timeArray = new Uint8Array(this.analyser.frequencyBinCount);
+    }
+    return this.ctx;
+  }
+
+  async loadFile(file: File): Promise<AudioBuffer> {
+    this.stop();
+    const ctx = this.ensureContext();
+    const arrayBuffer = await file.arrayBuffer();
+    const decoded = await ctx.decodeAudioData(arrayBuffer);
+    this.audioBuffer = decoded;
+    this.trimStart = 0;
+    this.trimEnd = decoded.duration;
+    this.offsetSeconds = 0;
+    return decoded;
+  }
+
+  getBuffer(): AudioBuffer | null {
+    return this.audioBuffer;
+  }
+
+  setTrimBounds(start: number, end: number) {
+    this.trimStart = Math.max(0, start);
+    this.trimEnd = Math.max(this.trimStart + 0.25, end);
+    if (this.offsetSeconds < this.trimStart || this.offsetSeconds > this.trimEnd) {
+      this.offsetSeconds = this.trimStart;
+    }
+  }
+
+  setVolume(vol: number) {
+    this.volume = Math.max(0, Math.min(1.5, vol));
+    if (this.gainNode && this.ctx) {
+      this.gainNode.gain.setTargetAtTime(this.volume, this.ctx.currentTime, 0.02);
+    }
+  }
+
+  onEnded(cb: (() => void) | null) {
+    this.onEndedCb = cb;
+  }
+
+  async play(fromAbsoluteSec?: number) {
+    if (!this.audioBuffer) return;
+    const ctx = this.ensureContext();
+    if (ctx.state === 'suspended') {
+      await ctx.resume();
+    }
+
+    this.stopSourceOnly();
+
+    const startAt =
+      fromAbsoluteSec !== undefined
+        ? Math.max(this.trimStart, Math.min(this.trimEnd - 0.05, fromAbsoluteSec))
+        : Math.max(this.trimStart, Math.min(this.trimEnd - 0.05, this.offsetSeconds));
+
+    const playDuration = Math.max(0.05, this.trimEnd - startAt);
+    const src = ctx.createBufferSource();
+    src.buffer = this.audioBuffer;
+    src.connect(this.analyser!);
+
+    src.onended = () => {
+      if (this.source === src && this.isPlayingState) {
+        this.isPlayingState = false;
+        this.offsetSeconds = this.trimStart;
+        this.source = null;
+        this.onEndedCb?.();
+      }
+    };
+
+    this.source = src;
+    this.offsetSeconds = startAt;
+    this.startCtxTime = ctx.currentTime;
+    this.isPlayingState = true;
+    src.start(0, startAt, playDuration);
+  }
+
+  pause() {
+    if (!this.isPlayingState || !this.ctx) return;
+    this.offsetSeconds = this.getCurrentAbsoluteTime();
+    this.stopSourceOnly();
+    this.isPlayingState = false;
+  }
+
+  stop() {
+    this.stopSourceOnly();
+    this.isPlayingState = false;
+    this.offsetSeconds = this.trimStart;
+  }
+
+  seek(absoluteSec: number) {
+    const clamped = Math.max(this.trimStart, Math.min(this.trimEnd, absoluteSec));
+    this.offsetSeconds = clamped;
+    if (this.isPlayingState) {
+      void this.play(clamped);
+    }
+  }
+
+  private stopSourceOnly() {
+    if (this.source) {
+      try {
+        this.source.onended = null;
+        this.source.stop();
+        this.source.disconnect();
+      } catch {
+        // Ignore already stopped
+      }
+      this.source = null;
+    }
+  }
+
+  isPlaying(): boolean {
+    return this.isPlayingState;
+  }
+
+  getCurrentAbsoluteTime(): number {
+    if (!this.audioBuffer) return 0;
+    if (!this.isPlayingState || !this.ctx) return this.offsetSeconds;
+    const elapsed = this.ctx.currentTime - this.startCtxTime;
+    return Math.min(this.trimEnd, this.offsetSeconds + elapsed);
+  }
+
+  getLiveAnalysisFrame(): AudioAnalysisFrame {
+    if (this.analyser && this.isPlayingState) {
+      this.analyser.getByteFrequencyData(this.freqArray);
+      this.analyser.getByteTimeDomainData(this.timeArray);
+      const len = this.freqArray.length;
+      const bassEnd = Math.max(2, Math.floor(len * 0.12));
+      const midEnd = Math.max(bassEnd + 2, Math.floor(len * 0.45));
+      let bass = 0;
+      let mid = 0;
+      let treble = 0;
+      let rmsSum = 0;
+      for (let i = 0; i < len; i++) {
+        const n = this.freqArray[i] / 255;
+        if (i < bassEnd) bass += n;
+        else if (i < midEnd) mid += n;
+        else treble += n;
+        const td = (this.timeArray[i] - 128) / 128;
+        rmsSum += td * td;
+      }
+      return {
+        frequencyData: this.freqArray,
+        timeDomainData: this.timeArray,
+        rms: Math.min(1, Math.sqrt(rmsSum / len) * 2.2),
+        bass: bass / bassEnd,
+        mid: mid / (midEnd - bassEnd),
+        treble: treble / Math.max(1, len - midEnd),
+      };
+    }
+
+    // If paused & an audioBuffer is loaded, compute static frame at current cursor
+    if (this.audioBuffer) {
+      const left = this.audioBuffer.getChannelData(0);
+      const right =
+        this.audioBuffer.numberOfChannels > 1 ? this.audioBuffer.getChannelData(1) : null;
+      return computeDeterministicAudioFrame(
+        left,
+        right,
+        this.audioBuffer.sampleRate,
+        this.offsetSeconds,
+      );
+    }
+
+    // Idle silent frame
+    this.freqArray.fill(0);
+    this.timeArray.fill(128);
+    return {
+      frequencyData: this.freqArray,
+      timeDomainData: this.timeArray,
+      rms: 0,
+      bass: 0,
+      mid: 0,
+      treble: 0,
+    };
+  }
+
+  clear() {
+    this.stop();
+    this.audioBuffer = null;
+    this.trimStart = 0;
+    this.trimEnd = 0;
+    this.offsetSeconds = 0;
+  }
+
+  dispose() {
+    this.clear();
+    if (this.ctx) {
+      void this.ctx.close();
+      this.ctx = null;
+    }
+  }
+}

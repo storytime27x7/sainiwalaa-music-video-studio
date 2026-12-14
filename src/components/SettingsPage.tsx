@@ -1,0 +1,151 @@
+import { useState } from 'react';
+import { Check, Shield, Trash2 } from 'lucide-react';
+import { FORMAT_SPECS, type AspectFormat, type StudioSettings } from '../types/studio';
+
+interface SettingsPageProps {
+  settings: StudioSettings;
+  onSaveSettings: (next: StudioSettings) => void;
+  onClearLocalProjects: () => void;
+}
+
+export function SettingsPage({
+  settings,
+  onSaveSettings,
+  onClearLocalProjects,
+}: SettingsPageProps) {
+  const [draft, setDraft] = useState<StudioSettings>(settings);
+  const [savedNotice, setSavedNotice] = useState(false);
+
+  const handleSave = (e: React.FormEvent) => {
+    e.preventDefault();
+    onSaveSettings({
+      ...draft,
+      googleClientId: draft.googleClientId.trim(),
+    });
+    setSavedNotice(true);
+    setTimeout(() => setSavedNotice(false), 2500);
+  };
+
+  return (
+    <div className="p-5 sm:p-8 max-w-[880px] mx-auto space-y-6">
+      <div>
+        <h1 className="font-display text-2xl font-bold text-white">Studio Settings</h1>
+        <p className="text-sm text-slate-400 mt-1">
+          Configure default export preferences, browser memory mode, and optional Google OAuth Client ID.
+        </p>
+      </div>
+
+      <form
+        onSubmit={handleSave}
+        className="p-6 rounded-xl bg-[#0D1322] border border-white/[0.08] space-y-5"
+      >
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs">
+          <label className="space-y-1.5">
+            <span className="text-slate-300 font-medium block">Default Video Format</span>
+            <select
+              value={draft.defaultFormat}
+              onChange={(e) =>
+                setDraft((s) => ({ ...s, defaultFormat: e.target.value as AspectFormat }))
+              }
+              className="w-full px-3 py-2.5 rounded-lg bg-[#080C17] border border-white/[0.1] text-slate-100"
+            >
+              {(Object.keys(FORMAT_SPECS) as AspectFormat[]).map((key) => (
+                <option key={key} value={key}>
+                  {FORMAT_SPECS[key].label} ({FORMAT_SPECS[key].width}×{FORMAT_SPECS[key].height})
+                </option>
+              ))}
+            </select>
+          </label>
+
+          <label className="space-y-1.5">
+            <span className="text-slate-300 font-medium block">Default Frame Rate</span>
+            <select
+              value={draft.defaultFps}
+              onChange={(e) =>
+                setDraft((s) => ({ ...s, defaultFps: Number(e.target.value) as 24 | 30 }))
+              }
+              className="w-full px-3 py-2.5 rounded-lg bg-[#080C17] border border-white/[0.1] text-slate-100"
+            >
+              <option value={30}>30 FPS (Standard)</option>
+              <option value={24}>24 FPS (Cinematic / Faster Export)</option>
+            </select>
+          </label>
+        </div>
+
+        <div className="space-y-3 pt-2 border-t border-white/[0.08]">
+          <label className="flex items-start gap-3 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={draft.lowMemoryMode}
+              onChange={(e) => setDraft((s) => ({ ...s, lowMemoryMode: e.target.checked }))}
+              className="mt-1 accent-amber-400"
+            />
+            <div>
+              <span className="text-sm font-medium text-white block">
+                Enable Low-Memory Export Mode by Default
+              </span>
+              <span className="text-xs text-slate-400">
+                Caps browser MP4 export to 720p at 24 FPS to prevent out-of-memory errors on long tracks or 4 GB devices.
+              </span>
+            </div>
+          </label>
+
+          <label className="flex items-start gap-3 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={draft.autoSaveLocal}
+              onChange={(e) => setDraft((s) => ({ ...s, autoSaveLocal: e.target.checked }))}
+              className="mt-1 accent-amber-400"
+            />
+            <div>
+              <span className="text-sm font-medium text-white block">
+                Auto-Save Project Settings to Browser LocalStorage
+              </span>
+              <span className="text-xs text-slate-400">
+                Saves visualizers, lyrics, and timeline positions locally. Audio files, videos, and OAuth tokens are never stored.
+              </span>
+            </div>
+          </label>
+        </div>
+
+        <div className="pt-3 border-t border-white/[0.08] space-y-2">
+          <label className="block space-y-1.5 text-xs">
+            <span className="text-slate-300 font-medium block">
+              Google OAuth 2.0 Web Client ID (Optional, for YouTube Upload)
+            </span>
+            <input
+              type="text"
+              value={draft.googleClientId}
+              onChange={(e) => setDraft((s) => ({ ...s, googleClientId: e.target.value }))}
+              placeholder="1234567890-abcdef.apps.googleusercontent.com"
+              className="w-full px-3 py-2.5 rounded-lg bg-[#080C17] border border-white/[0.1] font-mono text-xs text-slate-100 focus:border-amber-400 focus:outline-none"
+            />
+          </label>
+          <p className="text-xs text-slate-400 flex items-center gap-1.5">
+            <Shield className="h-3.5 w-3.5 text-amber-400 shrink-0" />
+            Only a public Web Client ID is used with Google Identity Services. Never paste an OAuth Client Secret here.
+          </p>
+        </div>
+
+        <div className="flex items-center justify-between pt-2">
+          <button
+            type="button"
+            onClick={onClearLocalProjects}
+            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-medium text-rose-300 hover:bg-rose-500/10 border border-white/[0.08]"
+          >
+            <Trash2 className="h-3.5 w-3.5" />
+            Reset Local Projects
+          </button>
+
+          <button
+            type="submit"
+            className="inline-flex items-center gap-2 px-5 py-2.5 rounded-lg text-xs font-semibold bg-amber-400 text-slate-950 hover:bg-amber-300"
+          >
+            {savedNotice && <Check className="h-3.5 w-3.5" />}
+            {savedNotice ? 'Settings Saved' : 'Save Settings'}
+          </button>
+        </div>
+      </form>
+    </div>
+  );
+}

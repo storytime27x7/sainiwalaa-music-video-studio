@@ -1,0 +1,16 @@
+node_modules/
+build/
+dist/
+coverage/
+.DS_Store
+*.log
+.env*
+!.env.example
+
+# Never commit media exports or audio masters
+*.mp3
+*.wav
+*.wave
+*.mp4
+*.webm
+*.mov
