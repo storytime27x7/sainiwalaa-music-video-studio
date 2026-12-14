@@ -169,10 +169,26 @@ export interface StudioSettings {
   googleClientId: string;
 }
 
+export type ExportResolution = '720p' | '1080p';
+
+export type ExportQuality = 'standard' | 'high';
+
+export type ExportStage =
+  | 'idle'
+  | 'preparing-audio'
+  | 'preparing-visuals'
+  | 'rendering-video'
+  | 'encoding-mp4'
+  | 'finalizing'
+  | 'ready'
+  | 'error'
+  | 'cancelled';
+
 export interface ExportProgress {
-  phase: 'idle' | 'preparing' | 'loading-ffmpeg' | 'rendering' | 'encoding' | 'validating' | 'complete' | 'error' | 'cancelled';
+  phase: ExportStage;
   percent: number;
   message: string;
+  elapsedSeconds: number;
   currentFrame?: number;
   totalFrames?: number;
   estimatedSecondsRemaining?: number | null;
@@ -188,6 +204,7 @@ export interface ExportedVideoResult {
   duration: number;
   sizeBytes: number;
   codecValidated: boolean;
+  renderTimeSeconds: number;
 }
 
 export interface YouTubeAuthState {

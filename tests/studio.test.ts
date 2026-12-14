@@ -25,7 +25,8 @@ import {
   exportProjectToJson,
   importProjectFromJson,
 } from '../src/utils/projectStorage.ts';
-import { buildExportPlan, validateMp4Bytes } from '../src/utils/videoExporter.ts';
+import { buildExportPlan, isFfmpegCached, validateMp4Bytes } from '../src/utils/videoExporter.ts';
+import { canUseStaticBackgroundCache } from '../src/utils/canvasRenderer.ts';
 import { sanitizeYouTubeMetadata } from '../src/utils/youtubeUploader.ts';
 
 test('security: sanitizes HTML tags, control chars, and tags list', () => {
@@ -115,7 +116,7 @@ test('projectStorage: exports and imports project JSON safely without blob URLs'
   assert.throws(() => importProjectFromJson('{bad json'));
 });
 
-test('videoExporter: validates MP4 ftyp header and builds export plans', () => {
+test('videoExporter: validates MP4 ftyp header, export plans, and background cache eligibility', () => {
   const validMp4 = new Uint8Array(64);
   validMp4[4] = 'f'.charCodeAt(0);
   validMp4[5] = 't'.charCodeAt(0);
@@ -127,15 +128,34 @@ test('videoExporter: validates MP4 ftyp header and builds export plans', () => {
   assert.equal(validateMp4Bytes(badMp4).valid, false);
   assert.equal(validateMp4Bytes(new Uint8Array(8)).valid, false);
 
-  const hdPlan = buildExportPlan('landscape', 30, 60, false);
+  const hdPlan = buildExportPlan('landscape', 30, 60, '1080p', 'high');
   assert.equal(hdPlan.width, 1920);
   assert.equal(hdPlan.height, 1080);
+  assert.equal(hdPlan.fps, 30);
+  assert.equal(hdPlan.quality, 'high');
   assert.equal(hdPlan.totalFrames, 1800);
+
+  const p720Plan = buildExportPlan('landscape', 30, 60, '720p', 'standard');
+  assert.equal(p720Plan.width, 1280);
+  assert.equal(p720Plan.height, 720);
+  assert.equal(p720Plan.fps, 30);
 
   const lowMemPlan = buildExportPlan('shorts', 30, 60, true);
   assert.equal(lowMemPlan.width, 720);
   assert.equal(lowMemPlan.height, 1280);
   assert.equal(lowMemPlan.fps, 24);
+
+  assert.equal(isFfmpegCached(), false);
+
+  const staticProj = createNewProject('Cache Test');
+  staticProj.background.mode = 'solid';
+  staticProj.effects.movingBg = false;
+  staticProj.effects.smoothZoom = false;
+  staticProj.effects.gradientAnimation = false;
+  assert.equal(canUseStaticBackgroundCache(staticProj), true);
+
+  staticProj.effects.smoothZoom = true;
+  assert.equal(canUseStaticBackgroundCache(staticProj), false);
 });
 
 test('youtubeUploader: enforces title and defaults privacy to private', () => {

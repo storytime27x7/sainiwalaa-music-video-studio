@@ -1,23 +1,19 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { AudioEditorPanel } from './components/AudioEditorPanel';
 import { DashboardPage } from './components/DashboardPage';
 import { ExportModal } from './components/ExportModal';
 import { HelpPage } from './components/HelpPage';
-import { PreviewStage } from './components/PreviewStage';
 import { ProjectsPage } from './components/ProjectsPage';
 import { SettingsPage } from './components/SettingsPage';
 import { Sidebar } from './components/Sidebar';
+import { StudioWorkflow } from './components/StudioWorkflow';
 import { TemplatesPage } from './components/TemplatesPage';
-import { TimelinePanel } from './components/TimelinePanel';
 import { TopBar } from './components/TopBar';
-import { VideoDesignerPanel } from './components/VideoDesignerPanel';
 import { YouTubeUploadPage } from './components/YouTubeUploadPage';
 import type {
   ExportedVideoResult,
   PageId,
   StudioProject,
   StudioSettings,
-  TrackId,
   VideoTemplate,
   YouTubeAuthState,
 } from './types/studio';
@@ -32,7 +28,6 @@ import {
   saveSettingsToStorage,
   setActiveProjectId,
 } from './utils/projectStorage';
-import { sanitizeText } from './utils/security';
 
 export default function App() {
   const [settings, setSettings] = useState<StudioSettings>(() => loadSettingsFromStorage());
@@ -336,79 +331,36 @@ export default function App() {
           )}
 
           {activePage === 'studio' && (
-            <div className="p-4 sm:p-6 max-w-[1480px] mx-auto space-y-4">
-              <div className="grid grid-cols-1 xl:grid-cols-12 gap-4 items-start">
-                <div className="xl:col-span-7 space-y-4">
-                  <PreviewStage
-                    project={resolvedActiveProject}
-                    audioEngine={audioEngine}
-                    timelineTimeSec={timelineTimeSec}
-                    isPlaying={isPlaying}
-                    onChangeFormat={(format) =>
-                      updateActiveProject((p) => ({ ...p, format }))
-                    }
-                    onChangeFps={(fps) => updateActiveProject((p) => ({ ...p, fps }))}
-                    onRenameProject={(name) =>
-                      updateActiveProject((p) => ({
-                        ...p,
-                        name: sanitizeText(name, 80) || 'Untitled Music Video',
-                      }))
-                    }
-                  />
-
-                  <AudioEditorPanel
-                    audioMeta={resolvedActiveProject.audioMeta}
-                    currentAbsoluteTime={currentAbsoluteTime}
-                    isPlaying={isPlaying}
-                    onUploadAudio={handleUploadAudio}
-                    onRemoveAudio={handleRemoveAudio}
-                    onPlayPause={handlePlayPause}
-                    onStop={handleStop}
-                    onPreviewTrim={handlePreviewTrim}
-                    onSeek={handleSeekAbsolute}
-                    onUpdateTrim={handleUpdateTrim}
-                    onUpdateVolume={handleUpdateVolume}
-                  />
-                </div>
-
-                <div className="xl:col-span-5">
-                  <VideoDesignerPanel
-                    project={resolvedActiveProject}
-                    currentTimelineTime={timelineTimeSec}
-                    onUpdateProject={updateActiveProject}
-                  />
-                </div>
-              </div>
-
-              <TimelinePanel
-                tracks={resolvedActiveProject.tracks}
-                duration={trimmedDuration}
-                currentTime={timelineTimeSec}
-                onSeekTimeline={(relSec) => handleSeekAbsolute(trimStart + relSec)}
-                onToggleTrack={(trackId: TrackId) =>
-                  updateActiveProject((p) => ({
-                    ...p,
-                    tracks: p.tracks.map((t) =>
-                      t.id === trackId ? { ...t, enabled: !t.enabled } : t,
-                    ),
-                  }))
+            <StudioWorkflow
+              project={resolvedActiveProject}
+              audioEngine={audioEngine}
+              hasAudioBuffer={hasAudioBuffer}
+              currentAbsoluteTime={currentAbsoluteTime}
+              timelineTimeSec={timelineTimeSec}
+              trimmedDuration={trimmedDuration}
+              isPlaying={isPlaying}
+              defaultLowMemory={settings.lowMemoryMode}
+              onUploadAudio={handleUploadAudio}
+              onRemoveAudio={handleRemoveAudio}
+              onPlayPause={handlePlayPause}
+              onStop={handleStop}
+              onPreviewTrim={handlePreviewTrim}
+              onSeekAbsolute={handleSeekAbsolute}
+              onUpdateTrim={handleUpdateTrim}
+              onUpdateVolume={handleUpdateVolume}
+              onUpdateProject={updateActiveProject}
+              onApplyTemplate={handleApplyTemplate}
+              onExportComplete={(res) => {
+                if (lastExportedVideo?.url && lastExportedVideo.url !== res.url) {
+                  URL.revokeObjectURL(lastExportedVideo.url);
                 }
-                onUpdateTrackRange={(trackId: TrackId, startTime: number, endTime: number) =>
-                  updateActiveProject((p) => ({
-                    ...p,
-                    tracks: p.tracks.map((t) =>
-                      t.id === trackId
-                        ? {
-                            ...t,
-                            startTime: Math.max(0, startTime),
-                            endTime: Math.max(startTime + 0.5, endTime),
-                          }
-                        : t,
-                    ),
-                  }))
-                }
-              />
-            </div>
+                setLastExportedVideo(res);
+              }}
+              onSendToYouTube={(res) => {
+                setLastExportedVideo(res);
+                setActivePage('youtube');
+              }}
+            />
           )}
 
           {activePage === 'projects' && (
@@ -476,6 +428,8 @@ export default function App() {
         project={resolvedActiveProject}
         audioBuffer={audioEngine.getBuffer()}
         defaultLowMemory={settings.lowMemoryMode}
+        onChangeFormat={(format) => updateActiveProject((p) => ({ ...p, format }))}
+        onChangeFps={(fps) => updateActiveProject((p) => ({ ...p, fps }))}
         onExportComplete={(res) => {
           if (lastExportedVideo?.url && lastExportedVideo.url !== res.url) {
             URL.revokeObjectURL(lastExportedVideo.url);

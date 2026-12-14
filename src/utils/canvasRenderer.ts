@@ -10,6 +10,87 @@ export interface RenderResources {
   bgImage: HTMLImageElement | null;
   bgVideo: HTMLVideoElement | null;
   logoImage: HTMLImageElement | null;
+  cachedBgCanvas?: HTMLCanvasElement | OffscreenCanvas | null;
+}
+
+export function canUseStaticBackgroundCache(project: StudioProject): boolean {
+  const { background, effects, tracks } = project;
+  if (background.mode === 'video') return false;
+  const bgTrack = tracks.find((t) => t.id === 'background');
+  if (bgTrack && (bgTrack.startTime > 0 || bgTrack.endTime < 99999)) {
+    // Still safe when track spans entire duration, otherwise fall back to dynamic fade
+    if (bgTrack.startTime > 0) return false;
+  }
+  const fxEnabled = tracks.find((t) => t.id === 'effects')?.enabled ?? true;
+  if (fxEnabled && (effects.movingBg || effects.smoothZoom || (background.mode === 'gradient' && effects.gradientAnimation))) {
+    return false;
+  }
+  return true;
+}
+
+export function renderBackgroundLayerToCanvas(
+  ctx: CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D,
+  width: number,
+  height: number,
+  project: StudioProject,
+  bgImage: HTMLImageElement | null,
+): void {
+  const { background } = project;
+  ctx.fillStyle = '#070B14';
+  ctx.fillRect(0, 0, width, height);
+
+  if (background.mode === 'solid') {
+    ctx.fillStyle = background.color1 || '#070B14';
+    ctx.fillRect(0, 0, width, height);
+  } else if (background.mode === 'gradient') {
+    const rad = (background.gradientAngle * Math.PI) / 180;
+    const cx = width / 2;
+    const cy = height / 2;
+    const r = Math.hypot(width, height) / 2;
+    const grad = ctx.createLinearGradient(
+      cx - Math.cos(rad) * r,
+      cy - Math.sin(rad) * r,
+      cx + Math.cos(rad) * r,
+      cy + Math.sin(rad) * r,
+    );
+    grad.addColorStop(0, background.color1 || '#070B14');
+    grad.addColorStop(1, background.color2 || '#2A1806');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, width, height);
+  } else if (background.mode === 'image' && bgImage && bgImage.complete && bgImage.naturalWidth > 0) {
+    drawCoverImageOrVideo(
+      ctx as CanvasRenderingContext2D,
+      bgImage,
+      bgImage.naturalWidth,
+      bgImage.naturalHeight,
+      width,
+      height,
+      background.fit,
+      background.cropX,
+      background.cropY,
+      1,
+      0,
+      0,
+    );
+  } else {
+    const grad = ctx.createRadialGradient(
+      width * 0.5,
+      height * 0.4,
+      20,
+      width * 0.5,
+      height * 0.5,
+      Math.max(width, height) * 0.8,
+    );
+    grad.addColorStop(0, '#131D35');
+    grad.addColorStop(1, '#070B14');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, width, height);
+  }
+
+  if (background.dimOverlay > 0) {
+    ctx.fillStyle = `rgba(5, 8, 16, ${Math.min(0.88, Math.max(0, background.dimOverlay))})`;
+    ctx.fillRect(0, 0, width, height);
+  }
 }
 
 function isTrackActive(tracks: TimelineTrack[], id: TrackId, timeSec: number): boolean {
@@ -89,7 +170,7 @@ function drawCoverImageOrVideo(
 }
 
 export function renderStudioFrame(
-  ctx: CanvasRenderingContext2D,
+  ctx: CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D,
   width: number,
   height: number,
   project: StudioProject,
@@ -101,96 +182,101 @@ export function renderStudioFrame(
   const scaleRef = Math.min(width, height) / 1080;
   const bassBoost = effects.soundReactive ? 1 + analysis.bass * 0.35 * effects.intensity : 1;
 
-  // Base clear
-  ctx.clearRect(0, 0, width, height);
-  ctx.fillStyle = '#070B14';
-  ctx.fillRect(0, 0, width, height);
-
   // 1. Background Track
   if (isTrackActive(tracks, 'background', timeSec)) {
     const bgAlpha = getTrackFadeAlpha(tracks, 'background', timeSec);
-    ctx.save();
-    ctx.globalAlpha = bgAlpha;
-
-    const fxActive = isTrackActive(tracks, 'effects', timeSec);
-    const zoom =
-      fxActive && effects.smoothZoom
-        ? 1.03 + Math.sin(timeSec * 0.28) * 0.03 + (effects.soundReactive ? analysis.bass * 0.035 * effects.intensity : 0)
-        : 1;
-    const panX = fxActive && effects.movingBg ? Math.sin(timeSec * 0.35) * 18 * scaleRef : 0;
-    const panY = fxActive && effects.movingBg ? Math.cos(timeSec * 0.25) * 12 * scaleRef : 0;
-
-    if (background.mode === 'solid') {
-      ctx.fillStyle = background.color1 || '#070B14';
-      ctx.fillRect(0, 0, width, height);
-    } else if (background.mode === 'gradient') {
-      const animAngle =
-        fxActive && effects.gradientAnimation
-          ? background.gradientAngle + timeSec * 18
-          : background.gradientAngle;
-      const rad = (animAngle * Math.PI) / 180;
-      const cx = width / 2;
-      const cy = height / 2;
-      const r = Math.hypot(width, height) / 2;
-      const grad = ctx.createLinearGradient(
-        cx - Math.cos(rad) * r,
-        cy - Math.sin(rad) * r,
-        cx + Math.cos(rad) * r,
-        cy + Math.sin(rad) * r,
-      );
-      grad.addColorStop(0, background.color1 || '#070B14');
-      grad.addColorStop(1, background.color2 || '#2A1806');
-      ctx.fillStyle = grad;
-      ctx.fillRect(0, 0, width, height);
-    } else if (
-      background.mode === 'video' &&
-      resources.bgVideo &&
-      resources.bgVideo.readyState >= 2
-    ) {
-      drawCoverImageOrVideo(
-        ctx,
-        resources.bgVideo,
-        resources.bgVideo.videoWidth,
-        resources.bgVideo.videoHeight,
-        width,
-        height,
-        background.fit,
-        background.cropX,
-        background.cropY,
-        zoom,
-        panX,
-        panY,
-      );
-    } else if (background.mode === 'image' && resources.bgImage && resources.bgImage.complete && resources.bgImage.naturalWidth > 0) {
-      drawCoverImageOrVideo(
-        ctx,
-        resources.bgImage,
-        resources.bgImage.naturalWidth,
-        resources.bgImage.naturalHeight,
-        width,
-        height,
-        background.fit,
-        background.cropX,
-        background.cropY,
-        zoom,
-        panX,
-        panY,
-      );
+    if (resources.cachedBgCanvas && bgAlpha >= 0.99) {
+      ctx.drawImage(resources.cachedBgCanvas, 0, 0);
     } else {
-      // Fallback gradient if no image loaded
-      const grad = ctx.createRadialGradient(width * 0.5, height * 0.4, 20, width * 0.5, height * 0.5, Math.max(width, height) * 0.8);
-      grad.addColorStop(0, '#131D35');
-      grad.addColorStop(1, '#070B14');
-      ctx.fillStyle = grad;
+      ctx.fillStyle = '#070B14';
       ctx.fillRect(0, 0, width, height);
-    }
+      ctx.save();
+      ctx.globalAlpha = bgAlpha;
 
-    // Dim scrim for readability
-    if (background.dimOverlay > 0) {
-      ctx.fillStyle = `rgba(5, 8, 16, ${Math.min(0.88, Math.max(0, background.dimOverlay))})`;
-      ctx.fillRect(0, 0, width, height);
+      const fxActive = isTrackActive(tracks, 'effects', timeSec);
+      const zoom =
+        fxActive && effects.smoothZoom
+          ? 1.03 + Math.sin(timeSec * 0.28) * 0.03 + (effects.soundReactive ? analysis.bass * 0.035 * effects.intensity : 0)
+          : 1;
+      const panX = fxActive && effects.movingBg ? Math.sin(timeSec * 0.35) * 18 * scaleRef : 0;
+      const panY = fxActive && effects.movingBg ? Math.cos(timeSec * 0.25) * 12 * scaleRef : 0;
+
+      if (resources.cachedBgCanvas) {
+        ctx.drawImage(resources.cachedBgCanvas, 0, 0);
+      } else if (background.mode === 'solid') {
+        ctx.fillStyle = background.color1 || '#070B14';
+        ctx.fillRect(0, 0, width, height);
+      } else if (background.mode === 'gradient') {
+        const animAngle =
+          fxActive && effects.gradientAnimation
+            ? background.gradientAngle + timeSec * 18
+            : background.gradientAngle;
+        const rad = (animAngle * Math.PI) / 180;
+        const cx = width / 2;
+        const cy = height / 2;
+        const r = Math.hypot(width, height) / 2;
+        const grad = ctx.createLinearGradient(
+          cx - Math.cos(rad) * r,
+          cy - Math.sin(rad) * r,
+          cx + Math.cos(rad) * r,
+          cy + Math.sin(rad) * r,
+        );
+        grad.addColorStop(0, background.color1 || '#070B14');
+        grad.addColorStop(1, background.color2 || '#2A1806');
+        ctx.fillStyle = grad;
+        ctx.fillRect(0, 0, width, height);
+      } else if (
+        background.mode === 'video' &&
+        resources.bgVideo &&
+        resources.bgVideo.readyState >= 2
+      ) {
+        drawCoverImageOrVideo(
+          ctx as CanvasRenderingContext2D,
+          resources.bgVideo,
+          resources.bgVideo.videoWidth,
+          resources.bgVideo.videoHeight,
+          width,
+          height,
+          background.fit,
+          background.cropX,
+          background.cropY,
+          zoom,
+          panX,
+          panY,
+        );
+      } else if (background.mode === 'image' && resources.bgImage && resources.bgImage.complete && resources.bgImage.naturalWidth > 0) {
+        drawCoverImageOrVideo(
+          ctx as CanvasRenderingContext2D,
+          resources.bgImage,
+          resources.bgImage.naturalWidth,
+          resources.bgImage.naturalHeight,
+          width,
+          height,
+          background.fit,
+          background.cropX,
+          background.cropY,
+          zoom,
+          panX,
+          panY,
+        );
+      } else {
+        const grad = ctx.createRadialGradient(width * 0.5, height * 0.4, 20, width * 0.5, height * 0.5, Math.max(width, height) * 0.8);
+        grad.addColorStop(0, '#131D35');
+        grad.addColorStop(1, '#070B14');
+        ctx.fillStyle = grad;
+        ctx.fillRect(0, 0, width, height);
+      }
+
+      // Dim scrim for readability (skip if already baked into cachedBgCanvas)
+      if (!resources.cachedBgCanvas && background.dimOverlay > 0) {
+        ctx.fillStyle = `rgba(5, 8, 16, ${Math.min(0.88, Math.max(0, background.dimOverlay))})`;
+        ctx.fillRect(0, 0, width, height);
+      }
+      ctx.restore();
     }
-    ctx.restore();
+  } else {
+    ctx.fillStyle = '#070B14';
+    ctx.fillRect(0, 0, width, height);
   }
 
   // 2. Effects Track (Light Rays & Particles behind visualizer)

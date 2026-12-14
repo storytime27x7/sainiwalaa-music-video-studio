@@ -1,15 +1,19 @@
 import { useRef, useState } from 'react';
 import {
+  Award,
+  ChevronDown,
+  ChevronUp,
   FileText,
   Image as ImageIcon,
-  Layers,
+  LayoutTemplate,
   Plus,
+  SlidersHorizontal,
   Sparkles,
   Trash2,
-  Type,
   Upload,
   Waves,
 } from 'lucide-react';
+import { STUDIO_TEMPLATES } from '../data/templates';
 import type {
   BackgroundFit,
   BackgroundMode,
@@ -19,13 +23,14 @@ import type {
   StudioProject,
   TextAnimation,
   TextPosition,
+  VideoTemplate,
   VisualizerType,
 } from '../types/studio';
 import {
+  formatTime,
   parseLrcOrTimedLyrics,
   parseSrtContent,
   serializeToSrt,
-  formatTime,
 } from '../utils/srt';
 import {
   FILE_LIMITS,
@@ -35,13 +40,16 @@ import {
   validateVideoBgFile,
 } from '../utils/security';
 
+export type DesignSection = 'background' | 'logo' | 'visualizer' | 'lyrics' | 'effects';
+
 interface VideoDesignerPanelProps {
   project: StudioProject;
   currentTimelineTime: number;
+  activeSection?: DesignSection;
+  onChangeSection?: (section: DesignSection) => void;
+  onApplyTemplate?: (template: VideoTemplate) => void;
   onUpdateProject: (updater: (prev: StudioProject) => StudioProject) => void;
 }
-
-type DesignerTab = 'visuals' | 'media' | 'text' | 'lyrics';
 
 const VISUALIZERS: Array<{ id: VisualizerType; label: string }> = [
   { id: 'equalizer', label: 'Equalizer Bars' },
@@ -66,9 +74,24 @@ const EFFECT_TOGGLES: Array<{ key: keyof Omit<EffectsConfig, 'intensity'>; label
 export function VideoDesignerPanel({
   project,
   currentTimelineTime,
+  activeSection,
+  onChangeSection,
+  onApplyTemplate,
   onUpdateProject,
 }: VideoDesignerPanelProps) {
-  const [tab, setTab] = useState<DesignerTab>('visuals');
+  const [internalSection, setInternalSection] = useState<DesignSection>('background');
+  const section = activeSection ?? internalSection;
+  const setSection = (next: DesignSection) => {
+    setInternalSection(next);
+    onChangeSection?.(next);
+  };
+
+  const [showBgAdvanced, setShowBgAdvanced] = useState(false);
+  const [showVisAdvanced, setShowVisAdvanced] = useState(false);
+  const [showLyricsAdvanced, setShowLyricsAdvanced] = useState(false);
+  const [showEffectsAdvanced, setShowEffectsAdvanced] = useState(false);
+  const [showTemplatesDrawer, setShowTemplatesDrawer] = useState(false);
+
   const [mediaError, setMediaError] = useState<string | null>(null);
   const [srtStatus, setSrtStatus] = useState<string | null>(null);
   const [newLyricText, setNewLyricText] = useState('');
@@ -196,44 +219,515 @@ export function VideoDesignerPanel({
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
 
+  const applyEffectPreset = (preset: 'minimal' | 'balanced' | 'dynamic') => {
+    onUpdateProject((p) => {
+      if (preset === 'minimal') {
+        return {
+          ...p,
+          effects: {
+            glow: false,
+            particles: false,
+            lightRays: false,
+            musicBars: false,
+            movingBg: false,
+            smoothZoom: false,
+            gradientAnimation: false,
+            soundReactive: false,
+            intensity: 0.4,
+          },
+        };
+      }
+      if (preset === 'balanced') {
+        return {
+          ...p,
+          effects: {
+            glow: true,
+            particles: false,
+            lightRays: false,
+            musicBars: false,
+            movingBg: false,
+            smoothZoom: true,
+            gradientAnimation: false,
+            soundReactive: true,
+            intensity: 0.75,
+          },
+        };
+      }
+      return {
+        ...p,
+        effects: {
+          glow: true,
+          particles: true,
+          lightRays: true,
+          musicBars: true,
+          movingBg: true,
+          smoothZoom: true,
+          gradientAnimation: true,
+          soundReactive: true,
+          intensity: 1.0,
+        },
+      };
+    });
+  };
+
+  const applyTemplateInline = (tpl: VideoTemplate) => {
+    if (onApplyTemplate) {
+      onApplyTemplate(tpl);
+      return;
+    }
+    onUpdateProject((p) => ({
+      ...p,
+      activeTemplateId: tpl.id,
+      visualizer: { ...tpl.visualizer },
+      effects: { ...tpl.effects },
+      background: { ...p.background, ...tpl.background },
+      textOverlay: { ...p.textOverlay, ...tpl.textStyle },
+    }));
+  };
+
+  const sections: Array<{ id: DesignSection; code: string; label: string; icon: typeof ImageIcon }> = [
+    { id: 'background', code: 'A', label: 'Background', icon: ImageIcon },
+    { id: 'logo', code: 'B', label: 'Brand Logo', icon: Award },
+    { id: 'visualizer', code: 'C', label: 'Visualizer', icon: Waves },
+    { id: 'lyrics', code: 'D', label: 'Lyrics & Title', icon: FileText },
+    { id: 'effects', code: 'E', label: 'Effects', icon: Sparkles },
+  ];
+
   return (
-    <div className="rounded-xl bg-[#0D1322] border border-white/[0.08] flex flex-col h-full">
-      {/* Tabs */}
-      <div className="grid grid-cols-4 border-b border-white/[0.08] p-1.5 gap-1 bg-[#090E1B] rounded-t-xl">
-        {(
-          [
-            { id: 'visuals', label: 'Visualizer', icon: Waves },
-            { id: 'media', label: 'Media & Logo', icon: ImageIcon },
-            { id: 'text', label: 'Title & Font', icon: Type },
-            { id: 'lyrics', label: 'Lyrics / SRT', icon: FileText },
-          ] as const
-        ).map((item) => {
+    <div className="rounded-xl bg-[#0D1322] border border-white/[0.08] flex flex-col">
+      {/* Quick-Pick Templates Strip */}
+      <div className="px-4 py-3 border-b border-white/[0.08] bg-[#090E1B] rounded-t-xl space-y-2.5">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <LayoutTemplate className="h-3.5 w-3.5 text-amber-400" />
+            <span className="text-xs font-semibold text-white">Ready-Made Looks</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setShowTemplatesDrawer((v) => !v)}
+            className="text-[11px] font-medium text-amber-400 hover:text-amber-300"
+          >
+            {showTemplatesDrawer ? 'Hide All Templates' : `Choose Template (${STUDIO_TEMPLATES.length})`}
+          </button>
+        </div>
+
+        {showTemplatesDrawer && (
+          <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 pt-1">
+            {STUDIO_TEMPLATES.map((tpl) => {
+              const active = project.activeTemplateId === tpl.id;
+              return (
+                <button
+                  key={tpl.id}
+                  type="button"
+                  onClick={() => applyTemplateInline(tpl)}
+                  className={`rounded-lg overflow-hidden border text-left transition-colors ${
+                    active
+                      ? 'border-amber-400 bg-amber-400/10'
+                      : 'border-white/[0.08] bg-[#0D1322] hover:border-white/20'
+                  }`}
+                >
+                  <div className="aspect-video bg-black overflow-hidden">
+                    <img
+                      src={tpl.previewImage}
+                      alt={tpl.name}
+                      referrerPolicy="no-referrer"
+                      className="w-full h-full object-cover"
+                    />
+                  </div>
+                  <div className="p-2">
+                    <p className="text-[11px] font-semibold text-white truncate">{tpl.name}</p>
+                    <p className="text-[10px] text-slate-400 truncate">
+                      {tpl.category === 'STATIC' ? 'Static' : 'Animated'} · {tpl.visualizer.type}
+                    </p>
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        )}
+      </div>
+
+      {/* A-E Navigation Pills */}
+      <div className="grid grid-cols-5 border-b border-white/[0.08] p-1.5 gap-1 bg-[#090E1B]">
+        {sections.map((item) => {
           const Icon = item.icon;
-          const active = tab === item.id;
+          const active = section === item.id;
           return (
             <button
               key={item.id}
               type="button"
-              onClick={() => setTab(item.id)}
-              className={`flex items-center justify-center gap-1.5 py-2 px-2 rounded-lg text-xs font-medium transition-colors whitespace-nowrap ${
+              onClick={() => setSection(item.id)}
+              className={`flex flex-col sm:flex-row items-center justify-center gap-1 py-2 px-1.5 rounded-lg text-[11px] font-medium transition-colors ${
                 active
                   ? 'bg-amber-400/15 text-amber-300 border border-amber-500/30'
                   : 'text-slate-400 hover:text-white border border-transparent'
               }`}
             >
               <Icon className="h-3.5 w-3.5 shrink-0" />
-              <span className="truncate">{item.label}</span>
+              <span className="truncate">{item.code}. {item.label}</span>
             </button>
           );
         })}
       </div>
 
-      {/* Tab Body */}
-      <div className="p-4 space-y-5 overflow-y-auto max-h-[620px]">
-        {tab === 'visuals' && (
-          <>
+      {/* Section Body */}
+      <div className="p-4 sm:p-5 space-y-4 overflow-y-auto max-h-[640px]">
+        {mediaError && (
+          <div className="px-3 py-2 rounded-lg bg-rose-500/10 border border-rose-500/30 text-xs text-rose-200">
+            {mediaError}
+          </div>
+        )}
+
+        {/* A. BACKGROUND */}
+        {section === 'background' && (
+          <div className="space-y-4">
+            <div>
+              <h3 className="text-xs font-semibold text-white">A. Background Style</h3>
+              <p className="text-[11px] text-slate-400 mt-0.5">
+                Pick a cover image, looping video, smooth gradient, or solid color.
+              </p>
+            </div>
+
+            <div className="grid grid-cols-4 gap-1.5">
+              {(['image', 'gradient', 'solid', 'video'] as BackgroundMode[]).map((mode) => (
+                <button
+                  key={mode}
+                  type="button"
+                  onClick={() =>
+                    onUpdateProject((p) => ({
+                      ...p,
+                      background: { ...p.background, mode },
+                    }))
+                  }
+                  className={`py-2 px-2 rounded-lg text-xs font-medium capitalize border ${
+                    project.background.mode === mode
+                      ? 'bg-amber-400 text-slate-950 border-amber-400 font-semibold'
+                      : 'bg-[#080C17] text-slate-300 border-white/[0.08]'
+                  }`}
+                >
+                  {mode}
+                </button>
+              ))}
+            </div>
+
+            {project.background.mode === 'image' && (
+              <div className="space-y-2">
+                <input
+                  ref={bgImgInputRef}
+                  type="file"
+                  accept="image/png,image/jpeg,image/webp"
+                  className="hidden"
+                  onChange={(e) => {
+                    handleBgImageUpload(e.target.files?.[0]);
+                    e.target.value = '';
+                  }}
+                />
+                <button
+                  type="button"
+                  onClick={() => bgImgInputRef.current?.click()}
+                  className="w-full flex items-center justify-center gap-2 py-2.5 px-3 rounded-lg text-xs font-medium bg-white/[0.06] hover:bg-white/[0.1] text-slate-100 border border-white/[0.08]"
+                >
+                  <Upload className="h-3.5 w-3.5 text-amber-400" />
+                  Upload Background Photo (PNG / JPG / WebP)
+                </button>
+                {project.background.imageName && (
+                  <p className="text-[11px] text-slate-400 truncate">
+                    Selected: {project.background.imageName}
+                  </p>
+                )}
+              </div>
+            )}
+
+            {project.background.mode === 'video' && (
+              <div className="space-y-2">
+                <input
+                  ref={bgVidInputRef}
+                  type="file"
+                  accept="video/mp4,video/webm"
+                  className="hidden"
+                  onChange={(e) => {
+                    handleBgVideoUpload(e.target.files?.[0]);
+                    e.target.value = '';
+                  }}
+                />
+                <button
+                  type="button"
+                  onClick={() => bgVidInputRef.current?.click()}
+                  className="w-full flex items-center justify-center gap-2 py-2.5 px-3 rounded-lg text-xs font-medium bg-white/[0.06] hover:bg-white/[0.1] text-slate-100 border border-white/[0.08]"
+                >
+                  <Upload className="h-3.5 w-3.5 text-amber-400" />
+                  Upload Background Video (MP4 / WebM)
+                </button>
+                {project.background.videoName && (
+                  <p className="text-[11px] text-slate-400 truncate">
+                    Selected: {project.background.videoName}
+                  </p>
+                )}
+              </div>
+            )}
+
+            {(project.background.mode === 'gradient' || project.background.mode === 'solid') && (
+              <div className="grid grid-cols-2 gap-3">
+                <label className="space-y-1 text-xs">
+                  <span className="text-slate-400 block">Primary Color</span>
+                  <input
+                    type="color"
+                    value={project.background.color1}
+                    onChange={(e) =>
+                      onUpdateProject((p) => ({
+                        ...p,
+                        background: { ...p.background, color1: e.target.value },
+                      }))
+                    }
+                    className="w-full h-9 rounded-md bg-[#080C17] border border-white/[0.1]"
+                  />
+                </label>
+                {project.background.mode === 'gradient' && (
+                  <label className="space-y-1 text-xs">
+                    <span className="text-slate-400 block">Secondary Color</span>
+                    <input
+                      type="color"
+                      value={project.background.color2}
+                      onChange={(e) =>
+                        onUpdateProject((p) => ({
+                          ...p,
+                          background: { ...p.background, color2: e.target.value },
+                        }))
+                      }
+                      className="w-full h-9 rounded-md bg-[#080C17] border border-white/[0.1]"
+                    />
+                  </label>
+                )}
+              </div>
+            )}
+
+            <label className="block space-y-1 text-xs">
+              <div className="flex justify-between">
+                <span className="text-slate-400">Background Dimming (helps text stay readable)</span>
+                <span className="font-mono tabular-nums text-slate-200">
+                  {Math.round(project.background.dimOverlay * 100)}%
+                </span>
+              </div>
+              <input
+                type="range"
+                min={0}
+                max={0.85}
+                step={0.05}
+                value={project.background.dimOverlay}
+                onChange={(e) =>
+                  onUpdateProject((p) => ({
+                    ...p,
+                    background: { ...p.background, dimOverlay: Number(e.target.value) },
+                  }))
+                }
+                className="studio-range w-full"
+              />
+            </label>
+
+            {/* Collapsible Advanced Background Settings */}
+            {(project.background.mode === 'image' || project.background.mode === 'video') && (
+              <div className="rounded-lg bg-[#080C17] border border-white/[0.08]">
+                <button
+                  type="button"
+                  onClick={() => setShowBgAdvanced((v) => !v)}
+                  className="w-full flex items-center justify-between px-3 py-2 text-xs text-slate-300 hover:text-white"
+                >
+                  <span className="flex items-center gap-1.5">
+                    <SlidersHorizontal className="h-3.5 w-3.5 text-amber-400" />
+                    Advanced Settings (Image Fit & Crop)
+                  </span>
+                  {showBgAdvanced ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
+                </button>
+                {showBgAdvanced && (
+                  <div className="p-3 pt-1 border-t border-white/[0.06] space-y-2.5">
+                    <div className="grid grid-cols-3 gap-1.5">
+                      {(['cover', 'contain', 'fill'] as BackgroundFit[]).map((fit) => (
+                        <button
+                          key={fit}
+                          type="button"
+                          onClick={() =>
+                            onUpdateProject((p) => ({
+                              ...p,
+                              background: { ...p.background, fit },
+                            }))
+                          }
+                          className={`py-1.5 rounded-lg text-xs capitalize border ${
+                            project.background.fit === fit
+                              ? 'bg-amber-500/20 text-amber-300 border-amber-500/40'
+                              : 'bg-[#0D1322] text-slate-400 border-white/[0.08]'
+                          }`}
+                        >
+                          {fit}
+                        </button>
+                      ))}
+                    </div>
+                    <div className="grid grid-cols-2 gap-2 text-xs">
+                      <label className="space-y-1">
+                        <span className="text-slate-400">Crop X ({project.background.cropX}%)</span>
+                        <input
+                          type="range"
+                          min={-50}
+                          max={50}
+                          value={project.background.cropX}
+                          onChange={(e) =>
+                            onUpdateProject((p) => ({
+                              ...p,
+                              background: { ...p.background, cropX: Number(e.target.value) },
+                            }))
+                          }
+                          className="studio-range w-full"
+                        />
+                      </label>
+                      <label className="space-y-1">
+                        <span className="text-slate-400">Crop Y ({project.background.cropY}%)</span>
+                        <input
+                          type="range"
+                          min={-50}
+                          max={50}
+                          value={project.background.cropY}
+                          onChange={(e) =>
+                            onUpdateProject((p) => ({
+                              ...p,
+                              background: { ...p.background, cropY: Number(e.target.value) },
+                            }))
+                          }
+                          className="studio-range w-full"
+                        />
+                      </label>
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* B. BRAND LOGO */}
+        {section === 'logo' && (
+          <div className="space-y-4">
             <div className="flex items-center justify-between">
-              <span className="text-xs font-semibold text-white">Audio Visualizer</span>
+              <div>
+                <h3 className="text-xs font-semibold text-white">B. Brand Logo</h3>
+                <p className="text-[11px] text-slate-400 mt-0.5">
+                  Add your studio or channel watermark (optional).
+                </p>
+              </div>
+              {project.logo.dataUrl && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    onUpdateProject((p) => ({
+                      ...p,
+                      logo: { ...p.logo, dataUrl: null, fileName: null },
+                    }))
+                  }
+                  className="text-xs text-rose-300 hover:text-rose-200"
+                >
+                  Remove Logo
+                </button>
+              )}
+            </div>
+
+            <input
+              ref={logoInputRef}
+              type="file"
+              accept="image/png,image/jpeg,image/webp"
+              className="hidden"
+              onChange={(e) => {
+                handleLogoUpload(e.target.files?.[0]);
+                e.target.value = '';
+              }}
+            />
+            <button
+              type="button"
+              onClick={() => logoInputRef.current?.click()}
+              className="w-full flex items-center justify-center gap-2 py-2.5 px-3 rounded-lg text-xs font-medium bg-white/[0.06] hover:bg-white/[0.1] text-slate-100 border border-white/[0.08]"
+            >
+              <Upload className="h-3.5 w-3.5 text-amber-400" />
+              {project.logo.fileName ? `Replace (${project.logo.fileName})` : 'Upload Logo (PNG / JPG / WebP)'}
+            </button>
+
+            <div className="space-y-1.5">
+              <span className="text-xs text-slate-400 block">Logo Position</span>
+              <div className="grid grid-cols-3 gap-1.5">
+                {(
+                  [
+                    { id: 'top-left', label: 'Top Left' },
+                    { id: 'top-right', label: 'Top Right' },
+                    { id: 'center', label: 'Center' },
+                    { id: 'bottom-left', label: 'Bottom Left' },
+                    { id: 'bottom-right', label: 'Bottom Right' },
+                  ] as Array<{ id: LogoPlacement; label: string }>
+                ).map((pos) => (
+                  <button
+                    key={pos.id}
+                    type="button"
+                    onClick={() =>
+                      onUpdateProject((p) => ({
+                        ...p,
+                        logo: { ...p.logo, placement: pos.id },
+                      }))
+                    }
+                    className={`py-2 px-2 rounded-lg text-[11px] font-medium border ${
+                      project.logo.placement === pos.id
+                        ? 'bg-amber-400 text-slate-950 border-amber-400 font-semibold'
+                        : 'bg-[#080C17] text-slate-300 border-white/[0.08]'
+                    }`}
+                  >
+                    {pos.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 gap-3 text-xs">
+              <label className="space-y-1">
+                <span className="text-slate-400">Size ({project.logo.size}%)</span>
+                <input
+                  type="range"
+                  min={5}
+                  max={40}
+                  value={project.logo.size}
+                  onChange={(e) =>
+                    onUpdateProject((p) => ({
+                      ...p,
+                      logo: { ...p.logo, size: Number(e.target.value) },
+                    }))
+                  }
+                  className="studio-range w-full"
+                />
+              </label>
+              <label className="space-y-1">
+                <span className="text-slate-400">Opacity ({Math.round(project.logo.opacity * 100)}%)</span>
+                <input
+                  type="range"
+                  min={0.1}
+                  max={1}
+                  step={0.05}
+                  value={project.logo.opacity}
+                  onChange={(e) =>
+                    onUpdateProject((p) => ({
+                      ...p,
+                      logo: { ...p.logo, opacity: Number(e.target.value) },
+                    }))
+                  }
+                  className="studio-range w-full"
+                />
+              </label>
+            </div>
+          </div>
+        )}
+
+        {/* C. AUDIO VISUALIZER */}
+        {section === 'visualizer' && (
+          <div className="space-y-4">
+            <div className="flex items-center justify-between">
+              <div>
+                <h3 className="text-xs font-semibold text-white">C. Audio Visualizer</h3>
+                <p className="text-[11px] text-slate-400 mt-0.5">
+                  Music-reactive bars, waves, or rings synced to the beat.
+                </p>
+              </div>
               <button
                 type="button"
                 onClick={() =>
@@ -248,7 +742,7 @@ export function VideoDesignerPanel({
                     : 'bg-white/[0.04] text-slate-400 border-white/[0.08]'
                 }`}
               >
-                {project.visualizer.enabled ? 'Enabled' : 'Disabled'}
+                {project.visualizer.enabled ? 'On' : 'Off'}
               </button>
             </div>
 
@@ -293,7 +787,7 @@ export function VideoDesignerPanel({
                 />
               </label>
               <label className="space-y-1 text-xs">
-                <span className="text-slate-400 block">Secondary Color</span>
+                <span className="text-slate-400 block">Accent Color</span>
                 <input
                   type="color"
                   value={project.visualizer.secondaryColor}
@@ -308,491 +802,138 @@ export function VideoDesignerPanel({
               </label>
             </div>
 
-            <div className="space-y-3">
-              <label className="block space-y-1 text-xs">
-                <div className="flex justify-between">
-                  <span className="text-slate-400">Reactivity Sensitivity</span>
-                  <span className="font-mono tabular-nums text-slate-200">
-                    {project.visualizer.sensitivity.toFixed(2)}×
-                  </span>
-                </div>
-                <input
-                  type="range"
-                  min={0.5}
-                  max={2.4}
-                  step={0.05}
-                  value={project.visualizer.sensitivity}
-                  onChange={(e) =>
-                    onUpdateProject((p) => ({
-                      ...p,
-                      visualizer: { ...p.visualizer, sensitivity: Number(e.target.value) },
-                    }))
-                  }
-                  className="studio-range w-full"
-                />
-              </label>
-
-              <label className="block space-y-1 text-xs">
-                <div className="flex justify-between">
-                  <span className="text-slate-400">Vertical Position</span>
-                  <span className="font-mono tabular-nums text-slate-200">
-                    {project.visualizer.positionY}%
-                  </span>
-                </div>
-                <input
-                  type="range"
-                  min={20}
-                  max={88}
-                  step={1}
-                  value={project.visualizer.positionY}
-                  onChange={(e) =>
-                    onUpdateProject((p) => ({
-                      ...p,
-                      visualizer: { ...p.visualizer, positionY: Number(e.target.value) },
-                    }))
-                  }
-                  className="studio-range w-full"
-                />
-              </label>
-
-              <label className="block space-y-1 text-xs">
-                <div className="flex justify-between">
-                  <span className="text-slate-400">Scale & Bar Density</span>
-                  <span className="font-mono tabular-nums text-slate-200">
-                    {Math.round(project.visualizer.scale * 100)}% · {project.visualizer.barCount} bars
-                  </span>
-                </div>
-                <div className="grid grid-cols-2 gap-2">
-                  <input
-                    type="range"
-                    min={0.5}
-                    max={1.6}
-                    step={0.05}
-                    value={project.visualizer.scale}
-                    onChange={(e) =>
-                      onUpdateProject((p) => ({
-                        ...p,
-                        visualizer: { ...p.visualizer, scale: Number(e.target.value) },
-                      }))
-                    }
-                    className="studio-range w-full"
-                  />
-                  <input
-                    type="range"
-                    min={24}
-                    max={96}
-                    step={4}
-                    value={project.visualizer.barCount}
-                    onChange={(e) =>
-                      onUpdateProject((p) => ({
-                        ...p,
-                        visualizer: { ...p.visualizer, barCount: Number(e.target.value) },
-                      }))
-                    }
-                    className="studio-range w-full"
-                  />
-                </div>
-              </label>
-            </div>
-
-            <div className="pt-2 border-t border-white/[0.08] space-y-3">
-              <div className="flex items-center gap-2">
-                <Sparkles className="h-3.5 w-3.5 text-amber-400" />
-                <span className="text-xs font-semibold text-white">Reactive Visual Effects</span>
-              </div>
-              <div className="grid grid-cols-2 gap-2">
-                {EFFECT_TOGGLES.map((fx) => {
-                  const enabled = project.effects[fx.key];
-                  return (
-                    <button
-                      key={fx.key}
-                      type="button"
-                      onClick={() =>
-                        onUpdateProject((p) => ({
-                          ...p,
-                          effects: { ...p.effects, [fx.key]: !p.effects[fx.key] },
-                        }))
-                      }
-                      className={`px-2.5 py-2 rounded-lg text-xs text-left border transition-colors ${
-                        enabled
-                          ? 'bg-amber-500/15 text-amber-300 border-amber-500/35'
-                          : 'bg-[#080C17] text-slate-400 border-white/[0.08] hover:text-slate-200'
-                      }`}
-                    >
-                      {fx.label}
-                    </button>
-                  );
-                })}
-              </div>
-
-              <label className="block space-y-1 text-xs">
-                <div className="flex justify-between">
-                  <span className="text-slate-400">Effects Intensity</span>
-                  <span className="font-mono tabular-nums text-slate-200">
-                    {Math.round(project.effects.intensity * 100)}%
-                  </span>
-                </div>
-                <input
-                  type="range"
-                  min={0.2}
-                  max={1.5}
-                  step={0.05}
-                  value={project.effects.intensity}
-                  onChange={(e) =>
-                    onUpdateProject((p) => ({
-                      ...p,
-                      effects: { ...p.effects, intensity: Number(e.target.value) },
-                    }))
-                  }
-                  className="studio-range w-full"
-                />
-              </label>
-            </div>
-          </>
-        )}
-
-        {tab === 'media' && (
-          <>
-            {mediaError && (
-              <div className="px-3 py-2 rounded-lg bg-rose-500/10 border border-rose-500/30 text-xs text-rose-200">
-                {mediaError}
-              </div>
-            )}
-
-            {/* Background Mode */}
-            <div className="space-y-3">
-              <div className="flex items-center gap-2">
-                <Layers className="h-3.5 w-3.5 text-amber-400" />
-                <span className="text-xs font-semibold text-white">Background Layer</span>
-              </div>
-
-              <div className="grid grid-cols-4 gap-1.5">
-                {(['image', 'gradient', 'solid', 'video'] as BackgroundMode[]).map((mode) => (
-                  <button
-                    key={mode}
-                    type="button"
-                    onClick={() =>
-                      onUpdateProject((p) => ({
-                        ...p,
-                        background: { ...p.background, mode },
-                      }))
-                    }
-                    className={`py-1.5 px-2 rounded-lg text-xs font-medium capitalize border ${
-                      project.background.mode === mode
-                        ? 'bg-amber-400 text-slate-950 border-amber-400 font-semibold'
-                        : 'bg-[#080C17] text-slate-300 border-white/[0.08]'
-                    }`}
-                  >
-                    {mode}
-                  </button>
-                ))}
-              </div>
-
-              {project.background.mode === 'image' && (
-                <div className="space-y-2.5">
-                  <input
-                    ref={bgImgInputRef}
-                    type="file"
-                    accept="image/png,image/jpeg,image/webp"
-                    className="hidden"
-                    onChange={(e) => {
-                      handleBgImageUpload(e.target.files?.[0]);
-                      e.target.value = '';
-                    }}
-                  />
-                  <button
-                    type="button"
-                    onClick={() => bgImgInputRef.current?.click()}
-                    className="w-full flex items-center justify-center gap-2 py-2 px-3 rounded-lg text-xs font-medium bg-white/[0.06] hover:bg-white/[0.1] text-slate-100 border border-white/[0.08]"
-                  >
-                    <Upload className="h-3.5 w-3.5 text-amber-400" />
-                    Upload Background Photo (PNG / JPG / WebP)
-                  </button>
-                  {project.background.imageName && (
-                    <p className="text-[11px] text-slate-400 truncate">
-                      Active: {project.background.imageName}
-                    </p>
-                  )}
-                </div>
-              )}
-
-              {project.background.mode === 'video' && (
-                <div className="space-y-2">
-                  <input
-                    ref={bgVidInputRef}
-                    type="file"
-                    accept="video/mp4,video/webm"
-                    className="hidden"
-                    onChange={(e) => {
-                      handleBgVideoUpload(e.target.files?.[0]);
-                      e.target.value = '';
-                    }}
-                  />
-                  <button
-                    type="button"
-                    onClick={() => bgVidInputRef.current?.click()}
-                    className="w-full flex items-center justify-center gap-2 py-2 px-3 rounded-lg text-xs font-medium bg-white/[0.06] hover:bg-white/[0.1] text-slate-100 border border-white/[0.08]"
-                  >
-                    <Upload className="h-3.5 w-3.5 text-amber-400" />
-                    Upload Background Video (MP4 / WebM)
-                  </button>
-                  {project.background.videoName && (
-                    <p className="text-[11px] text-slate-400 truncate">
-                      Active: {project.background.videoName}
-                    </p>
-                  )}
-                </div>
-              )}
-
-              {(project.background.mode === 'gradient' || project.background.mode === 'solid') && (
-                <div className="grid grid-cols-2 gap-3">
-                  <label className="space-y-1 text-xs">
-                    <span className="text-slate-400 block">Color 1</span>
+            {/* Collapsible Advanced Visualizer Settings */}
+            <div className="rounded-lg bg-[#080C17] border border-white/[0.08]">
+              <button
+                type="button"
+                onClick={() => setShowVisAdvanced((v) => !v)}
+                className="w-full flex items-center justify-between px-3 py-2 text-xs text-slate-300 hover:text-white"
+              >
+                <span className="flex items-center gap-1.5">
+                  <SlidersHorizontal className="h-3.5 w-3.5 text-amber-400" />
+                  Advanced Settings (Sensitivity, Position, Scale)
+                </span>
+                {showVisAdvanced ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
+              </button>
+              {showVisAdvanced && (
+                <div className="p-3 pt-2 border-t border-white/[0.06] space-y-3">
+                  <label className="block space-y-1 text-xs">
+                    <div className="flex justify-between">
+                      <span className="text-slate-400">Reactivity Sensitivity</span>
+                      <span className="font-mono tabular-nums text-slate-200">
+                        {project.visualizer.sensitivity.toFixed(2)}×
+                      </span>
+                    </div>
                     <input
-                      type="color"
-                      value={project.background.color1}
+                      type="range"
+                      min={0.5}
+                      max={2.4}
+                      step={0.05}
+                      value={project.visualizer.sensitivity}
                       onChange={(e) =>
                         onUpdateProject((p) => ({
                           ...p,
-                          background: { ...p.background, color1: e.target.value },
+                          visualizer: { ...p.visualizer, sensitivity: Number(e.target.value) },
                         }))
                       }
-                      className="w-full h-9 rounded-md bg-[#080C17] border border-white/[0.1]"
+                      className="studio-range w-full"
                     />
                   </label>
-                  {project.background.mode === 'gradient' && (
-                    <label className="space-y-1 text-xs">
-                      <span className="text-slate-400 block">Color 2</span>
-                      <input
-                        type="color"
-                        value={project.background.color2}
-                        onChange={(e) =>
-                          onUpdateProject((p) => ({
-                            ...p,
-                            background: { ...p.background, color2: e.target.value },
-                          }))
-                        }
-                        className="w-full h-9 rounded-md bg-[#080C17] border border-white/[0.1]"
-                      />
-                    </label>
-                  )}
-                </div>
-              )}
 
-              {(project.background.mode === 'image' || project.background.mode === 'video') && (
-                <div className="space-y-2.5">
-                  <div className="grid grid-cols-3 gap-1.5">
-                    {(['cover', 'contain', 'fill'] as BackgroundFit[]).map((fit) => (
-                      <button
-                        key={fit}
-                        type="button"
-                        onClick={() =>
-                          onUpdateProject((p) => ({
-                            ...p,
-                            background: { ...p.background, fit },
-                          }))
-                        }
-                        className={`py-1.5 rounded-lg text-xs capitalize border ${
-                          project.background.fit === fit
-                            ? 'bg-amber-500/20 text-amber-300 border-amber-500/40'
-                            : 'bg-[#080C17] text-slate-400 border-white/[0.08]'
-                        }`}
-                      >
-                        {fit}
-                      </button>
-                    ))}
-                  </div>
-                  <div className="grid grid-cols-2 gap-2 text-xs">
-                    <label className="space-y-1">
-                      <span className="text-slate-400">Crop X ({project.background.cropX}%)</span>
+                  <label className="block space-y-1 text-xs">
+                    <div className="flex justify-between">
+                      <span className="text-slate-400">Vertical Position</span>
+                      <span className="font-mono tabular-nums text-slate-200">
+                        {project.visualizer.positionY}%
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      min={20}
+                      max={88}
+                      step={1}
+                      value={project.visualizer.positionY}
+                      onChange={(e) =>
+                        onUpdateProject((p) => ({
+                          ...p,
+                          visualizer: { ...p.visualizer, positionY: Number(e.target.value) },
+                        }))
+                      }
+                      className="studio-range w-full"
+                    />
+                  </label>
+
+                  <label className="block space-y-1 text-xs">
+                    <div className="flex justify-between">
+                      <span className="text-slate-400">Scale & Bar Density</span>
+                      <span className="font-mono tabular-nums text-slate-200">
+                        {Math.round(project.visualizer.scale * 100)}% · {project.visualizer.barCount} bars
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-2 gap-2">
                       <input
                         type="range"
-                        min={-50}
-                        max={50}
-                        value={project.background.cropX}
+                        min={0.5}
+                        max={1.6}
+                        step={0.05}
+                        value={project.visualizer.scale}
                         onChange={(e) =>
                           onUpdateProject((p) => ({
                             ...p,
-                            background: { ...p.background, cropX: Number(e.target.value) },
+                            visualizer: { ...p.visualizer, scale: Number(e.target.value) },
                           }))
                         }
                         className="studio-range w-full"
                       />
-                    </label>
-                    <label className="space-y-1">
-                      <span className="text-slate-400">Crop Y ({project.background.cropY}%)</span>
                       <input
                         type="range"
-                        min={-50}
-                        max={50}
-                        value={project.background.cropY}
+                        min={24}
+                        max={96}
+                        step={4}
+                        value={project.visualizer.barCount}
                         onChange={(e) =>
                           onUpdateProject((p) => ({
                             ...p,
-                            background: { ...p.background, cropY: Number(e.target.value) },
+                            visualizer: { ...p.visualizer, barCount: Number(e.target.value) },
                           }))
                         }
                         className="studio-range w-full"
                       />
-                    </label>
-                  </div>
+                    </div>
+                  </label>
                 </div>
               )}
+            </div>
+          </div>
+        )}
 
+        {/* D. LYRICS / SUBTITLES & TITLE */}
+        {section === 'lyrics' && (
+          <div className="space-y-4">
+            <div>
+              <h3 className="text-xs font-semibold text-white">D. Song Title & Lyrics</h3>
+              <p className="text-[11px] text-slate-400 mt-0.5">
+                Enter your song details and upload an .SRT / .LRC file or type lyric lines.
+              </p>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
               <label className="block space-y-1 text-xs">
-                <div className="flex justify-between">
-                  <span className="text-slate-400">Backdrop Dim Scrim</span>
-                  <span className="font-mono tabular-nums text-slate-200">
-                    {Math.round(project.background.dimOverlay * 100)}%
-                  </span>
-                </div>
+                <span className="text-slate-400">Song Title</span>
                 <input
-                  type="range"
-                  min={0}
-                  max={0.85}
-                  step={0.05}
-                  value={project.background.dimOverlay}
+                  type="text"
+                  value={project.textOverlay.title}
                   onChange={(e) =>
                     onUpdateProject((p) => ({
                       ...p,
-                      background: { ...p.background, dimOverlay: Number(e.target.value) },
+                      textOverlay: { ...p.textOverlay, title: sanitizeText(e.target.value, 120) },
                     }))
                   }
-                  className="studio-range w-full"
+                  placeholder="Enter song title"
+                  className="w-full px-3 py-2 rounded-lg bg-[#080C17] border border-white/[0.1] text-slate-100 focus:border-amber-400 focus:outline-none"
                 />
               </label>
-            </div>
 
-            {/* Logo Controls */}
-            <div className="pt-3 border-t border-white/[0.08] space-y-3">
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-semibold text-white">Studio / Label Logo</span>
-                {project.logo.dataUrl && (
-                  <button
-                    type="button"
-                    onClick={() =>
-                      onUpdateProject((p) => ({
-                        ...p,
-                        logo: { ...p.logo, dataUrl: null, fileName: null },
-                      }))
-                    }
-                    className="text-xs text-rose-300 hover:text-rose-200"
-                  >
-                    Remove Logo
-                  </button>
-                )}
-              </div>
-
-              <input
-                ref={logoInputRef}
-                type="file"
-                accept="image/png,image/jpeg,image/webp"
-                className="hidden"
-                onChange={(e) => {
-                  handleLogoUpload(e.target.files?.[0]);
-                  e.target.value = '';
-                }}
-              />
-              <button
-                type="button"
-                onClick={() => logoInputRef.current?.click()}
-                className="w-full flex items-center justify-center gap-2 py-2 px-3 rounded-lg text-xs font-medium bg-white/[0.06] hover:bg-white/[0.1] text-slate-100 border border-white/[0.08]"
-              >
-                <Upload className="h-3.5 w-3.5 text-amber-400" />
-                {project.logo.fileName ? `Replace (${project.logo.fileName})` : 'Upload Logo (PNG / JPG / WebP)'}
-              </button>
-
-              <div className="space-y-1.5">
-                <span className="text-xs text-slate-400 block">Placement</span>
-                <div className="grid grid-cols-3 gap-1.5">
-                  {(
-                    [
-                      { id: 'top-left', label: 'Top Left' },
-                      { id: 'top-right', label: 'Top Right' },
-                      { id: 'center', label: 'Center' },
-                      { id: 'bottom-left', label: 'Bottom Left' },
-                      { id: 'bottom-right', label: 'Bottom Right' },
-                    ] as Array<{ id: LogoPlacement; label: string }>
-                  ).map((pos) => (
-                    <button
-                      key={pos.id}
-                      type="button"
-                      onClick={() =>
-                        onUpdateProject((p) => ({
-                          ...p,
-                          logo: { ...p.logo, placement: pos.id },
-                        }))
-                      }
-                      className={`py-1.5 px-2 rounded-lg text-[11px] font-medium border ${
-                        project.logo.placement === pos.id
-                          ? 'bg-amber-400 text-slate-950 border-amber-400 font-semibold'
-                          : 'bg-[#080C17] text-slate-300 border-white/[0.08]'
-                      }`}
-                    >
-                      {pos.label}
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              <div className="grid grid-cols-2 gap-3 text-xs">
-                <label className="space-y-1">
-                  <span className="text-slate-400">Size ({project.logo.size}%)</span>
-                  <input
-                    type="range"
-                    min={5}
-                    max={40}
-                    value={project.logo.size}
-                    onChange={(e) =>
-                      onUpdateProject((p) => ({
-                        ...p,
-                        logo: { ...p.logo, size: Number(e.target.value) },
-                      }))
-                    }
-                    className="studio-range w-full"
-                  />
-                </label>
-                <label className="space-y-1">
-                  <span className="text-slate-400">Opacity ({Math.round(project.logo.opacity * 100)}%)</span>
-                  <input
-                    type="range"
-                    min={0.1}
-                    max={1}
-                    step={0.05}
-                    value={project.logo.opacity}
-                    onChange={(e) =>
-                      onUpdateProject((p) => ({
-                        ...p,
-                        logo: { ...p.logo, opacity: Number(e.target.value) },
-                      }))
-                    }
-                    className="studio-range w-full"
-                  />
-                </label>
-              </div>
-            </div>
-          </>
-        )}
-
-        {tab === 'text' && (
-          <div className="space-y-3">
-            <label className="block space-y-1 text-xs">
-              <span className="text-slate-400">Song Title</span>
-              <input
-                type="text"
-                value={project.textOverlay.title}
-                onChange={(e) =>
-                  onUpdateProject((p) => ({
-                    ...p,
-                    textOverlay: { ...p.textOverlay, title: sanitizeText(e.target.value, 120) },
-                  }))
-                }
-                placeholder="Enter song title"
-                className="w-full px-3 py-2 rounded-lg bg-[#080C17] border border-white/[0.1] text-slate-100 focus:border-amber-400 focus:outline-none"
-              />
-            </label>
-
-            <div className="grid grid-cols-2 gap-2.5">
               <label className="block space-y-1 text-xs">
                 <span className="text-slate-400">Singer / Artist</span>
                 <input
@@ -808,325 +949,434 @@ export function VideoDesignerPanel({
                   className="w-full px-3 py-2 rounded-lg bg-[#080C17] border border-white/[0.1] text-slate-100 focus:border-amber-400 focus:outline-none"
                 />
               </label>
-
-              <label className="block space-y-1 text-xs">
-                <span className="text-slate-400">Album Name</span>
-                <input
-                  type="text"
-                  value={project.textOverlay.album}
-                  onChange={(e) =>
-                    onUpdateProject((p) => ({
-                      ...p,
-                      textOverlay: { ...p.textOverlay, album: sanitizeText(e.target.value, 120) },
-                    }))
-                  }
-                  placeholder="Album title"
-                  className="w-full px-3 py-2 rounded-lg bg-[#080C17] border border-white/[0.1] text-slate-100 focus:border-amber-400 focus:outline-none"
-                />
-              </label>
             </div>
 
-            <div className="grid grid-cols-2 gap-2.5">
-              <label className="block space-y-1 text-xs">
-                <span className="text-slate-400">Subtitle / Kicker</span>
+            {/* SRT / LRC Import & Quick Cue Adder */}
+            <div className="pt-2 border-t border-white/[0.08] space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <input
-                  type="text"
-                  value={project.textOverlay.subtitle}
-                  onChange={(e) =>
-                    onUpdateProject((p) => ({
-                      ...p,
-                      textOverlay: { ...p.textOverlay, subtitle: sanitizeText(e.target.value, 140) },
-                    }))
-                  }
-                  placeholder="Official Visualizer"
-                  className="w-full px-3 py-2 rounded-lg bg-[#080C17] border border-white/[0.1] text-slate-100 focus:border-amber-400 focus:outline-none"
+                  ref={srtInputRef}
+                  type="file"
+                  accept=".srt,.lrc,.txt"
+                  className="hidden"
+                  onChange={(e) => {
+                    void handleSrtUpload(e.target.files?.[0]);
+                    e.target.value = '';
+                  }}
                 />
-              </label>
-
-              <label className="block space-y-1 text-xs">
-                <span className="text-slate-400">Custom Text</span>
-                <input
-                  type="text"
-                  value={project.textOverlay.customText}
-                  onChange={(e) =>
-                    onUpdateProject((p) => ({
-                      ...p,
-                      textOverlay: { ...p.textOverlay, customText: sanitizeText(e.target.value, 200) },
-                    }))
-                  }
-                  placeholder="Label / Release year"
-                  className="w-full px-3 py-2 rounded-lg bg-[#080C17] border border-white/[0.1] text-slate-100 focus:border-amber-400 focus:outline-none"
-                />
-              </label>
-            </div>
-
-            <div className="grid grid-cols-2 gap-2.5 text-xs">
-              <label className="space-y-1">
-                <span className="text-slate-400 block">Font Family</span>
-                <select
-                  value={project.textOverlay.fontFamily}
-                  onChange={(e) =>
-                    onUpdateProject((p) => ({
-                      ...p,
-                      textOverlay: {
-                        ...p.textOverlay,
-                        fontFamily: e.target.value as StudioProject['textOverlay']['fontFamily'],
-                      },
-                    }))
-                  }
-                  className="w-full px-2.5 py-2 rounded-lg bg-[#080C17] border border-white/[0.1] text-slate-100"
-                >
-                  <option value="Outfit">Outfit (Display)</option>
-                  <option value="Plus Jakarta Sans">Plus Jakarta Sans</option>
-                  <option value="JetBrains Mono">JetBrains Mono</option>
-                  <option value="Georgia">Georgia Serif</option>
-                </select>
-              </label>
-
-              <label className="space-y-1">
-                <span className="text-slate-400 block">Text Animation</span>
-                <select
-                  value={project.textOverlay.animation}
-                  onChange={(e) =>
-                    onUpdateProject((p) => ({
-                      ...p,
-                      textOverlay: { ...p.textOverlay, animation: e.target.value as TextAnimation },
-                    }))
-                  }
-                  className="w-full px-2.5 py-2 rounded-lg bg-[#080C17] border border-white/[0.1] text-slate-100"
-                >
-                  <option value="none">Static</option>
-                  <option value="fade">Fade In</option>
-                  <option value="slide">Slide Up</option>
-                  <option value="pulse">Beat Pulse</option>
-                </select>
-              </label>
-            </div>
-
-            <div className="grid grid-cols-3 gap-2 text-xs">
-              {(['top', 'center', 'bottom'] as TextPosition[]).map((pos) => (
-                <button
-                  key={pos}
-                  type="button"
-                  onClick={() =>
-                    onUpdateProject((p) => ({
-                      ...p,
-                      textOverlay: { ...p.textOverlay, position: pos },
-                    }))
-                  }
-                  className={`py-1.5 rounded-lg capitalize border ${
-                    project.textOverlay.position === pos
-                      ? 'bg-amber-400 text-slate-950 border-amber-400 font-semibold'
-                      : 'bg-[#080C17] text-slate-300 border-white/[0.08]'
-                  }`}
-                >
-                  {pos}
-                </button>
-              ))}
-            </div>
-
-            <div className="grid grid-cols-2 gap-3 text-xs">
-              <label className="space-y-1">
-                <span className="text-slate-400 block">Text Color</span>
-                <input
-                  type="color"
-                  value={project.textOverlay.color}
-                  onChange={(e) =>
-                    onUpdateProject((p) => ({
-                      ...p,
-                      textOverlay: { ...p.textOverlay, color: e.target.value },
-                    }))
-                  }
-                  className="w-full h-9 rounded-md bg-[#080C17] border border-white/[0.1]"
-                />
-              </label>
-              <label className="space-y-1">
-                <span className="text-slate-400 block">Text Size ({Math.round(project.textOverlay.size * 100)}%)</span>
-                <input
-                  type="range"
-                  min={0.6}
-                  max={1.7}
-                  step={0.05}
-                  value={project.textOverlay.size}
-                  onChange={(e) =>
-                    onUpdateProject((p) => ({
-                      ...p,
-                      textOverlay: { ...p.textOverlay, size: Number(e.target.value) },
-                    }))
-                  }
-                  className="studio-range w-full mt-2.5"
-                />
-              </label>
-            </div>
-          </div>
-        )}
-
-        {tab === 'lyrics' && (
-          <div className="space-y-4">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <input
-                ref={srtInputRef}
-                type="file"
-                accept=".srt,.lrc,.txt"
-                className="hidden"
-                onChange={(e) => {
-                  void handleSrtUpload(e.target.files?.[0]);
-                  e.target.value = '';
-                }}
-              />
-              <button
-                type="button"
-                onClick={() => srtInputRef.current?.click()}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-amber-400 text-slate-950 hover:bg-amber-300 whitespace-nowrap"
-              >
-                <Upload className="h-3.5 w-3.5" />
-                Import SRT / LRC
-              </button>
-              {project.captions.length > 0 && (
                 <button
                   type="button"
-                  onClick={handleExportSrt}
-                  className="px-3 py-1.5 rounded-lg text-xs font-medium bg-white/[0.06] hover:bg-white/[0.1] text-slate-200 border border-white/[0.08] whitespace-nowrap"
+                  onClick={() => srtInputRef.current?.click()}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-amber-400 text-slate-950 hover:bg-amber-300 whitespace-nowrap"
                 >
-                  Download .SRT
+                  <Upload className="h-3.5 w-3.5" />
+                  Import Lyrics (.SRT / .LRC)
                 </button>
-              )}
-            </div>
-
-            {srtStatus && (
-              <p className="text-xs text-amber-300">{srtStatus}</p>
-            )}
-
-            {/* Add new cue at current timeline playhead */}
-            <div className="flex gap-2">
-              <input
-                type="text"
-                value={newLyricText}
-                onChange={(e) => setNewLyricText(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter') handleAddCaption();
-                }}
-                placeholder={`Add lyric at ${formatTime(currentTimelineTime, true)}...`}
-                className="flex-1 px-3 py-2 rounded-lg bg-[#080C17] border border-white/[0.1] text-xs text-slate-100 focus:border-amber-400 focus:outline-none"
-              />
-              <button
-                type="button"
-                onClick={handleAddCaption}
-                className="inline-flex items-center gap-1 px-3 py-2 rounded-lg text-xs font-medium bg-white/[0.08] hover:bg-white/[0.14] text-white whitespace-nowrap"
-              >
-                <Plus className="h-3.5 w-3.5 text-amber-400" />
-                Add Cue
-              </button>
-            </div>
-
-            {/* Caption Cues List */}
-            <div className="space-y-2 max-h-[340px] overflow-y-auto pr-1">
-              {project.captions.length === 0 ? (
-                <p className="text-xs text-slate-400 py-6 text-center">
-                  No lyric cues added yet. Import an .srt file or add a caption line above.
-                </p>
-              ) : (
-                project.captions.map((cue) => (
-                  <div
-                    key={cue.id}
-                    className="p-2.5 rounded-lg bg-[#080C17] border border-white/[0.08] space-y-2"
+                {project.captions.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={handleExportSrt}
+                    className="px-3 py-1.5 rounded-lg text-xs font-medium bg-white/[0.06] hover:bg-white/[0.1] text-slate-200 border border-white/[0.08] whitespace-nowrap"
                   >
-                    <div className="flex items-center justify-between gap-2 text-[11px] font-mono tabular-nums">
-                      <div className="flex items-center gap-1.5">
-                        <input
-                          type="number"
-                          step="0.1"
-                          min="0"
-                          value={cue.startTime}
-                          onChange={(e) => {
-                            const val = Math.max(0, Number(e.target.value));
-                            onUpdateProject((p) => ({
-                              ...p,
-                              captions: p.captions.map((c) =>
-                                c.id === cue.id
-                                  ? { ...c, startTime: val, endTime: Math.max(val + 0.5, c.endTime) }
-                                  : c,
-                              ),
-                            }));
-                          }}
-                          className="w-16 px-1.5 py-1 rounded bg-[#0D1322] border border-white/[0.1] text-slate-200"
-                          aria-label="Cue start seconds"
-                        />
-                        <span className="text-slate-500">→</span>
-                        <input
-                          type="number"
-                          step="0.1"
-                          min={cue.startTime + 0.2}
-                          value={cue.endTime}
-                          onChange={(e) => {
-                            const val = Math.max(cue.startTime + 0.2, Number(e.target.value));
-                            onUpdateProject((p) => ({
-                              ...p,
-                              captions: p.captions.map((c) =>
-                                c.id === cue.id ? { ...c, endTime: val } : c,
-                              ),
-                            }));
-                          }}
-                          className="w-16 px-1.5 py-1 rounded bg-[#0D1322] border border-white/[0.1] text-slate-200"
-                          aria-label="Cue end seconds"
-                        />
+                    Download .SRT
+                  </button>
+                )}
+              </div>
+
+              {srtStatus && <p className="text-xs text-amber-300">{srtStatus}</p>}
+
+              <div className="flex gap-2">
+                <input
+                  type="text"
+                  value={newLyricText}
+                  onChange={(e) => setNewLyricText(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') handleAddCaption();
+                  }}
+                  placeholder={`Type lyric line at ${formatTime(currentTimelineTime, true)}...`}
+                  className="flex-1 px-3 py-2 rounded-lg bg-[#080C17] border border-white/[0.1] text-xs text-slate-100 focus:border-amber-400 focus:outline-none"
+                />
+                <button
+                  type="button"
+                  onClick={handleAddCaption}
+                  className="inline-flex items-center gap-1 px-3 py-2 rounded-lg text-xs font-medium bg-white/[0.08] hover:bg-white/[0.14] text-white whitespace-nowrap"
+                >
+                  <Plus className="h-3.5 w-3.5 text-amber-400" />
+                  Add Line
+                </button>
+              </div>
+
+              <div className="space-y-2 max-h-[210px] overflow-y-auto pr-1">
+                {project.captions.length === 0 ? (
+                  <p className="text-xs text-slate-400 py-4 text-center">
+                    No lyric lines added yet. Upload an .srt/.lrc file or type a line above.
+                  </p>
+                ) : (
+                  project.captions.map((cue) => (
+                    <div
+                      key={cue.id}
+                      className="p-2.5 rounded-lg bg-[#080C17] border border-white/[0.08] space-y-2"
+                    >
+                      <div className="flex items-center justify-between gap-2 text-[11px] font-mono tabular-nums">
+                        <div className="flex items-center gap-1.5">
+                          <input
+                            type="number"
+                            step="0.1"
+                            min="0"
+                            value={cue.startTime}
+                            onChange={(e) => {
+                              const val = Math.max(0, Number(e.target.value));
+                              onUpdateProject((p) => ({
+                                ...p,
+                                captions: p.captions.map((c) =>
+                                  c.id === cue.id
+                                    ? { ...c, startTime: val, endTime: Math.max(val + 0.5, c.endTime) }
+                                    : c,
+                                ),
+                              }));
+                            }}
+                            className="w-16 px-1.5 py-1 rounded bg-[#0D1322] border border-white/[0.1] text-slate-200"
+                            aria-label="Cue start seconds"
+                          />
+                          <span className="text-slate-500">→</span>
+                          <input
+                            type="number"
+                            step="0.1"
+                            min={cue.startTime + 0.2}
+                            value={cue.endTime}
+                            onChange={(e) => {
+                              const val = Math.max(cue.startTime + 0.2, Number(e.target.value));
+                              onUpdateProject((p) => ({
+                                ...p,
+                                captions: p.captions.map((c) =>
+                                  c.id === cue.id ? { ...c, endTime: val } : c,
+                                ),
+                              }));
+                            }}
+                            className="w-16 px-1.5 py-1 rounded bg-[#0D1322] border border-white/[0.1] text-slate-200"
+                            aria-label="Cue end seconds"
+                          />
+                          <button
+                            type="button"
+                            onClick={() =>
+                              onUpdateProject((p) => ({
+                                ...p,
+                                captions: p.captions.map((c) =>
+                                  c.id === cue.id
+                                    ? {
+                                        ...c,
+                                        startTime: Math.round(currentTimelineTime * 10) / 10,
+                                        endTime: Math.max(
+                                          Math.round(currentTimelineTime * 10) / 10 + 2,
+                                          c.endTime,
+                                        ),
+                                      }
+                                    : c,
+                                ),
+                              }))
+                            }
+                            className="px-1.5 py-1 rounded bg-white/[0.05] hover:bg-amber-400/20 text-amber-300"
+                            title="Set start time to current playhead"
+                          >
+                            Sync Now
+                          </button>
+                        </div>
                         <button
                           type="button"
                           onClick={() =>
                             onUpdateProject((p) => ({
                               ...p,
-                              captions: p.captions.map((c) =>
-                                c.id === cue.id
-                                  ? {
-                                      ...c,
-                                      startTime: Math.round(currentTimelineTime * 10) / 10,
-                                      endTime: Math.max(
-                                        Math.round(currentTimelineTime * 10) / 10 + 2,
-                                        c.endTime,
-                                      ),
-                                    }
-                                  : c,
-                              ),
+                              captions: p.captions.filter((c) => c.id !== cue.id),
                             }))
                           }
-                          className="px-1.5 py-1 rounded bg-white/[0.05] hover:bg-amber-400/20 text-amber-300"
-                          title="Set start time to current playhead"
+                          aria-label="Delete caption cue"
+                          className="text-slate-500 hover:text-rose-400 p-1"
                         >
-                          Sync Now
+                          <Trash2 className="h-3.5 w-3.5" />
                         </button>
                       </div>
+
+                      <input
+                        type="text"
+                        value={cue.text}
+                        onChange={(e) =>
+                          onUpdateProject((p) => ({
+                            ...p,
+                            captions: p.captions.map((c) =>
+                              c.id === cue.id
+                                ? { ...c, text: sanitizeMultilineText(e.target.value, 240) }
+                                : c,
+                            ),
+                          }))
+                        }
+                        className="w-full px-2.5 py-1.5 rounded bg-[#0D1322] border border-white/[0.08] text-xs text-slate-100"
+                      />
+                    </div>
+                  ))
+                )}
+              </div>
+            </div>
+
+            {/* Collapsible Advanced Typography & Extra Fields */}
+            <div className="rounded-lg bg-[#080C17] border border-white/[0.08]">
+              <button
+                type="button"
+                onClick={() => setShowLyricsAdvanced((v) => !v)}
+                className="w-full flex items-center justify-between px-3 py-2 text-xs text-slate-300 hover:text-white"
+              >
+                <span className="flex items-center gap-1.5">
+                  <SlidersHorizontal className="h-3.5 w-3.5 text-amber-400" />
+                  Advanced Settings (Album, Subtitle, Font & Animation)
+                </span>
+                {showLyricsAdvanced ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
+              </button>
+              {showLyricsAdvanced && (
+                <div className="p-3 pt-2 border-t border-white/[0.06] space-y-3">
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                    <label className="block space-y-1 text-xs">
+                      <span className="text-slate-400">Album Name</span>
+                      <input
+                        type="text"
+                        value={project.textOverlay.album}
+                        onChange={(e) =>
+                          onUpdateProject((p) => ({
+                            ...p,
+                            textOverlay: { ...p.textOverlay, album: sanitizeText(e.target.value, 120) },
+                          }))
+                        }
+                        placeholder="Album title"
+                        className="w-full px-2.5 py-1.5 rounded-lg bg-[#0D1322] border border-white/[0.1] text-slate-100"
+                      />
+                    </label>
+                    <label className="block space-y-1 text-xs">
+                      <span className="text-slate-400">Subtitle / Kicker</span>
+                      <input
+                        type="text"
+                        value={project.textOverlay.subtitle}
+                        onChange={(e) =>
+                          onUpdateProject((p) => ({
+                            ...p,
+                            textOverlay: { ...p.textOverlay, subtitle: sanitizeText(e.target.value, 140) },
+                          }))
+                        }
+                        placeholder="Official Visualizer"
+                        className="w-full px-2.5 py-1.5 rounded-lg bg-[#0D1322] border border-white/[0.1] text-slate-100"
+                      />
+                    </label>
+                    <label className="block space-y-1 text-xs">
+                      <span className="text-slate-400">Custom Text</span>
+                      <input
+                        type="text"
+                        value={project.textOverlay.customText}
+                        onChange={(e) =>
+                          onUpdateProject((p) => ({
+                            ...p,
+                            textOverlay: { ...p.textOverlay, customText: sanitizeText(e.target.value, 200) },
+                          }))
+                        }
+                        placeholder="Label / Year"
+                        className="w-full px-2.5 py-1.5 rounded-lg bg-[#0D1322] border border-white/[0.1] text-slate-100"
+                      />
+                    </label>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-2.5 text-xs">
+                    <label className="space-y-1">
+                      <span className="text-slate-400 block">Font Family</span>
+                      <select
+                        value={project.textOverlay.fontFamily}
+                        onChange={(e) =>
+                          onUpdateProject((p) => ({
+                            ...p,
+                            textOverlay: {
+                              ...p.textOverlay,
+                              fontFamily: e.target.value as StudioProject['textOverlay']['fontFamily'],
+                            },
+                          }))
+                        }
+                        className="w-full px-2.5 py-2 rounded-lg bg-[#0D1322] border border-white/[0.1] text-slate-100"
+                      >
+                        <option value="Outfit">Outfit (Display)</option>
+                        <option value="Plus Jakarta Sans">Plus Jakarta Sans</option>
+                        <option value="JetBrains Mono">JetBrains Mono</option>
+                        <option value="Georgia">Georgia Serif</option>
+                      </select>
+                    </label>
+
+                    <label className="space-y-1">
+                      <span className="text-slate-400 block">Text Animation</span>
+                      <select
+                        value={project.textOverlay.animation}
+                        onChange={(e) =>
+                          onUpdateProject((p) => ({
+                            ...p,
+                            textOverlay: { ...p.textOverlay, animation: e.target.value as TextAnimation },
+                          }))
+                        }
+                        className="w-full px-2.5 py-2 rounded-lg bg-[#0D1322] border border-white/[0.1] text-slate-100"
+                      >
+                        <option value="none">Static</option>
+                        <option value="fade">Fade In</option>
+                        <option value="slide">Slide Up</option>
+                        <option value="pulse">Beat Pulse</option>
+                      </select>
+                    </label>
+                  </div>
+
+                  <div className="grid grid-cols-3 gap-2 text-xs">
+                    {(['top', 'center', 'bottom'] as TextPosition[]).map((pos) => (
                       <button
+                        key={pos}
                         type="button"
                         onClick={() =>
                           onUpdateProject((p) => ({
                             ...p,
-                            captions: p.captions.filter((c) => c.id !== cue.id),
+                            textOverlay: { ...p.textOverlay, position: pos },
                           }))
                         }
-                        aria-label="Delete caption cue"
-                        className="text-slate-500 hover:text-rose-400 p-1"
+                        className={`py-1.5 rounded-lg capitalize border ${
+                          project.textOverlay.position === pos
+                            ? 'bg-amber-400 text-slate-950 border-amber-400 font-semibold'
+                            : 'bg-[#0D1322] text-slate-300 border-white/[0.08]'
+                        }`}
                       >
-                        <Trash2 className="h-3.5 w-3.5" />
+                        {pos}
                       </button>
-                    </div>
-
-                    <input
-                      type="text"
-                      value={cue.text}
-                      onChange={(e) =>
-                        onUpdateProject((p) => ({
-                          ...p,
-                          captions: p.captions.map((c) =>
-                            c.id === cue.id
-                              ? { ...c, text: sanitizeMultilineText(e.target.value, 240) }
-                              : c,
-                          ),
-                        }))
-                      }
-                      className="w-full px-2.5 py-1.5 rounded bg-[#0D1322] border border-white/[0.08] text-xs text-slate-100"
-                    />
+                    ))}
                   </div>
-                ))
+
+                  <div className="grid grid-cols-2 gap-3 text-xs">
+                    <label className="space-y-1">
+                      <span className="text-slate-400 block">Text Color</span>
+                      <input
+                        type="color"
+                        value={project.textOverlay.color}
+                        onChange={(e) =>
+                          onUpdateProject((p) => ({
+                            ...p,
+                            textOverlay: { ...p.textOverlay, color: e.target.value },
+                          }))
+                        }
+                        className="w-full h-9 rounded-md bg-[#0D1322] border border-white/[0.1]"
+                      />
+                    </label>
+                    <label className="space-y-1">
+                      <span className="text-slate-400 block">
+                        Text Size ({Math.round(project.textOverlay.size * 100)}%)
+                      </span>
+                      <input
+                        type="range"
+                        min={0.6}
+                        max={1.7}
+                        step={0.05}
+                        value={project.textOverlay.size}
+                        onChange={(e) =>
+                          onUpdateProject((p) => ({
+                            ...p,
+                            textOverlay: { ...p.textOverlay, size: Number(e.target.value) },
+                          }))
+                        }
+                        className="studio-range w-full mt-2.5"
+                      />
+                    </label>
+                  </div>
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+
+        {/* E. MOTION EFFECTS */}
+        {section === 'effects' && (
+          <div className="space-y-4">
+            <div>
+              <h3 className="text-xs font-semibold text-white">E. Motion Effects</h3>
+              <p className="text-[11px] text-slate-400 mt-0.5">
+                Pick a clean motion preset, or open Advanced Settings to toggle individual effects.
+              </p>
+            </div>
+
+            <div className="grid grid-cols-3 gap-2">
+              {(
+                [
+                  { id: 'minimal', label: 'Minimal', sub: 'Fastest render' },
+                  { id: 'balanced', label: 'Balanced', sub: 'Glow + Zoom' },
+                  { id: 'dynamic', label: 'Dynamic', sub: 'All stage FX' },
+                ] as const
+              ).map((preset) => (
+                <button
+                  key={preset.id}
+                  type="button"
+                  onClick={() => applyEffectPreset(preset.id)}
+                  className="p-2.5 rounded-lg bg-[#080C17] border border-white/[0.08] hover:border-amber-500/40 text-left transition-colors"
+                >
+                  <p className="text-xs font-semibold text-white">{preset.label}</p>
+                  <p className="text-[10px] text-slate-400 mt-0.5">{preset.sub}</p>
+                </button>
+              ))}
+            </div>
+
+            <label className="block space-y-1 text-xs">
+              <div className="flex justify-between">
+                <span className="text-slate-400">Effects Strength</span>
+                <span className="font-mono tabular-nums text-slate-200">
+                  {Math.round(project.effects.intensity * 100)}%
+                </span>
+              </div>
+              <input
+                type="range"
+                min={0.2}
+                max={1.5}
+                step={0.05}
+                value={project.effects.intensity}
+                onChange={(e) =>
+                  onUpdateProject((p) => ({
+                    ...p,
+                    effects: { ...p.effects, intensity: Number(e.target.value) },
+                  }))
+                }
+                className="studio-range w-full"
+              />
+            </label>
+
+            {/* Collapsible Advanced Individual Effect Toggles */}
+            <div className="rounded-lg bg-[#080C17] border border-white/[0.08]">
+              <button
+                type="button"
+                onClick={() => setShowEffectsAdvanced((v) => !v)}
+                className="w-full flex items-center justify-between px-3 py-2 text-xs text-slate-300 hover:text-white"
+              >
+                <span className="flex items-center gap-1.5">
+                  <SlidersHorizontal className="h-3.5 w-3.5 text-amber-400" />
+                  Advanced Settings (Individual Motion Effects)
+                </span>
+                {showEffectsAdvanced ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
+              </button>
+              {showEffectsAdvanced && (
+                <div className="p-3 pt-2 border-t border-white/[0.06] grid grid-cols-2 gap-2">
+                  {EFFECT_TOGGLES.map((fx) => {
+                    const enabled = project.effects[fx.key];
+                    return (
+                      <button
+                        key={fx.key}
+                        type="button"
+                        onClick={() =>
+                          onUpdateProject((p) => ({
+                            ...p,
+                            effects: { ...p.effects, [fx.key]: !p.effects[fx.key] },
+                          }))
+                        }
+                        className={`px-2.5 py-2 rounded-lg text-xs text-left border transition-colors ${
+                          enabled
+                            ? 'bg-amber-500/15 text-amber-300 border-amber-500/35'
+                            : 'bg-[#0D1322] text-slate-400 border-white/[0.08] hover:text-slate-200'
+                        }`}
+                      >
+                        {fx.label}
+                      </button>
+                    );
+                  })}
+                </div>
               )}
             </div>
           </div>

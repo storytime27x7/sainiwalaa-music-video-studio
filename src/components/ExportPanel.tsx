@@ -1,0 +1,599 @@
+import { useEffect, useRef, useState } from 'react';
+import {
+  AlertTriangle,
+  CheckCircle2,
+  ChevronDown,
+  ChevronUp,
+  Clock,
+  Download,
+  Film,
+  Loader2,
+  RotateCcw,
+  SlidersHorizontal,
+  UploadCloud,
+  XCircle,
+} from 'lucide-react';
+import {
+  FORMAT_SPECS,
+  type AspectFormat,
+  type ExportQuality,
+  type ExportResolution,
+  type ExportStage,
+  type ExportedVideoResult,
+  type ExportProgress,
+  type StudioProject,
+} from '../types/studio';
+import { formatBytes } from '../utils/security';
+import { formatTime } from '../utils/srt';
+import { buildExportPlan, exportProjectToMp4, isFfmpegCached } from '../utils/videoExporter';
+
+interface ExportPanelProps {
+  project: StudioProject;
+  audioBuffer: AudioBuffer | null;
+  defaultLowMemory: boolean;
+  onChangeFormat?: (format: AspectFormat) => void;
+  onChangeFps?: (fps: 24 | 30) => void;
+  onExportComplete: (result: ExportedVideoResult) => void;
+  onSendToYouTube: (result: ExportedVideoResult) => void;
+  onCloseModal?: () => void;
+  onBackToPreview?: () => void;
+  compact?: boolean;
+}
+
+const EXPORT_STAGES: Array<{ id: ExportStage; label: string }> = [
+  { id: 'preparing-audio', label: 'Preparing audio' },
+  { id: 'preparing-visuals', label: 'Preparing visuals' },
+  { id: 'rendering-video', label: 'Rendering video' },
+  { id: 'encoding-mp4', label: 'Encoding MP4' },
+  { id: 'finalizing', label: 'Finalizing file' },
+  { id: 'ready', label: 'Download ready' },
+];
+
+const STAGE_ORDER: Record<ExportStage, number> = {
+  idle: -1,
+  'preparing-audio': 0,
+  'preparing-visuals': 1,
+  'rendering-video': 2,
+  'encoding-mp4': 3,
+  finalizing: 4,
+  ready: 5,
+  error: -1,
+  cancelled: -1,
+};
+
+export function ExportPanel({
+  project,
+  audioBuffer,
+  defaultLowMemory,
+  onChangeFormat,
+  onChangeFps,
+  onExportComplete,
+  onSendToYouTube,
+  onCloseModal,
+  onBackToPreview,
+  compact = false,
+}: ExportPanelProps) {
+  const [format, setFormat] = useState<AspectFormat>(project.format);
+  const [resolution, setResolution] = useState<ExportResolution>(
+    defaultLowMemory ? '720p' : '1080p',
+  );
+  const [fps, setFps] = useState<24 | 30>(project.fps);
+  const [quality, setQuality] = useState<ExportQuality>('standard');
+  const [showAdvanced, setShowAdvanced] = useState(false);
+
+  const [progress, setProgress] = useState<ExportProgress>({
+    phase: 'idle',
+    percent: 0,
+    message: 'Ready to render MP4 in browser.',
+    elapsedSeconds: 0,
+  });
+  const [liveElapsed, setLiveElapsed] = useState(0);
+  const [result, setResult] = useState<ExportedVideoResult | null>(null);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [downloadedOnce, setDownloadedOnce] = useState(false);
+
+  const abortRef = useRef<AbortController | null>(null);
+  const exportStartedAtRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    setFormat(project.format);
+  }, [project.format]);
+
+  useEffect(() => {
+    setFps(project.fps);
+  }, [project.fps]);
+
+  const isRunning =
+    progress.phase === 'preparing-audio' ||
+    progress.phase === 'preparing-visuals' ||
+    progress.phase === 'rendering-video' ||
+    progress.phase === 'encoding-mp4' ||
+    progress.phase === 'finalizing';
+
+  useEffect(() => {
+    if (!isRunning) {
+      exportStartedAtRef.current = null;
+      return;
+    }
+    if (!exportStartedAtRef.current) {
+      exportStartedAtRef.current = Date.now();
+    }
+    const timer = window.setInterval(() => {
+      if (exportStartedAtRef.current) {
+        setLiveElapsed(Math.max(0, Math.floor((Date.now() - exportStartedAtRef.current) / 1000)));
+      }
+    }, 500);
+    return () => window.clearInterval(timer);
+  }, [isRunning]);
+
+  const trimStart = project.audioMeta?.trimStart ?? 0;
+  const trimEnd = project.audioMeta?.trimEnd ?? audioBuffer?.duration ?? 0;
+  const duration = Math.max(0, trimEnd - trimStart);
+  const plan = buildExportPlan(format, fps, duration, resolution, quality);
+  const spec = FORMAT_SPECS[format];
+
+  const handleStartExport = async () => {
+    if (!audioBuffer || duration < 0.5) {
+      setErrorMsg('Please load an MP3 or WAV audio file (at least 0.5s trimmed duration) in Step 1 before exporting.');
+      return;
+    }
+
+    setErrorMsg(null);
+    setDownloadedOnce(false);
+    setLiveElapsed(0);
+    if (result?.url) {
+      URL.revokeObjectURL(result.url);
+      setResult(null);
+    }
+
+    const controller = new AbortController();
+    abortRef.current = controller;
+    exportStartedAtRef.current = Date.now();
+
+    try {
+      const exported = await exportProjectToMp4({
+        project,
+        audioBuffer,
+        format,
+        resolution,
+        fps,
+        quality,
+        signal: controller.signal,
+        onProgress: (p) => {
+          setProgress(p);
+          setLiveElapsed(p.elapsedSeconds);
+        },
+      });
+      setResult(exported);
+      onExportComplete(exported);
+    } catch (err) {
+      if (err instanceof DOMException && err.name === 'AbortError') {
+        setProgress({
+          phase: 'cancelled',
+          percent: 0,
+          message: 'Export cancelled. Temporary render memory released.',
+          elapsedSeconds: liveElapsed,
+        });
+      } else {
+        const msg = err instanceof Error ? err.message : 'MP4 export failed.';
+        setErrorMsg(msg);
+        setProgress({
+          phase: 'error',
+          percent: 0,
+          message: msg,
+          elapsedSeconds: liveElapsed,
+        });
+      }
+    } finally {
+      abortRef.current = null;
+    }
+  };
+
+  const handleCancel = () => {
+    abortRef.current?.abort();
+  };
+
+  const handleDownload = () => {
+    if (!result) return;
+    const a = document.createElement('a');
+    a.href = result.url;
+    a.download = result.fileName;
+    a.click();
+    setDownloadedOnce(true);
+  };
+
+  const applyLowMemoryPreset = () => {
+    setResolution('720p');
+    setFps(24);
+    onChangeFps?.(24);
+    setQuality('standard');
+  };
+
+  const activeStageIndex = STAGE_ORDER[progress.phase];
+  const displayElapsed = isRunning ? Math.max(liveElapsed, progress.elapsedSeconds) : progress.elapsedSeconds;
+
+  return (
+    <div className="space-y-4">
+      {!audioBuffer && (
+        <div className="p-3.5 rounded-lg bg-amber-500/10 border border-amber-500/30 text-xs text-amber-200 flex items-start gap-2.5">
+          <AlertTriangle className="h-4 w-4 text-amber-400 shrink-0 mt-0.5" />
+          <span>
+            No song loaded yet. Go to <strong>Step 1 — Add Song</strong> to upload an MP3 or WAV file before exporting.
+          </span>
+        </div>
+      )}
+
+      {/* Essential Settings Only */}
+      <div className={`grid grid-cols-1 ${compact ? 'sm:grid-cols-2' : 'md:grid-cols-2 lg:grid-cols-4'} gap-3`}>
+        {/* Resolution */}
+        <div className="p-3.5 rounded-xl bg-[#080C17] border border-white/[0.08] space-y-2">
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-medium text-slate-300">Resolution</span>
+            <span className="text-[11px] font-mono text-slate-400">
+              {plan.width}×{plan.height}
+            </span>
+          </div>
+          <div className="grid grid-cols-2 gap-2">
+            {(
+              [
+                { id: '720p', label: '720p', sub: `${spec.lowMemWidth}×${spec.lowMemHeight}` },
+                { id: '1080p', label: '1080p', sub: `${spec.width}×${spec.height}` },
+              ] as const
+            ).map((opt) => (
+              <button
+                key={opt.id}
+                type="button"
+                disabled={isRunning}
+                onClick={() => setResolution(opt.id)}
+                className={`py-2 px-2.5 rounded-lg text-left border transition-colors ${
+                  resolution === opt.id
+                    ? 'bg-amber-400 text-slate-950 border-amber-400 font-semibold'
+                    : 'bg-[#0D1322] text-slate-300 border-white/[0.08] hover:border-white/20'
+                }`}
+              >
+                <span className="block text-xs">{opt.label}</span>
+                <span className={`block text-[10px] font-mono ${resolution === opt.id ? 'text-slate-900' : 'text-slate-400'}`}>
+                  {opt.sub}
+                </span>
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {/* Frame Rate */}
+        <div className="p-3.5 rounded-xl bg-[#080C17] border border-white/[0.08] space-y-2">
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-medium text-slate-300">Frame Rate</span>
+            <span className="text-[11px] text-slate-400">Smoothness</span>
+          </div>
+          <div className="grid grid-cols-2 gap-2">
+            {([24, 30] as const).map((val) => (
+              <button
+                key={val}
+                type="button"
+                disabled={isRunning}
+                onClick={() => {
+                  setFps(val);
+                  onChangeFps?.(val);
+                }}
+                className={`py-2 px-2.5 rounded-lg text-left border transition-colors ${
+                  fps === val
+                    ? 'bg-amber-400 text-slate-950 border-amber-400 font-semibold'
+                    : 'bg-[#0D1322] text-slate-300 border-white/[0.08] hover:border-white/20'
+                }`}
+              >
+                <span className="block text-xs font-mono tabular-nums">{val} FPS</span>
+                <span className={`block text-[10px] ${fps === val ? 'text-slate-900' : 'text-slate-400'}`}>
+                  {val === 24 ? 'Faster render' : 'Smooth motion'}
+                </span>
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {/* Format */}
+        <div className="p-3.5 rounded-xl bg-[#080C17] border border-white/[0.08] space-y-2">
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-medium text-slate-300">Format</span>
+            <span className="text-[11px] font-mono text-amber-400">{spec.ratioLabel}</span>
+          </div>
+          <div className="py-2 px-3 rounded-lg bg-[#0D1322] border border-white/[0.08]">
+            <p className="text-xs font-semibold text-white">MP4 (H.264 + AAC)</p>
+            <p className="text-[11px] text-slate-400 mt-0.5">
+              YouTube, Instagram & Mobile ready
+            </p>
+          </div>
+        </div>
+
+        {/* Quality */}
+        <div className="p-3.5 rounded-xl bg-[#080C17] border border-white/[0.08] space-y-2">
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-medium text-slate-300">Quality</span>
+            <span className="text-[11px] text-slate-400">File clarity</span>
+          </div>
+          <div className="grid grid-cols-2 gap-2">
+            {(
+              [
+                { id: 'standard', label: 'Standard', sub: 'Fast · Smaller' },
+                { id: 'high', label: 'High', sub: 'Crisper · Larger' },
+              ] as const
+            ).map((q) => (
+              <button
+                key={q.id}
+                type="button"
+                disabled={isRunning}
+                onClick={() => setQuality(q.id)}
+                className={`py-2 px-2.5 rounded-lg text-left border transition-colors ${
+                  quality === q.id
+                    ? 'bg-amber-400 text-slate-950 border-amber-400 font-semibold'
+                    : 'bg-[#0D1322] text-slate-300 border-white/[0.08] hover:border-white/20'
+                }`}
+              >
+                <span className="block text-xs">{q.label}</span>
+                <span className={`block text-[10px] ${quality === q.id ? 'text-slate-900' : 'text-slate-400'}`}>
+                  {q.sub}
+                </span>
+              </button>
+            ))}
+          </div>
+        </div>
+      </div>
+
+      {/* Collapsible Advanced Settings (Collapsed by Default) */}
+      <div className="rounded-xl bg-[#080C17] border border-white/[0.08] overflow-hidden">
+        <button
+          type="button"
+          onClick={() => setShowAdvanced((v) => !v)}
+          className="w-full flex items-center justify-between px-4 py-2.5 text-xs font-medium text-slate-300 hover:text-white hover:bg-white/[0.02]"
+        >
+          <span className="flex items-center gap-2">
+            <SlidersHorizontal className="h-3.5 w-3.5 text-amber-400" />
+            Advanced Settings (Aspect Ratio, Low-Memory Preset, RAM Estimate)
+          </span>
+          {showAdvanced ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
+        </button>
+
+        {showAdvanced && (
+          <div className="px-4 pb-4 pt-2 border-t border-white/[0.06] space-y-3">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+              {(['landscape', 'shorts', 'square'] as AspectFormat[]).map((fmt) => {
+                const s = FORMAT_SPECS[fmt];
+                const w = resolution === '720p' ? s.lowMemWidth : s.width;
+                const h = resolution === '720p' ? s.lowMemHeight : s.height;
+                return (
+                  <button
+                    key={fmt}
+                    type="button"
+                    disabled={isRunning}
+                    onClick={() => {
+                      setFormat(fmt);
+                      onChangeFormat?.(fmt);
+                    }}
+                    className={`p-2.5 rounded-lg text-left border transition-colors ${
+                      format === fmt
+                        ? 'bg-amber-400/15 border-amber-400 text-white'
+                        : 'bg-[#0D1322] border-white/[0.08] text-slate-300 hover:border-white/20'
+                    }`}
+                  >
+                    <p className="text-xs font-semibold">{s.label}</p>
+                    <p className="text-[11px] font-mono tabular-nums text-slate-400">
+                      {w}×{h} ({s.ratioLabel})
+                    </p>
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-3 pt-1 text-xs">
+              <div className="flex flex-wrap items-center gap-4 font-mono tabular-nums text-slate-300">
+                <span>Duration: {formatTime(duration, true)}</span>
+                <span>Frames: {plan.totalFrames}</span>
+                <span>Est. RAM: {formatBytes(plan.estimatedMemoryBytes)}</span>
+                <span>Encoder: {isFfmpegCached() ? 'Cached in Memory' : 'Downloads ~31MB once'}</span>
+              </div>
+
+              <button
+                type="button"
+                disabled={isRunning}
+                onClick={applyLowMemoryPreset}
+                className="px-3 py-1.5 rounded-lg text-xs font-medium bg-white/[0.06] hover:bg-white/[0.1] text-amber-300 border border-white/[0.08]"
+              >
+                Apply Low-Memory Preset (720p · 24 FPS)
+              </button>
+            </div>
+          </div>
+        )}
+      </div>
+
+      {plan.memoryWarning && (
+        <div className="p-3 rounded-lg bg-amber-500/10 border border-amber-500/30 text-xs text-amber-200 flex items-start gap-2">
+          <AlertTriangle className="h-4 w-4 text-amber-400 shrink-0 mt-0.5" />
+          <span>{plan.memoryWarning}</span>
+        </div>
+      )}
+
+      {/* Primary Action Bar */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center gap-2">
+          {onBackToPreview && !isRunning && (
+            <button
+              type="button"
+              onClick={onBackToPreview}
+              className="px-4 py-2.5 rounded-lg text-xs font-medium bg-white/[0.05] hover:bg-white/[0.09] text-slate-200 border border-white/[0.08]"
+            >
+              Back to Preview
+            </button>
+          )}
+          {onCloseModal && !isRunning && (
+            <button
+              type="button"
+              onClick={onCloseModal}
+              className="px-4 py-2.5 rounded-lg text-xs font-medium text-slate-300 hover:text-white"
+            >
+              Close
+            </button>
+          )}
+        </div>
+
+        <div className="flex items-center gap-2.5 ml-auto">
+          {isRunning ? (
+            <button
+              type="button"
+              onClick={handleCancel}
+              className="inline-flex items-center gap-2 px-5 py-2.5 rounded-lg text-xs font-semibold bg-rose-500/20 text-rose-200 border border-rose-500/40 hover:bg-rose-500/30"
+            >
+              <XCircle className="h-4 w-4" />
+              Cancel Export
+            </button>
+          ) : (
+            <button
+              type="button"
+              disabled={!audioBuffer}
+              onClick={() => void handleStartExport()}
+              className="inline-flex items-center gap-2 px-6 py-2.5 rounded-lg text-sm font-semibold bg-amber-400 text-slate-950 hover:bg-amber-300 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
+            >
+              {progress.phase === 'error' ? (
+                <>
+                  <RotateCcw className="h-4 w-4" />
+                  Retry Export
+                </>
+              ) : (
+                <>
+                  <Film className="h-4 w-4" />
+                  {result ? 'Re-export MP4' : 'Export MP4'}
+                </>
+              )}
+            </button>
+          )}
+        </div>
+      </div>
+
+      {/* 6-Stage Progress Panel */}
+      {progress.phase !== 'idle' && (
+        <div className="p-4 rounded-xl bg-[#080C17] border border-white/[0.08] space-y-3.5">
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+            <span className="flex items-center gap-2 font-medium text-slate-100">
+              {isRunning && <Loader2 className="h-4 w-4 text-amber-400 animate-spin" />}
+              {progress.phase === 'ready' && <CheckCircle2 className="h-4 w-4 text-emerald-400" />}
+              {(progress.phase === 'error' || progress.phase === 'cancelled') && (
+                <XCircle className="h-4 w-4 text-rose-400" />
+              )}
+              {progress.message}
+            </span>
+            <div className="flex items-center gap-3 font-mono tabular-nums">
+              <span className="inline-flex items-center gap-1 text-slate-400">
+                <Clock className="h-3.5 w-3.5" />
+                Elapsed {displayElapsed}s
+              </span>
+              {progress.estimatedSecondsRemaining != null && isRunning && (
+                <span className="text-slate-300">
+                  ETA ~{progress.estimatedSecondsRemaining}s
+                </span>
+              )}
+              <span className="text-amber-300 font-semibold">{progress.percent}%</span>
+            </div>
+          </div>
+
+          <div className="h-2 rounded-full bg-white/[0.06] overflow-hidden">
+            <div
+              style={{ width: `${progress.percent}%` }}
+              className={`h-full transition-all duration-150 ${
+                progress.phase === 'error'
+                  ? 'bg-rose-500'
+                  : progress.phase === 'ready'
+                    ? 'bg-emerald-400'
+                    : 'bg-amber-400'
+              }`}
+            />
+          </div>
+
+          {/* 6 Clear Stage Indicators */}
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2 pt-1">
+            {EXPORT_STAGES.map((stage, idx) => {
+              const isDone =
+                progress.phase === 'ready' ||
+                (activeStageIndex > idx && activeStageIndex >= 0);
+              const isCurrent = activeStageIndex === idx && isRunning;
+              return (
+                <div
+                  key={stage.id}
+                  className={`px-2.5 py-2 rounded-lg border text-[11px] flex items-center gap-1.5 ${
+                    isDone
+                      ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-300'
+                      : isCurrent
+                        ? 'bg-amber-400/15 border-amber-400/50 text-amber-200 font-medium'
+                        : 'bg-[#0D1322] border-white/[0.06] text-slate-500'
+                  }`}
+                >
+                  {isDone ? (
+                    <CheckCircle2 className="h-3 w-3 shrink-0" />
+                  ) : isCurrent ? (
+                    <Loader2 className="h-3 w-3 shrink-0 animate-spin" />
+                  ) : (
+                    <span className="h-2 w-2 rounded-full bg-slate-600 shrink-0" />
+                  )}
+                  <span className="truncate">{stage.label}</span>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      {errorMsg && progress.phase !== 'error' && (
+        <div className="p-3 rounded-lg bg-rose-500/10 border border-rose-500/30 text-xs text-rose-200">
+          {errorMsg}
+        </div>
+      )}
+
+      {/* Render Complete + Separate Browser Download */}
+      {result && (
+        <div className="p-4 rounded-xl bg-emerald-500/10 border border-emerald-500/30 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <p className="text-xs font-semibold text-emerald-300">
+                MP4 Render Complete — Ready to Download
+              </p>
+              <p className="text-[11px] font-mono tabular-nums text-slate-300 mt-0.5">
+                {result.fileName} · {formatBytes(result.sizeBytes)} · {result.width}×{result.height} @ {result.fps} FPS · Rendered in {result.renderTimeSeconds}s
+              </p>
+            </div>
+            {downloadedOnce && (
+              <span className="text-[11px] font-medium text-emerald-300">
+                Saved to device Downloads
+              </span>
+            )}
+          </div>
+
+          <video
+            src={result.url}
+            controls
+            className="w-full max-h-60 rounded-lg bg-black border border-white/10"
+          />
+
+          <div className="flex flex-wrap gap-2.5">
+            <button
+              type="button"
+              onClick={handleDownload}
+              className="flex-1 min-w-[180px] inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg text-xs font-semibold bg-amber-400 text-slate-950 hover:bg-amber-300"
+            >
+              <Download className="h-4 w-4" />
+              Download MP4
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                onSendToYouTube(result);
+                onCloseModal?.();
+              }}
+              className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg text-xs font-medium bg-white/[0.08] hover:bg-white/[0.14] text-white border border-white/[0.1]"
+            >
+              <UploadCloud className="h-4 w-4 text-amber-400" />
+              Send to YouTube Upload
+            </button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
