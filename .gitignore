@@ -14,3 +14,5 @@ coverage/
 *.mp4
 *.webm
 *.mov
+.firebase/
+gha-creds-*.json
