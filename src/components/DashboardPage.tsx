@@ -79,31 +79,28 @@ export function DashboardPage({
     <div className="p-4 sm:p-8 max-w-[1320px] mx-auto space-y-6 sm:space-y-8">
       {/* Clean SAINIWALAA Studio Hero */}
       <section className="grid grid-cols-1 lg:grid-cols-12 gap-5 lg:gap-6 items-stretch rounded-xl bg-[#0D1322] border border-white/[0.08] overflow-hidden">
-        <div className="lg:col-span-7 p-5 sm:p-8 flex flex-col justify-between gap-5 sm:gap-6">
+        <div className="lg:col-span-7 p-5 sm:p-8 flex flex-col justify-between gap-5">
           <div className="space-y-4">
-            <div className="group/brand flex items-center gap-3.5 sm:gap-4">
+            <div className="group/brand flex items-center gap-5 sm:gap-6 pl-2 py-2">
               <BrandLogo variant="hero" active />
               <div className="min-w-0">
-                <p className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 tracking-wide uppercase">
-                  <span className="sainiwalaa-brand-text font-display text-sm sm:text-base font-bold">
-                    SAINIWALAA
-                  </span>
-                  <span className="text-xs font-semibold text-amber-400">
-                    Music Video Studio
-                  </span>
-                </p>
-                <p className="text-xs text-slate-400 mt-0.5">
-                  Official Browser Audio &amp; Video Production Suite
-                </p>
+                <span className="sainiwalaa-brand-text block font-display text-xl sm:text-2xl font-bold tracking-wider uppercase leading-tight">
+                  SAINIWALAA
+                </span>
+                <span className="block text-xs sm:text-sm font-semibold text-amber-400 tracking-wide mt-0.5">
+                  Music Video Studio
+                </span>
               </div>
             </div>
 
-            <h1 className="font-display text-[clamp(1.5rem,3.6vw,2.25rem)] leading-tight font-bold tracking-tight text-white text-balance">
-              Create Music Videos Easily in Your Browser
-            </h1>
-            <p className="text-sm sm:text-base text-slate-300 max-w-xl leading-relaxed">
-              Upload your MP3 or WAV song, add your logo, background, and lyrics, then export a ready-to-share MP4 video — completely private on your device.
-            </p>
+            <div className="space-y-2">
+              <h1 className="font-display text-[clamp(1.45rem,3.3vw,2.15rem)] leading-tight font-bold tracking-tight text-white text-balance">
+                Create Music Videos Easily in Your Browser
+              </h1>
+              <p className="text-sm sm:text-base text-slate-300 max-w-xl leading-relaxed">
+                Upload your MP3 or WAV song, add your logo, background, and lyrics, then export a ready-to-share MP4 video — completely private on your device.
+              </p>
+            </div>
           </div>
 
           <div className="flex flex-col xs:flex-row xs:flex-wrap items-stretch xs:items-center gap-2.5 sm:gap-3">

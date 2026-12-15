@@ -13,18 +13,18 @@ interface BrandLogoProps {
 }
 
 const SIZE_CLASSES: Record<BrandLogoVariant, string> = {
-  sidebar: 'w-11 h-11',
-  topbar: 'w-8 h-8 sainiwalaa-logo-shell--compact',
-  hero: 'w-20 h-20 sm:w-24 sm:h-24 md:w-28 md:h-28 sainiwalaa-logo-shell--hero',
-  login: 'w-14 h-14 sm:w-16 sm:h-16',
+  sidebar: 'w-10 h-10 sainiwalaa-logo-shell--compact',
+  topbar: 'w-7 h-7 sm:w-8 sm:h-8 sainiwalaa-logo-shell--compact',
+  hero: 'w-20 h-20 sm:w-24 sm:h-24 sainiwalaa-logo-shell--hero',
+  login: 'w-12 h-12 sm:w-14 sm:h-14 sainiwalaa-logo-shell--compact',
   footer: 'w-8 h-8 sm:w-9 sm:h-9 sainiwalaa-logo-shell--compact',
 };
 
 const PIXEL_DIMS: Record<BrandLogoVariant, number> = {
-  sidebar: 44,
+  sidebar: 40,
   topbar: 32,
-  hero: 112,
-  login: 64,
+  hero: 96,
+  login: 56,
   footer: 36,
 };
 
@@ -59,7 +59,7 @@ export function BrandLogo({
       )}
 
       <span
-        className={`relative block w-full h-full rounded-[22%] overflow-hidden ${
+        className={`relative z-[2] block w-full h-full rounded-[22%] overflow-hidden ${
           showFloat ? 'sainiwalaa-logo-float-3d' : ''
         } ${showSheen ? 'sainiwalaa-logo-sheen' : ''}`}
       >

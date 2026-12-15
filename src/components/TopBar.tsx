@@ -60,10 +60,10 @@ export function TopBar({
             aria-label="Go to SAINIWALAA Studio Dashboard"
             className="group/brand lg:hidden shrink-0 rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500"
           >
-            <BrandLogo variant="topbar" active={activePage === 'dashboard'} />
+            <BrandLogo variant="topbar" showOrbit={false} showFloat={false} />
           </button>
         ) : (
-          <BrandLogo variant="topbar" active={activePage === 'dashboard'} className="lg:hidden" />
+          <BrandLogo variant="topbar" showOrbit={false} showFloat={false} className="lg:hidden" />
         )}
 
         <div className="min-w-0 flex-1">

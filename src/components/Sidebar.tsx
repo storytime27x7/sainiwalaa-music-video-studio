@@ -130,37 +130,6 @@ export function Sidebar({
           <span>Processing</span>
           <span className="font-mono text-slate-300">Local Browser</span>
         </div>
-        <div className="pt-2 border-t border-white/[0.06] flex items-center justify-between gap-2 text-[11px]">
-          <a
-            href="/privacy-policy"
-            onClick={(e) => {
-              e.preventDefault();
-              onNavigate('privacy');
-              onCloseMobile();
-            }}
-            className={`py-1 hover:text-amber-300 transition-colors ${
-              activePage === 'privacy' ? 'text-amber-300 font-medium' : 'text-slate-400'
-            }`}
-          >
-            Privacy Policy
-          </a>
-          <span aria-hidden="true" className="text-slate-600">
-            ·
-          </span>
-          <a
-            href="/terms-of-service"
-            onClick={(e) => {
-              e.preventDefault();
-              onNavigate('terms');
-              onCloseMobile();
-            }}
-            className={`py-1 hover:text-amber-300 transition-colors ${
-              activePage === 'terms' ? 'text-amber-300 font-medium' : 'text-slate-400'
-            }`}
-          >
-            Terms of Service
-          </a>
-        </div>
       </div>
     </div>
   );
