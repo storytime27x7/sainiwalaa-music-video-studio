@@ -2,14 +2,18 @@ import {
   Disc3,
   Film,
   FolderKanban,
+  HardDrive,
   HelpCircle,
+  Layers,
   LayoutDashboard,
   LayoutTemplate,
+  Library,
   Settings,
+  Sliders,
   UploadCloud,
   X,
 } from 'lucide-react';
-import type { PageId } from '../types/studio';
+import { MAX_LIBRARY_SONGS, type PageId } from '../types/studio';
 
 interface SidebarProps {
   activePage: PageId;
@@ -17,15 +21,20 @@ interface SidebarProps {
   mobileOpen: boolean;
   onCloseMobile: () => void;
   projectCount: number;
+  libraryCount: number;
   hasAudioLoaded: boolean;
 }
 
 const NAV_ITEMS: Array<{ id: PageId; label: string; icon: typeof LayoutDashboard }> = [
   { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
-  { id: 'studio', label: 'Create New Video', icon: Film },
+  { id: 'studio', label: 'Video Studio', icon: Film },
+  { id: 'library', label: 'Music Library', icon: Library },
+  { id: 'mixer', label: 'Audio Mixer', icon: Sliders },
+  { id: 'bundle', label: 'Music Bundle Maker', icon: Layers },
   { id: 'projects', label: 'My Projects', icon: FolderKanban },
   { id: 'templates', label: 'Video Templates', icon: LayoutTemplate },
   { id: 'youtube', label: 'YouTube Upload', icon: UploadCloud },
+  { id: 'storage', label: 'Storage Manager', icon: HardDrive },
   { id: 'settings', label: 'Settings', icon: Settings },
   { id: 'help', label: 'Help / About', icon: HelpCircle },
 ];
@@ -36,6 +45,7 @@ export function Sidebar({
   mobileOpen,
   onCloseMobile,
   projectCount,
+  libraryCount,
   hasAudioLoaded,
 }: SidebarProps) {
   const navContent = (
@@ -98,6 +108,11 @@ export function Sidebar({
                   {projectCount}
                 </span>
               )}
+              {item.id === 'library' && (
+                <span className="text-xs font-mono tabular-nums text-amber-300">
+                  {libraryCount}/{MAX_LIBRARY_SONGS}
+                </span>
+              )}
             </button>
           );
         })}
@@ -120,12 +135,10 @@ export function Sidebar({
 
   return (
     <>
-      {/* Desktop sidebar */}
       <aside className="hidden lg:block w-[248px] shrink-0 h-screen sticky top-0">
         {navContent}
       </aside>
 
-      {/* Mobile drawer */}
       {mobileOpen && (
         <div className="fixed inset-0 z-50 lg:hidden flex">
           <div

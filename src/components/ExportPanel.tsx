@@ -5,6 +5,7 @@ import {
   ChevronDown,
   ChevronUp,
   Clock,
+  Cpu,
   Download,
   Film,
   Loader2,
@@ -25,7 +26,13 @@ import {
 } from '../types/studio';
 import { formatBytes } from '../utils/security';
 import { formatTime } from '../utils/srt';
-import { buildExportPlan, exportProjectToMp4, isFfmpegCached } from '../utils/videoExporter';
+import {
+  buildExportPlan,
+  exportProjectToMp4,
+  getExportCapabilities,
+  isFfmpegCached,
+  normalizeExportQuality,
+} from '../utils/videoExporter';
 
 interface ExportPanelProps {
   project: StudioProject;
@@ -78,7 +85,7 @@ export function ExportPanel({
     defaultLowMemory ? '720p' : '1080p',
   );
   const [fps, setFps] = useState<24 | 30>(project.fps);
-  const [quality, setQuality] = useState<ExportQuality>('standard');
+  const [quality, setQuality] = useState<ExportQuality>('balanced');
   const [showAdvanced, setShowAdvanced] = useState(false);
 
   const [progress, setProgress] = useState<ExportProgress>({
@@ -146,8 +153,10 @@ export function ExportPanel({
   const trimStart = project.audioMeta?.trimStart ?? 0;
   const trimEnd = project.audioMeta?.trimEnd ?? audioBuffer?.duration ?? 0;
   const duration = Math.max(0, trimEnd - trimStart);
-  const plan = buildExportPlan(format, fps, duration, resolution, quality);
+  const normalizedQuality = normalizeExportQuality(quality);
+  const plan = buildExportPlan(format, fps, duration, resolution, normalizedQuality);
   const spec = FORMAT_SPECS[format];
+  const capabilities = getExportCapabilities();
 
   const handleStartExport = async () => {
     if (!audioBuffer || duration < 0.5) {
@@ -171,7 +180,7 @@ export function ExportPanel({
         format,
         resolution,
         fps,
-        quality,
+        quality: normalizedQuality,
         signal: controller.signal,
         onProgress: (p) => {
           setProgress(p);
@@ -217,10 +226,10 @@ export function ExportPanel({
   };
 
   const applyLowMemoryPreset = () => {
-    setResolution('720p');
+    setResolution('480p');
     setFps(24);
     onChangeFps?.(24);
-    setQuality('standard');
+    setQuality('small');
   };
 
   const activeStageIndex = STAGE_ORDER[progress.phase];
@@ -237,19 +246,20 @@ export function ExportPanel({
         </div>
       )}
 
-      {/* Essential Settings Only */}
-      <div className={`grid grid-cols-1 ${compact ? 'sm:grid-cols-2' : 'md:grid-cols-2 lg:grid-cols-4'} gap-3`}>
-        {/* Resolution */}
-        <div className="p-3.5 rounded-xl bg-[#080C17] border border-white/[0.08] space-y-2">
+      {/* Resolution, FPS, Format & 3 Quality Presets */}
+      <div className={`grid grid-cols-1 ${compact ? 'sm:grid-cols-2' : 'lg:grid-cols-12'} gap-3`}>
+        {/* Resolution (480p / 720p / 1080p) */}
+        <div className={`${compact ? '' : 'lg:col-span-4'} p-3.5 rounded-xl bg-[#080C17] border border-white/[0.08] space-y-2`}>
           <div className="flex items-center justify-between">
             <span className="text-xs font-medium text-slate-300">Resolution</span>
-            <span className="text-[11px] font-mono text-slate-400">
+            <span className="text-[11px] font-mono text-amber-300">
               {plan.width}×{plan.height}
             </span>
           </div>
-          <div className="grid grid-cols-2 gap-2">
+          <div className="grid grid-cols-3 gap-1.5">
             {(
               [
+                { id: '480p', label: '480p', sub: `${spec.sdWidth}×${spec.sdHeight}` },
                 { id: '720p', label: '720p', sub: `${spec.lowMemWidth}×${spec.lowMemHeight}` },
                 { id: '1080p', label: '1080p', sub: `${spec.width}×${spec.height}` },
               ] as const
@@ -259,14 +269,14 @@ export function ExportPanel({
                 type="button"
                 disabled={isRunning}
                 onClick={() => setResolution(opt.id)}
-                className={`py-2 px-2.5 rounded-lg text-left border transition-colors ${
+                className={`py-2 px-2 rounded-lg text-left border transition-colors ${
                   resolution === opt.id
                     ? 'bg-amber-400 text-slate-950 border-amber-400 font-semibold'
                     : 'bg-[#0D1322] text-slate-300 border-white/[0.08] hover:border-white/20'
                 }`}
               >
                 <span className="block text-xs">{opt.label}</span>
-                <span className={`block text-[10px] font-mono ${resolution === opt.id ? 'text-slate-900' : 'text-slate-400'}`}>
+                <span className={`block text-[10px] font-mono truncate ${resolution === opt.id ? 'text-slate-900' : 'text-slate-400'}`}>
                   {opt.sub}
                 </span>
               </button>
@@ -274,13 +284,49 @@ export function ExportPanel({
           </div>
         </div>
 
+        {/* 3 Quality Presets: Small Size / Balanced / High Quality */}
+        <div className={`${compact ? '' : 'lg:col-span-5'} p-3.5 rounded-xl bg-[#080C17] border border-white/[0.08] space-y-2`}>
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-medium text-slate-300">Bitrate & Quality Preset</span>
+            <span className="text-[11px] font-mono text-slate-400">
+              AAC {plan.audioKbps}k · CRF {plan.crfValue}
+            </span>
+          </div>
+          <div className="grid grid-cols-3 gap-1.5">
+            {(
+              [
+                { id: 'small', label: 'Small Size', sub: 'कम MB · Clean audio' },
+                { id: 'balanced', label: 'Balanced', sub: 'सामान्य उपयोग' },
+                { id: 'high', label: 'High Quality', sub: 'YouTube HD' },
+              ] as const
+            ).map((q) => (
+              <button
+                key={q.id}
+                type="button"
+                disabled={isRunning}
+                onClick={() => setQuality(q.id)}
+                className={`py-2 px-2 rounded-lg text-left border transition-colors ${
+                  normalizedQuality === q.id
+                    ? 'bg-amber-400 text-slate-950 border-amber-400 font-semibold'
+                    : 'bg-[#0D1322] text-slate-300 border-white/[0.08] hover:border-white/20'
+                }`}
+              >
+                <span className="block text-xs truncate">{q.label}</span>
+                <span className={`block text-[10px] truncate ${normalizedQuality === q.id ? 'text-slate-900' : 'text-slate-400'}`}>
+                  {q.sub}
+                </span>
+              </button>
+            ))}
+          </div>
+        </div>
+
         {/* Frame Rate */}
-        <div className="p-3.5 rounded-xl bg-[#080C17] border border-white/[0.08] space-y-2">
+        <div className={`${compact ? '' : 'lg:col-span-3'} p-3.5 rounded-xl bg-[#080C17] border border-white/[0.08] space-y-2`}>
           <div className="flex items-center justify-between">
             <span className="text-xs font-medium text-slate-300">Frame Rate</span>
-            <span className="text-[11px] text-slate-400">Smoothness</span>
+            <span className="text-[11px] font-mono text-amber-400">{spec.ratioLabel}</span>
           </div>
-          <div className="grid grid-cols-2 gap-2">
+          <div className="grid grid-cols-2 gap-1.5">
             {([24, 30] as const).map((val) => (
               <button
                 key={val}
@@ -290,7 +336,7 @@ export function ExportPanel({
                   setFps(val);
                   onChangeFps?.(val);
                 }}
-                className={`py-2 px-2.5 rounded-lg text-left border transition-colors ${
+                className={`py-2 px-2 rounded-lg text-left border transition-colors ${
                   fps === val
                     ? 'bg-amber-400 text-slate-950 border-amber-400 font-semibold'
                     : 'bg-[#0D1322] text-slate-300 border-white/[0.08] hover:border-white/20'
@@ -298,54 +344,7 @@ export function ExportPanel({
               >
                 <span className="block text-xs font-mono tabular-nums">{val} FPS</span>
                 <span className={`block text-[10px] ${fps === val ? 'text-slate-900' : 'text-slate-400'}`}>
-                  {val === 24 ? 'Faster render' : 'Smooth motion'}
-                </span>
-              </button>
-            ))}
-          </div>
-        </div>
-
-        {/* Format */}
-        <div className="p-3.5 rounded-xl bg-[#080C17] border border-white/[0.08] space-y-2">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-medium text-slate-300">Format</span>
-            <span className="text-[11px] font-mono text-amber-400">{spec.ratioLabel}</span>
-          </div>
-          <div className="py-2 px-3 rounded-lg bg-[#0D1322] border border-white/[0.08]">
-            <p className="text-xs font-semibold text-white">MP4 (H.264 + AAC)</p>
-            <p className="text-[11px] text-slate-400 mt-0.5">
-              YouTube, Instagram & Mobile ready
-            </p>
-          </div>
-        </div>
-
-        {/* Quality */}
-        <div className="p-3.5 rounded-xl bg-[#080C17] border border-white/[0.08] space-y-2">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-medium text-slate-300">Quality</span>
-            <span className="text-[11px] text-slate-400">File clarity</span>
-          </div>
-          <div className="grid grid-cols-2 gap-2">
-            {(
-              [
-                { id: 'standard', label: 'Standard', sub: 'Fast · Smaller' },
-                { id: 'high', label: 'High', sub: 'Crisper · Larger' },
-              ] as const
-            ).map((q) => (
-              <button
-                key={q.id}
-                type="button"
-                disabled={isRunning}
-                onClick={() => setQuality(q.id)}
-                className={`py-2 px-2.5 rounded-lg text-left border transition-colors ${
-                  quality === q.id
-                    ? 'bg-amber-400 text-slate-950 border-amber-400 font-semibold'
-                    : 'bg-[#0D1322] text-slate-300 border-white/[0.08] hover:border-white/20'
-                }`}
-              >
-                <span className="block text-xs">{q.label}</span>
-                <span className={`block text-[10px] ${quality === q.id ? 'text-slate-900' : 'text-slate-400'}`}>
-                  {q.sub}
+                  {val === 24 ? 'Faster' : 'Smooth'}
                 </span>
               </button>
             ))}
@@ -353,7 +352,32 @@ export function ExportPanel({
         </div>
       </div>
 
-      {/* Collapsible Advanced Settings (Collapsed by Default) */}
+      {/* Pre-Export Estimate Bar */}
+      <div className="p-3.5 rounded-xl bg-[#080C17] border border-white/[0.08] flex flex-wrap items-center justify-between gap-3 text-xs">
+        <div className="flex flex-wrap items-center gap-x-5 gap-y-1.5 font-mono tabular-nums text-slate-300">
+          <span>
+            Est. MP4 Size:{' '}
+            <strong className="text-amber-300">
+              {duration > 0 ? `~${formatBytes(plan.estimatedOutputBytes)}` : '—'}
+            </strong>
+          </span>
+          <span>
+            Duration: <strong className="text-white">{formatTime(duration, true)}</strong>
+          </span>
+          <span>
+            Codec: <strong className="text-slate-200">H.264 + AAC ({plan.audioKbps} kbps)</strong>
+          </span>
+        </div>
+
+        <div className="flex items-center gap-2 text-[11px] text-slate-400">
+          <Cpu className="h-3.5 w-3.5 text-amber-400" />
+          <span>
+            {capabilities.offscreenCanvas ? 'OffscreenCanvas / Accelerated' : 'Standard 2D Canvas'}
+          </span>
+        </div>
+      </div>
+
+      {/* Collapsible Advanced Settings */}
       <div className="rounded-xl bg-[#080C17] border border-white/[0.08] overflow-hidden">
         <button
           type="button"
@@ -372,8 +396,18 @@ export function ExportPanel({
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
               {(['landscape', 'shorts', 'square'] as AspectFormat[]).map((fmt) => {
                 const s = FORMAT_SPECS[fmt];
-                const w = resolution === '720p' ? s.lowMemWidth : s.width;
-                const h = resolution === '720p' ? s.lowMemHeight : s.height;
+                const w =
+                  resolution === '480p'
+                    ? s.sdWidth
+                    : resolution === '720p'
+                      ? s.lowMemWidth
+                      : s.width;
+                const h =
+                  resolution === '480p'
+                    ? s.sdHeight
+                    : resolution === '720p'
+                      ? s.lowMemHeight
+                      : s.height;
                 return (
                   <button
                     key={fmt}
@@ -400,7 +434,6 @@ export function ExportPanel({
 
             <div className="flex flex-wrap items-center justify-between gap-3 pt-1 text-xs">
               <div className="flex flex-wrap items-center gap-4 font-mono tabular-nums text-slate-300">
-                <span>Duration: {formatTime(duration, true)}</span>
                 <span>Frames: {plan.totalFrames}</span>
                 <span>Est. RAM: {formatBytes(plan.estimatedMemoryBytes)}</span>
                 <span>Encoder: {isFfmpegCached() ? 'Cached in Memory' : 'Downloads ~31MB once'}</span>
@@ -412,7 +445,7 @@ export function ExportPanel({
                 onClick={applyLowMemoryPreset}
                 className="px-3 py-1.5 rounded-lg text-xs font-medium bg-white/[0.06] hover:bg-white/[0.1] text-amber-300 border border-white/[0.08]"
               >
-                Apply Low-Memory Preset (720p · 24 FPS)
+                Apply Compact Preset (480p · Small Size · 24 FPS)
               </button>
             </div>
           </div>
@@ -466,7 +499,7 @@ export function ExportPanel({
               onClick={() => void handleStartExport()}
               className="inline-flex items-center gap-2 px-6 py-2.5 rounded-lg text-sm font-semibold bg-amber-400 text-slate-950 hover:bg-amber-300 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
             >
-              {progress.phase === 'error' ? (
+              {progress.phase === 'error' || progress.phase === 'cancelled' ? (
                 <>
                   <RotateCcw className="h-4 w-4" />
                   Retry Export
@@ -524,7 +557,6 @@ export function ExportPanel({
             />
           </div>
 
-          {/* 6 Clear Stage Indicators */}
           <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2 pt-1">
             {EXPORT_STAGES.map((stage, idx) => {
               const isDone =
@@ -563,7 +595,6 @@ export function ExportPanel({
         </div>
       )}
 
-      {/* Render Complete + Separate Browser Download */}
       {result && (
         <div className="p-4 rounded-xl bg-emerald-500/10 border border-emerald-500/30 space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
@@ -595,7 +626,7 @@ export function ExportPanel({
               className="flex-1 min-w-[180px] inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg text-xs font-semibold bg-amber-400 text-slate-950 hover:bg-amber-300"
             >
               <Download className="h-4 w-4" />
-              Download MP4
+              Download MP4 ({formatBytes(result.sizeBytes)})
             </button>
             <button
               type="button"

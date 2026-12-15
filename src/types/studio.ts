@@ -1,9 +1,13 @@
 export type PageId =
   | 'dashboard'
+  | 'library'
+  | 'mixer'
+  | 'bundle'
   | 'studio'
   | 'projects'
   | 'templates'
   | 'youtube'
+  | 'storage'
   | 'settings'
   | 'help';
 
@@ -169,9 +173,9 @@ export interface StudioSettings {
   googleClientId: string;
 }
 
-export type ExportResolution = '720p' | '1080p';
+export type ExportResolution = '480p' | '720p' | '1080p';
 
-export type ExportQuality = 'standard' | 'high';
+export type ExportQuality = 'small' | 'balanced' | 'high' | 'standard';
 
 export type ExportStage =
   | 'idle'
@@ -214,9 +218,119 @@ export interface YouTubeAuthState {
   channelId: string | null;
 }
 
+export interface YouTubeUploadHistoryItem {
+  id: string;
+  title: string;
+  videoId: string;
+  videoUrl: string;
+  privacyStatus: 'private' | 'unlisted' | 'public';
+  categoryId: string;
+  madeForKids: boolean;
+  fileName: string;
+  fileSize: number;
+  uploadedAt: string;
+}
+
+export type SongCategory = 'Desh Bhakti' | 'Bhajan' | 'Love' | 'Other Music';
+
+export const SONG_CATEGORIES: SongCategory[] = [
+  'Desh Bhakti',
+  'Bhajan',
+  'Love',
+  'Other Music',
+];
+
+export const MAX_LIBRARY_SONGS = 5;
+export const MAX_BUNDLE_SONGS = 10;
+
+export interface LibrarySong {
+  id: string;
+  name: string;
+  singer: string;
+  category: SongCategory;
+  duration: number;
+  fileSize: number;
+  fileName: string;
+  mimeType: string;
+  fingerprint: string;
+  uploadedAt: string;
+  mediaKey: string;
+}
+
+export type MixTrackRole =
+  | 'main'
+  | 'background'
+  | 'instrumental'
+  | 'ambient'
+  | 'intro'
+  | 'outro'
+  | 'voiceover';
+
+export type AudioOwnershipType =
+  | 'original'
+  | 'user-recording'
+  | 'licensed'
+  | 'royalty-free'
+  | 'unverified';
+
+export interface AudioMixTrack {
+  id: string;
+  role: MixTrackRole;
+  label: string;
+  fileName: string | null;
+  fileSize: number;
+  duration: number;
+  volume: number;
+  muted: boolean;
+  startTime: number;
+  endTime: number;
+  trimStart: number;
+  trimEnd: number;
+  fadeIn: number;
+  fadeOut: number;
+  loop: boolean;
+  ownershipType: AudioOwnershipType;
+  licenseNote: string;
+  mediaKey: string | null;
+}
+
+export interface BundleTrackItem {
+  id: string;
+  fileName: string;
+  fileSize: number;
+  mimeType: string;
+  duration: number;
+  trimStart: number;
+  trimEnd: number;
+  volume: number;
+  fadeIn: number;
+  fadeOut: number;
+  fingerprint: string;
+  file: File;
+}
+
+export interface MusicBundleConfig {
+  name: string;
+  category: SongCategory;
+  description: string;
+  coverImageUrl: string | null;
+  coverFileName: string | null;
+  crossfadeSeconds: number;
+  bgInstrumentalVolume: number;
+}
+
 export const FORMAT_SPECS: Record<
   AspectFormat,
-  { label: string; width: number; height: number; lowMemWidth: number; lowMemHeight: number; ratioLabel: string }
+  {
+    label: string;
+    width: number;
+    height: number;
+    lowMemWidth: number;
+    lowMemHeight: number;
+    sdWidth: number;
+    sdHeight: number;
+    ratioLabel: string;
+  }
 > = {
   landscape: {
     label: 'YouTube Landscape',
@@ -224,6 +338,8 @@ export const FORMAT_SPECS: Record<
     height: 1080,
     lowMemWidth: 1280,
     lowMemHeight: 720,
+    sdWidth: 854,
+    sdHeight: 480,
     ratioLabel: '16:9',
   },
   shorts: {
@@ -232,6 +348,8 @@ export const FORMAT_SPECS: Record<
     height: 1920,
     lowMemWidth: 720,
     lowMemHeight: 1280,
+    sdWidth: 480,
+    sdHeight: 854,
     ratioLabel: '9:16',
   },
   square: {
@@ -240,6 +358,8 @@ export const FORMAT_SPECS: Record<
     height: 1080,
     lowMemWidth: 720,
     lowMemHeight: 720,
+    sdWidth: 480,
+    sdHeight: 480,
     ratioLabel: '1:1',
   },
 };

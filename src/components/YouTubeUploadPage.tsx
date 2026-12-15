@@ -3,10 +3,13 @@ import {
   AlertTriangle,
   CheckCircle2,
   ExternalLink,
+  History,
   Image as ImageIcon,
   Loader2,
   LogOut,
+  RotateCcw,
   ShieldCheck,
+  Trash2,
   Upload,
   UploadCloud,
 } from 'lucide-react';
@@ -15,7 +18,13 @@ import type {
   PageId,
   StudioProject,
   YouTubeAuthState,
+  YouTubeUploadHistoryItem,
 } from '../types/studio';
+import {
+  appendYouTubeHistoryItem,
+  clearYouTubeHistory,
+  loadYouTubeHistory,
+} from '../utils/libraryStorage';
 import { formatBytes, validateExportMp4File, validateImageFile } from '../utils/security';
 import {
   connectYouTubeChannel,
@@ -61,6 +70,7 @@ export function YouTubeUploadPage({
   const [tagsInput, setTagsInput] = useState('music video, visualizer, sainiwalaa studio');
   const [categoryId, setCategoryId] = useState('10');
   const [privacyStatus, setPrivacyStatus] = useState<'private' | 'unlisted' | 'public'>('private');
+  const [madeForKids, setMadeForKids] = useState(false);
   const [useExportedVideo, setUseExportedVideo] = useState(Boolean(lastExportedVideo));
   const [localMp4File, setLocalMp4File] = useState<File | null>(null);
   const [thumbnailFile, setThumbnailFile] = useState<File | null>(null);
@@ -72,6 +82,7 @@ export function YouTubeUploadPage({
   const [uploadStage, setUploadStage] = useState('');
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [uploadResult, setUploadResult] = useState<YouTubeUploadResult | null>(null);
+  const [history, setHistory] = useState<YouTubeUploadHistoryItem[]>(() => loadYouTubeHistory());
 
   useEffect(() => {
     setTitle(
@@ -99,6 +110,10 @@ export function YouTubeUploadPage({
 
   const activeVideoBlob: Blob | null =
     useExportedVideo && lastExportedVideo ? lastExportedVideo.blob : localMp4File;
+  const activeVideoName =
+    useExportedVideo && lastExportedVideo
+      ? lastExportedVideo.fileName
+      : localMp4File?.name ?? 'video.mp4';
   const activeVideoLabel =
     useExportedVideo && lastExportedVideo
       ? `${lastExportedVideo.fileName} (${formatBytes(lastExportedVideo.sizeBytes)})`
@@ -153,6 +168,7 @@ export function YouTubeUploadPage({
         tagsInput,
         categoryId,
         privacyStatus,
+        madeForKids,
       });
 
       setUploading(true);
@@ -170,6 +186,19 @@ export function YouTubeUploadPage({
         },
       });
       setUploadResult(res);
+      const updatedHistory = appendYouTubeHistoryItem({
+        id: `yt_${Date.now()}`,
+        title: metadata.title,
+        videoId: res.videoId,
+        videoUrl: res.videoUrl,
+        privacyStatus: metadata.privacyStatus,
+        categoryId: metadata.categoryId,
+        madeForKids: metadata.madeForKids,
+        fileName: activeVideoName,
+        fileSize: activeVideoBlob.size,
+        uploadedAt: new Date().toISOString(),
+      });
+      setHistory(updatedHistory);
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'YouTube upload failed.');
     } finally {
@@ -183,7 +212,7 @@ export function YouTubeUploadPage({
         <div>
           <h1 className="font-display text-2xl font-bold text-white">YouTube Direct Upload</h1>
           <p className="text-sm text-slate-400 mt-1">
-            Optional Google Identity Services + YouTube Data API v3 resumable uploader.
+            Google Identity Services + YouTube Data API v3 resumable uploader (Default: Private).
           </p>
         </div>
       </div>
@@ -198,7 +227,7 @@ export function YouTubeUploadPage({
                 Google OAuth Web Client ID Not Configured
               </p>
               <p>
-                All audio editing, visualizer, timeline, and MP4 export features work offline without YouTube OAuth. To enable direct YouTube uploads, configure your public <code className="font-mono text-amber-300">VITE_GOOGLE_CLIENT_ID</code> in <code className="font-mono text-amber-300">.env</code> or enter it in Studio Settings (OAuth Client Secrets are never used in browser code).
+                All audio editing, mixing, bundle creation, visualizer, timeline, and MP4 export features work offline without YouTube OAuth. To enable direct YouTube uploads, configure your public <code className="font-mono text-amber-300">VITE_GOOGLE_CLIENT_ID</code> in <code className="font-mono text-amber-300">.env</code> or enter it in Studio Settings (OAuth Client Secrets are never used or stored in frontend code).
               </p>
               <button
                 type="button"
@@ -249,8 +278,18 @@ export function YouTubeUploadPage({
       </section>
 
       {errorMsg && (
-        <div className="p-4 rounded-xl bg-rose-500/10 border border-rose-500/30 text-xs text-rose-200">
-          {errorMsg}
+        <div className="p-4 rounded-xl bg-rose-500/10 border border-rose-500/30 flex flex-wrap items-center justify-between gap-3 text-xs text-rose-200">
+          <span>{errorMsg}</span>
+          {isConnected && activeVideoBlob && confirmedRights && !uploading && (
+            <button
+              type="button"
+              onClick={() => void handleUpload()}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-rose-500/20 hover:bg-rose-500/30 border border-rose-400/40 text-white font-semibold shrink-0"
+            >
+              <RotateCcw className="h-3.5 w-3.5" />
+              Retry Upload
+            </button>
+          )}
         </div>
       )}
 
@@ -312,7 +351,7 @@ export function YouTubeUploadPage({
             />
           </label>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
             <label className="space-y-1">
               <span className="text-slate-400 block">Category</span>
               <select
@@ -340,6 +379,18 @@ export function YouTubeUploadPage({
                 <option value="private">Private (Recommended)</option>
                 <option value="unlisted">Unlisted</option>
                 <option value="public">Public</option>
+              </select>
+            </label>
+
+            <label className="space-y-1">
+              <span className="text-slate-400 block">Audience (Made for Kids)</span>
+              <select
+                value={madeForKids ? 'yes' : 'no'}
+                onChange={(e) => setMadeForKids(e.target.value === 'yes')}
+                className="w-full px-3 py-2 rounded-lg bg-[#080C17] border border-white/[0.1] text-slate-100"
+              >
+                <option value="no">No, not made for kids</option>
+                <option value="yes">Yes, made for kids</option>
               </select>
             </label>
           </div>
@@ -466,11 +517,67 @@ export function YouTubeUploadPage({
               className="w-full inline-flex items-center justify-center gap-2 py-2.5 px-4 rounded-lg text-xs font-semibold bg-amber-400 text-slate-950 hover:bg-amber-300 disabled:opacity-40 disabled:cursor-not-allowed"
             >
               {uploading ? <Loader2 className="h-4 w-4 animate-spin" /> : <ShieldCheck className="h-4 w-4" />}
-              {uploading ? 'Uploading to YouTube...' : 'Confirm & Upload Video'}
+              {uploading ? 'Uploading to YouTube...' : 'Upload Video'}
             </button>
           </div>
         </div>
       </div>
+
+      {/* Upload History */}
+      <section className="p-5 rounded-xl bg-[#0D1322] border border-white/[0.08] space-y-3">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <History className="h-4 w-4 text-amber-400" />
+            <h2 className="font-display text-base font-semibold text-white">
+              YouTube Upload History ({history.length})
+            </h2>
+          </div>
+          {history.length > 0 && (
+            <button
+              type="button"
+              onClick={() => {
+                clearYouTubeHistory();
+                setHistory([]);
+              }}
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs text-slate-400 hover:text-rose-300 border border-white/[0.08]"
+            >
+              <Trash2 className="h-3.5 w-3.5" />
+              Clear History
+            </button>
+          )}
+        </div>
+
+        {history.length === 0 ? (
+          <p className="text-xs text-slate-400">
+            No completed YouTube uploads recorded in this browser yet.
+          </p>
+        ) : (
+          <div className="divide-y divide-white/[0.06]">
+            {history.map((item) => (
+              <div
+                key={item.id}
+                className="py-3 flex flex-wrap items-center justify-between gap-3 text-xs"
+              >
+                <div className="min-w-0">
+                  <p className="font-medium text-white truncate">{item.title}</p>
+                  <p className="text-[11px] font-mono text-slate-400 mt-0.5">
+                    {item.fileName} · {formatBytes(item.fileSize)} · {item.privacyStatus} · {item.madeForKids ? 'Made for Kids' : 'General Audience'} · {new Date(item.uploadedAt).toLocaleString()}
+                  </p>
+                </div>
+                <a
+                  href={item.videoUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1 font-mono text-amber-300 hover:underline shrink-0"
+                >
+                  {item.videoUrl}
+                  <ExternalLink className="h-3.5 w-3.5" />
+                </a>
+              </div>
+            ))}
+          </div>
+        )}
+      </section>
     </div>
   );
 }

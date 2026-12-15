@@ -429,3 +429,432 @@ export class AudioStudioEngine {
     }
   }
 }
+
+export interface PcmStereoData {
+  left: Float32Array;
+  right: Float32Array;
+  sampleRate: number;
+  duration: number;
+}
+
+export interface MixableTrackPcmInput {
+  pcm: PcmStereoData;
+  volume: number;
+  muted: boolean;
+  startTime: number; // placement offset in mix timeline (seconds)
+  endTime?: number; // optional clip cutoff in mix timeline (seconds)
+  trimStart: number;
+  trimEnd: number;
+  fadeIn: number;
+  fadeOut: number;
+  loop: boolean;
+}
+
+export function resampleLinear(
+  input: Float32Array,
+  fromRate: number,
+  toRate: number,
+): Float32Array {
+  if (fromRate === toRate || input.length === 0) return input;
+  const ratio = fromRate / toRate;
+  const outLength = Math.max(1, Math.round(input.length / ratio));
+  const out = new Float32Array(outLength);
+  for (let i = 0; i < outLength; i++) {
+    const srcIdx = i * ratio;
+    const idx0 = Math.floor(srcIdx);
+    const idx1 = Math.min(input.length - 1, idx0 + 1);
+    const frac = srcIdx - idx0;
+    out[i] = input[idx0] * (1 - frac) + input[idx1] * frac;
+  }
+  return out;
+}
+
+export function extractPcmFromAudioBuffer(
+  buffer: AudioBuffer,
+  targetSampleRate = buffer.sampleRate,
+): PcmStereoData {
+  const rawLeft = buffer.getChannelData(0);
+  const rawRight = buffer.numberOfChannels > 1 ? buffer.getChannelData(1) : rawLeft;
+  const left = resampleLinear(rawLeft, buffer.sampleRate, targetSampleRate);
+  const right = resampleLinear(rawRight, buffer.sampleRate, targetSampleRate);
+  return {
+    left,
+    right,
+    sampleRate: targetSampleRate,
+    duration: left.length / targetSampleRate,
+  };
+}
+
+export function encodeStereoPcmToWav(
+  left: Float32Array,
+  right: Float32Array,
+  sampleRate: number,
+): Uint8Array {
+  const frameCount = Math.max(1, Math.min(left.length, right.length));
+  const numChannels = 2;
+  const bytesPerSample = 2;
+  const dataByteLength = frameCount * numChannels * bytesPerSample;
+  const buffer = new ArrayBuffer(44 + dataByteLength);
+  const view = new DataView(buffer);
+
+  const writeStr = (offset: number, str: string) => {
+    for (let i = 0; i < str.length; i++) {
+      view.setUint8(offset + i, str.charCodeAt(i));
+    }
+  };
+
+  writeStr(0, 'RIFF');
+  view.setUint32(4, 36 + dataByteLength, true);
+  writeStr(8, 'WAVE');
+  writeStr(12, 'fmt ');
+  view.setUint32(16, 16, true);
+  view.setUint16(20, 1, true);
+  view.setUint16(22, numChannels, true);
+  view.setUint32(24, sampleRate, true);
+  view.setUint32(28, sampleRate * numChannels * bytesPerSample, true);
+  view.setUint16(32, numChannels * bytesPerSample, true);
+  view.setUint16(34, 16, true);
+  writeStr(36, 'data');
+  view.setUint32(40, dataByteLength, true);
+
+  let offset = 44;
+  for (let i = 0; i < frameCount; i++) {
+    const l = Math.max(-1, Math.min(1, left[i]));
+    const r = Math.max(-1, Math.min(1, right[i]));
+    view.setInt16(offset, l < 0 ? l * 0x8000 : l * 0x7fff, true);
+    view.setInt16(offset + 2, r < 0 ? r * 0x8000 : r * 0x7fff, true);
+    offset += 4;
+  }
+  return new Uint8Array(buffer);
+}
+
+/**
+ * Mixes multiple stereo PCM tracks with independent volume, mute, start/end, trim, fade-in/out, and looping.
+ */
+export function mixMultiTrackPcm(
+  tracks: MixableTrackPcmInput[],
+  sampleRate = 44100,
+): PcmStereoData {
+  const active = tracks.filter((t) => !t.muted && t.volume > 0 && t.pcm.left.length > 0);
+  if (active.length === 0) {
+    const empty = new Float32Array(sampleRate);
+    return { left: empty, right: new Float32Array(sampleRate), sampleRate, duration: 1 };
+  }
+
+  let totalDurationSec = 1;
+  for (const t of active) {
+    const trimSpan = Math.max(0.1, Math.min(t.pcm.duration, t.trimEnd) - Math.max(0, t.trimStart));
+    const clipEnd =
+      t.endTime !== undefined && t.endTime > t.startTime
+        ? t.endTime
+        : t.startTime + trimSpan;
+    totalDurationSec = Math.max(totalDurationSec, clipEnd);
+  }
+  // Cap mix length at 30 minutes for browser RAM safety
+  totalDurationSec = Math.min(1800, totalDurationSec);
+  const totalSamples = Math.max(1, Math.ceil(totalDurationSec * sampleRate));
+  const outLeft = new Float32Array(totalSamples);
+  const outRight = new Float32Array(totalSamples);
+
+  for (const t of active) {
+    const srcLeft =
+      t.pcm.sampleRate === sampleRate
+        ? t.pcm.left
+        : resampleLinear(t.pcm.left, t.pcm.sampleRate, sampleRate);
+    const srcRight =
+      t.pcm.sampleRate === sampleRate
+        ? t.pcm.right
+        : resampleLinear(t.pcm.right, t.pcm.sampleRate, sampleRate);
+
+    const trimStartSample = Math.max(0, Math.floor(t.trimStart * sampleRate));
+    const trimEndSample = Math.min(
+      srcLeft.length,
+      Math.max(trimStartSample + 1, Math.floor(t.trimEnd * sampleRate)),
+    );
+    const srcSpan = trimEndSample - trimStartSample;
+
+    const destStartSample = Math.max(0, Math.floor(t.startTime * sampleRate));
+    const clipDurationSec =
+      t.endTime !== undefined && t.endTime > t.startTime
+        ? t.endTime - t.startTime
+        : srcSpan / sampleRate;
+    const destEndSample = Math.min(
+      totalSamples,
+      destStartSample + Math.max(1, Math.floor(clipDurationSec * sampleRate)),
+    );
+
+    const fadeInSamples = Math.max(0, Math.floor(t.fadeIn * sampleRate));
+    const fadeOutSamples = Math.max(0, Math.floor(t.fadeOut * sampleRate));
+    const vol = Math.max(0, Math.min(1.5, t.volume));
+
+    for (let d = destStartSample; d < destEndSample; d++) {
+      const rel = d - destStartSample;
+      if (!t.loop && rel >= srcSpan) break;
+      const srcIdx = trimStartSample + (rel % srcSpan);
+
+      let env = 1;
+      if (fadeInSamples > 0 && rel < fadeInSamples) {
+        env *= rel / fadeInSamples;
+      }
+      const rem = destEndSample - 1 - d;
+      if (fadeOutSamples > 0 && rem < fadeOutSamples) {
+        env *= Math.max(0, rem / fadeOutSamples);
+      }
+
+      const gain = vol * env;
+      outLeft[d] += srcLeft[srcIdx] * gain;
+      outRight[d] += srcRight[srcIdx] * gain;
+    }
+  }
+
+  // Soft-clip limiter prevents harsh clipping while preserving loudness
+  for (let i = 0; i < totalSamples; i++) {
+    if (Math.abs(outLeft[i]) > 0.96) outLeft[i] = Math.tanh(outLeft[i]);
+    if (Math.abs(outRight[i]) > 0.96) outRight[i] = Math.tanh(outRight[i]);
+  }
+
+  return {
+    left: outLeft,
+    right: outRight,
+    sampleRate,
+    duration: totalSamples / sampleRate,
+  };
+}
+
+export interface BundlePcmSegmentInput {
+  pcm: PcmStereoData;
+  trimStart: number;
+  trimEnd: number;
+  volume: number;
+  fadeIn: number;
+  fadeOut: number;
+}
+
+/**
+ * Pure PCM concatenator with optional equal-power crossfade or gapless playback.
+ */
+export function concatenateBundlePcm(
+  segments: BundlePcmSegmentInput[],
+  crossfadeSeconds = 0,
+  sampleRate = 44100,
+): PcmStereoData {
+  if (segments.length === 0) {
+    const empty = new Float32Array(sampleRate);
+    return { left: empty, right: new Float32Array(sampleRate), sampleRate, duration: 1 };
+  }
+
+  const cfSamples = Math.max(0, Math.floor(crossfadeSeconds * sampleRate));
+
+  const sliced = segments.map((seg) => {
+    const l =
+      seg.pcm.sampleRate === sampleRate
+        ? seg.pcm.left
+        : resampleLinear(seg.pcm.left, seg.pcm.sampleRate, sampleRate);
+    const r =
+      seg.pcm.sampleRate === sampleRate
+        ? seg.pcm.right
+        : resampleLinear(seg.pcm.right, seg.pcm.sampleRate, sampleRate);
+    const s0 = Math.max(0, Math.floor(seg.trimStart * sampleRate));
+    const s1 = Math.min(l.length, Math.max(s0 + 1, Math.floor(seg.trimEnd * sampleRate)));
+    return { l, r, s0, s1, len: s1 - s0, seg };
+  });
+
+  let totalSamples = 0;
+  for (let i = 0; i < sliced.length; i++) {
+    const overlap = i === 0 ? 0 : Math.min(cfSamples, Math.floor(sliced[i - 1].len / 2), Math.floor(sliced[i].len / 2));
+    totalSamples += sliced[i].len - overlap;
+  }
+
+  const outLeft = new Float32Array(Math.max(1, totalSamples));
+  const outRight = new Float32Array(Math.max(1, totalSamples));
+
+  let cursor = 0;
+  for (let i = 0; i < sliced.length; i++) {
+    const item = sliced[i];
+    const overlap =
+      i === 0
+        ? 0
+        : Math.min(cfSamples, Math.floor(sliced[i - 1].len / 2), Math.floor(item.len / 2));
+    const startPos = Math.max(0, cursor - overlap);
+    const fadeInS = Math.max(overlap, Math.floor(item.seg.fadeIn * sampleRate));
+    const fadeOutS = Math.floor(item.seg.fadeOut * sampleRate);
+    const vol = Math.max(0, Math.min(1.5, item.seg.volume));
+
+    for (let k = 0; k < item.len; k++) {
+      let env = 1;
+      if (overlap > 0 && k < overlap) {
+        // Equal-power fade in on overlap
+        env *= Math.sin(((k / overlap) * Math.PI) / 2);
+      } else if (fadeInS > 0 && k < fadeInS) {
+        env *= k / fadeInS;
+      }
+      const nextOverlap =
+        i < sliced.length - 1
+          ? Math.min(cfSamples, Math.floor(item.len / 2), Math.floor(sliced[i + 1].len / 2))
+          : 0;
+      const rem = item.len - 1 - k;
+      if (nextOverlap > 0 && rem < nextOverlap) {
+        env *= Math.sin(((rem / nextOverlap) * Math.PI) / 2);
+      } else if (fadeOutS > 0 && rem < fadeOutS) {
+        env *= Math.max(0, rem / fadeOutS);
+      }
+
+      const dest = startPos + k;
+      if (dest < outLeft.length) {
+        outLeft[dest] += item.l[item.s0 + k] * vol * env;
+        outRight[dest] += item.r[item.s0 + k] * vol * env;
+      }
+    }
+    cursor = startPos + item.len;
+  }
+
+  for (let i = 0; i < outLeft.length; i++) {
+    if (Math.abs(outLeft[i]) > 0.96) outLeft[i] = Math.tanh(outLeft[i]);
+    if (Math.abs(outRight[i]) > 0.96) outRight[i] = Math.tanh(outRight[i]);
+  }
+
+  return {
+    left: outLeft,
+    right: outRight,
+    sampleRate,
+    duration: outLeft.length / sampleRate,
+  };
+}
+
+/**
+ * Memory-efficient sequential browser decoder + bundle combiner.
+ * Decodes one file at a time and releases its decoded AudioBuffer before reading the next.
+ */
+export async function processBundleFilesSequentially(params: {
+  tracks: Array<{
+    file: File;
+    trimStart: number;
+    trimEnd: number;
+    volume: number;
+    fadeIn: number;
+    fadeOut: number;
+  }>;
+  introFile?: File | null;
+  outroFile?: File | null;
+  bgInstrumentalFile?: File | null;
+  bgInstrumentalVolume?: number;
+  crossfadeSeconds: number;
+  onProgress?: (completed: number, total: number, label: string) => void;
+}): Promise<{ wavBlob: Blob; duration: number; fileNameSuffix: string }> {
+  const {
+    tracks,
+    introFile,
+    outroFile,
+    bgInstrumentalFile,
+    bgInstrumentalVolume = 0.25,
+    crossfadeSeconds,
+    onProgress,
+  } = params;
+
+  const targetRate = 44100;
+  const AudioCtx =
+    window.AudioContext ||
+    (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+  const ctx = new AudioCtx({ sampleRate: targetRate });
+
+  const decodeSingleFile = async (file: File): Promise<PcmStereoData> => {
+    const arr = await file.arrayBuffer();
+    const decoded = await ctx.decodeAudioData(arr);
+    const pcm = extractPcmFromAudioBuffer(decoded, targetRate);
+    return pcm;
+  };
+
+  try {
+    const allSegments: BundlePcmSegmentInput[] = [];
+    const totalSteps =
+      tracks.length + (introFile ? 1 : 0) + (outroFile ? 1 : 0) + (bgInstrumentalFile ? 1 : 0);
+    let step = 0;
+
+    if (introFile) {
+      onProgress?.(++step, totalSteps, `Decoding intro: ${introFile.name}`);
+      const pcm = await decodeSingleFile(introFile);
+      allSegments.push({
+        pcm,
+        trimStart: 0,
+        trimEnd: pcm.duration,
+        volume: 0.95,
+        fadeIn: 0.3,
+        fadeOut: 0.5,
+      });
+    }
+
+    for (const tr of tracks) {
+      onProgress?.(++step, totalSteps, `Processing track: ${tr.file.name}`);
+      const pcm = await decodeSingleFile(tr.file);
+      allSegments.push({
+        pcm,
+        trimStart: tr.trimStart,
+        trimEnd: Math.min(pcm.duration, tr.trimEnd || pcm.duration),
+        volume: tr.volume,
+        fadeIn: tr.fadeIn,
+        fadeOut: tr.fadeOut,
+      });
+    }
+
+    if (outroFile) {
+      onProgress?.(++step, totalSteps, `Decoding outro: ${outroFile.name}`);
+      const pcm = await decodeSingleFile(outroFile);
+      allSegments.push({
+        pcm,
+        trimStart: 0,
+        trimEnd: pcm.duration,
+        volume: 0.9,
+        fadeIn: 0.4,
+        fadeOut: 1.0,
+      });
+    }
+
+    let combined = concatenateBundlePcm(allSegments, crossfadeSeconds, targetRate);
+
+    if (bgInstrumentalFile) {
+      onProgress?.(++step, totalSteps, `Mixing background instrumental: ${bgInstrumentalFile.name}`);
+      const bgPcm = await decodeSingleFile(bgInstrumentalFile);
+      combined = mixMultiTrackPcm(
+        [
+          {
+            pcm: combined,
+            volume: 1,
+            muted: false,
+            startTime: 0,
+            trimStart: 0,
+            trimEnd: combined.duration,
+            fadeIn: 0,
+            fadeOut: 0,
+            loop: false,
+          },
+          {
+            pcm: bgPcm,
+            volume: bgInstrumentalVolume,
+            muted: false,
+            startTime: 0,
+            endTime: combined.duration,
+            trimStart: 0,
+            trimEnd: bgPcm.duration,
+            fadeIn: 1.5,
+            fadeOut: 2.0,
+            loop: true,
+          },
+        ],
+        targetRate,
+      );
+    }
+
+    const wavBytes = encodeStereoPcmToWav(combined.left, combined.right, targetRate);
+    const safeBytes = new Uint8Array(wavBytes.byteLength);
+    safeBytes.set(wavBytes);
+    const wavBlob = new Blob([safeBytes.buffer], { type: 'audio/wav' });
+    return {
+      wavBlob,
+      duration: combined.duration,
+      fileNameSuffix: crossfadeSeconds > 0 ? 'crossfade_bundle.wav' : 'gapless_bundle.wav',
+    };
+  } finally {
+    void ctx.close();
+  }
+}
+

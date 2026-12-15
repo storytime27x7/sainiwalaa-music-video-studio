@@ -36,11 +36,31 @@ export interface ExportPlan {
   width: number;
   height: number;
   fps: 24 | 30;
-  quality: ExportQuality;
+  resolution: ExportResolution;
+  quality: 'small' | 'balanced' | 'high';
   duration: number;
   totalFrames: number;
+  crfValue: string;
+  jpegQuality: number;
+  audioKbps: number;
+  estimatedVideoKbps: number;
+  estimatedOutputBytes: number;
   estimatedMemoryBytes: number;
   memoryWarning: string | null;
+}
+
+export function getExportCapabilities(): {
+  offscreenCanvas: boolean;
+  hardwareAccelerationLikely: boolean;
+  webAssembly: boolean;
+} {
+  const offscreenCanvas = typeof OffscreenCanvas !== 'undefined';
+  const hardwareAccelerationLikely =
+    typeof navigator !== 'undefined' &&
+    typeof navigator.hardwareConcurrency === 'number' &&
+    navigator.hardwareConcurrency >= 2;
+  const webAssembly = typeof WebAssembly !== 'undefined';
+  return { offscreenCanvas, hardwareAccelerationLikely, webAssembly };
 }
 
 // Reusable FFmpeg.wasm singleton & cached core URLs so repeated exports skip ~31MB WASM reload
@@ -101,27 +121,75 @@ export function validatePlayableMp4Bytes(bytes: Uint8Array): { valid: boolean; r
   return { valid: true };
 }
 
+export function normalizeExportQuality(q: ExportQuality = 'balanced'): 'small' | 'balanced' | 'high' {
+  if (q === 'small') return 'small';
+  if (q === 'high') return 'high';
+  return 'balanced';
+}
+
 export function buildExportPlan(
   format: AspectFormat,
   fps: 24 | 30,
   durationSeconds: number,
   lowMemoryModeOrRes: boolean | ExportResolution,
-  quality: ExportQuality = 'standard',
+  quality: ExportQuality = 'balanced',
 ): ExportPlan {
   const spec = FORMAT_SPECS[format];
-  // Backward-compatible signature: boolean means lowMemoryMode (720p + 24fps); ExportResolution uses exact user choice
   const isLegacyLowMem = lowMemoryModeOrRes === true;
-  const is720p = lowMemoryModeOrRes === '720p' || isLegacyLowMem;
+  const resolution: ExportResolution = isLegacyLowMem
+    ? '720p'
+    : lowMemoryModeOrRes === false
+      ? '1080p'
+      : lowMemoryModeOrRes;
 
-  const width = is720p ? spec.lowMemWidth : spec.width;
-  const height = is720p ? spec.lowMemHeight : spec.height;
+  const width =
+    resolution === '480p'
+      ? spec.sdWidth
+      : resolution === '720p'
+        ? spec.lowMemWidth
+        : spec.width;
+  const height =
+    resolution === '480p'
+      ? spec.sdHeight
+      : resolution === '720p'
+        ? spec.lowMemHeight
+        : spec.height;
+
   const effectiveFps: 24 | 30 = isLegacyLowMem ? 24 : fps;
+  const normalizedQuality = normalizeExportQuality(quality);
   const duration = Math.max(0.5, durationSeconds);
   const totalFrames = Math.max(1, Math.round(duration * effectiveFps));
 
-  const bytesPerFrame = is720p
-    ? quality === 'high' ? 62 * 1024 : 42 * 1024
-    : quality === 'high' ? 120 * 1024 : 80 * 1024;
+  const presetSpecs = {
+    small: {
+      crfValue: '28',
+      jpegQuality: 0.78,
+      audioKbps: 128,
+      videoKbpsByRes: { '480p': 420, '720p': 680, '1080p': 1050 },
+      ramKbPerFrame: { '480p': 24, '720p': 34, '1080p': 58 },
+    },
+    balanced: {
+      crfValue: '23',
+      jpegQuality: 0.86,
+      audioKbps: 192,
+      videoKbpsByRes: { '480p': 800, '720p': 1400, '1080p': 2300 },
+      ramKbPerFrame: { '480p': 28, '720p': 42, '1080p': 80 },
+    },
+    high: {
+      crfValue: '18',
+      jpegQuality: 0.94,
+      audioKbps: 256,
+      videoKbpsByRes: { '480p': 1400, '720p': 2600, '1080p': 4400 },
+      ramKbPerFrame: { '480p': 38, '720p': 62, '1080p': 120 },
+    },
+  }[normalizedQuality];
+
+  const estimatedVideoKbps = presetSpecs.videoKbpsByRes[resolution];
+  const audioKbps = presetSpecs.audioKbps;
+  // Total output bytes = ((video + audio kbps) * 1000 / 8) * duration
+  const estimatedOutputBytes = Math.round(((estimatedVideoKbps + audioKbps) * 1000 / 8) * duration);
+
+  const bytesPerFrame = presetSpecs.ramKbPerFrame[resolution] * 1024;
   const estimatedMemoryBytes = 160 * 1024 * 1024 + totalFrames * bytesPerFrame;
 
   const deviceMemoryGb =
@@ -130,17 +198,23 @@ export function buildExportPlan(
       : 4;
 
   let memoryWarning: string | null = null;
-  if (!is720p && (estimatedMemoryBytes > 900 * 1024 * 1024 || (deviceMemoryGb <= 4 && duration > 180))) {
-    memoryWarning = `Long 1080p export (~${formatBytes(estimatedMemoryBytes)} estimated browser RAM). Switch Resolution to 720p if your device slows down.`;
+  if (resolution === '1080p' && (estimatedMemoryBytes > 900 * 1024 * 1024 || (deviceMemoryGb <= 4 && duration > 180))) {
+    memoryWarning = `Long 1080p export (~${formatBytes(estimatedMemoryBytes)} estimated browser RAM). Switch Resolution to 720p or 480p if your device slows down.`;
   }
 
   return {
     width,
     height,
     fps: effectiveFps,
-    quality,
+    resolution,
+    quality: normalizedQuality,
     duration,
     totalFrames,
+    crfValue: presetSpecs.crfValue,
+    jpegQuality: presetSpecs.jpegQuality,
+    audioKbps,
+    estimatedVideoKbps,
+    estimatedOutputBytes,
     estimatedMemoryBytes,
     memoryWarning,
   };
@@ -429,8 +503,8 @@ export async function exportProjectToMp4(options: ExportOptions): Promise<Export
     createdFiles.push('audio.wav');
 
     const surface = createRenderSurface(plan.width, plan.height);
-    const jpegQuality = plan.quality === 'high' ? 0.94 : 0.85;
-    const crfValue = plan.quality === 'high' ? '18' : '24';
+    const jpegQuality = plan.jpegQuality;
+    const crfValue = plan.crfValue;
 
     const leftChannel = audioBuffer.getChannelData(0);
     const rightChannel =
@@ -512,7 +586,7 @@ export async function exportProjectToMp4(options: ExportOptions): Promise<Export
     ffmpeg.on('progress', progressHandler);
     abortedDuringExec = true;
 
-    const exitCode = await ffmpeg.exec([
+    const ffmpegArgs = [
       '-framerate',
       String(plan.fps),
       '-i',
@@ -525,6 +599,14 @@ export async function exportProjectToMp4(options: ExportOptions): Promise<Export
       'ultrafast',
       '-crf',
       crfValue,
+      ...(plan.quality === 'small'
+        ? [
+            '-maxrate',
+            `${Math.round(plan.estimatedVideoKbps * 1.4)}k`,
+            '-bufsize',
+            `${Math.round(plan.estimatedVideoKbps * 2)}k`,
+          ]
+        : []),
       '-tune',
       'stillimage',
       '-pix_fmt',
@@ -532,12 +614,14 @@ export async function exportProjectToMp4(options: ExportOptions): Promise<Export
       '-c:a',
       'aac',
       '-b:a',
-      plan.quality === 'high' ? '256k' : '192k',
+      `${plan.audioKbps}k`,
       '-shortest',
       '-movflags',
       '+faststart',
       'output.mp4',
-    ]);
+    ];
+
+    const exitCode = await ffmpeg.exec(ffmpegArgs);
 
     abortedDuringExec = false;
 

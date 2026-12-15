@@ -7,6 +7,7 @@ export interface YouTubeUploadMetadata {
   tags: string[];
   categoryId: string;
   privacyStatus: 'private' | 'unlisted' | 'public';
+  madeForKids: boolean;
 }
 
 export interface YouTubeUploadResult {
@@ -144,6 +145,7 @@ export function sanitizeYouTubeMetadata(raw: {
   tagsInput: string;
   categoryId: string;
   privacyStatus: 'private' | 'unlisted' | 'public';
+  madeForKids?: boolean;
 }): YouTubeUploadMetadata {
   const title = sanitizeText(raw.title, 100);
   if (!title) {
@@ -157,7 +159,14 @@ export function sanitizeYouTubeMetadata(raw: {
       ? raw.privacyStatus
       : 'private';
 
-  return { title, description, tags, categoryId, privacyStatus };
+  return {
+    title,
+    description,
+    tags,
+    categoryId,
+    privacyStatus,
+    madeForKids: Boolean(raw.madeForKids),
+  };
 }
 
 export async function uploadVideoResumableToYouTube(params: {
@@ -190,7 +199,7 @@ export async function uploadVideoResumableToYouTube(params: {
         },
         status: {
           privacyStatus: metadata.privacyStatus,
-          selfDeclaredMadeForKids: false,
+          selfDeclaredMadeForKids: metadata.madeForKids,
         },
       }),
     },

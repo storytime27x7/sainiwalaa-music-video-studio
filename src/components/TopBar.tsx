@@ -13,10 +13,14 @@ interface TopBarProps {
 
 const PAGE_TITLES: Record<PageId, string> = {
   dashboard: 'Dashboard',
-  studio: 'Create New Video',
+  library: 'Music Library',
+  mixer: 'Audio Mixer',
+  bundle: 'Music Bundle Maker',
+  studio: 'Video Studio',
   projects: 'My Projects',
   templates: 'Video Templates',
   youtube: 'YouTube Upload',
+  storage: 'Storage Manager',
   settings: 'Settings',
   help: 'Help & Guide',
 };

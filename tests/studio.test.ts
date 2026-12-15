@@ -17,8 +17,12 @@ import {
 } from '../src/utils/srt.ts';
 import {
   computeDeterministicAudioFrame,
+  concatenateBundlePcm,
   encodeAudioBufferToWav,
+  encodeStereoPcmToWav,
   extractWaveformPeaks,
+  mixMultiTrackPcm,
+  type PcmStereoData,
 } from '../src/utils/audioAnalysis.ts';
 import {
   createDefaultTracks,
@@ -34,6 +38,17 @@ import {
 } from '../src/utils/videoExporter.ts';
 import { canUseStaticBackgroundCache } from '../src/utils/canvasRenderer.ts';
 import { sanitizeYouTubeMetadata } from '../src/utils/youtubeUploader.ts';
+import {
+  addSongToLibraryList,
+  LIBRARY_LIMIT_ERROR_MSG,
+  removeSongFromLibraryList,
+  updateSongInLibraryList,
+} from '../src/utils/libraryStorage.ts';
+import {
+  MAX_LIBRARY_SONGS,
+  SONG_CATEGORIES,
+  type LibrarySong,
+} from '../src/types/studio.ts';
 
 test('security: sanitizes HTML tags, control chars, and tags list', () => {
   assert.equal(sanitizeText('  <b>My Song</b>\u0007  '), 'My Song');
@@ -110,6 +125,169 @@ test('audioAnalysis: extracts waveform peaks, computes FFT energy, and encodes v
   assert.ok(wav.byteLength > 44);
 });
 
+test('audioAnalysis: mixes multi-track PCM with Fade In/Out and concatenates 10-song bundle', () => {
+  const sampleRate = 8000;
+  const makeTone = (freq: number, sec: number, amp = 0.5): PcmStereoData => {
+    const n = Math.round(sampleRate * sec);
+    const l = new Float32Array(n);
+    const r = new Float32Array(n);
+    for (let i = 0; i < n; i++) {
+      const v = amp * Math.sin((2 * Math.PI * freq * i) / sampleRate);
+      l[i] = v;
+      r[i] = v;
+    }
+    return { left: l, right: r, sampleRate, duration: sec };
+  };
+
+  const mainTrack = makeTone(440, 2.0, 0.5);
+  const bgTrack = makeTone(220, 1.0, 0.3);
+
+  const mixed = mixMultiTrackPcm(
+    [
+      {
+        pcm: mainTrack,
+        volume: 1.0,
+        muted: false,
+        startTime: 0,
+        trimStart: 0,
+        trimEnd: 2.0,
+        fadeIn: 0.5,
+        fadeOut: 0.5,
+        loop: false,
+      },
+      {
+        pcm: bgTrack,
+        volume: 0.4,
+        muted: false,
+        startTime: 0,
+        endTime: 2.0,
+        trimStart: 0,
+        trimEnd: 1.0,
+        fadeIn: 0.2,
+        fadeOut: 0.2,
+        loop: true,
+      },
+    ],
+    sampleRate,
+  );
+  assert.equal(mixed.duration, 2.0);
+  // First sample should start at 0 because of Fade In
+  assert.equal(Math.abs(mixed.left[0]), 0);
+  // Mid-track window has strong mixed audio energy
+  let midEnergy = 0;
+  const midStart = Math.floor(sampleRate * 1.0);
+  for (let i = 0; i < 100; i++) {
+    midEnergy += Math.abs(mixed.left[midStart + i]);
+  }
+  assert.ok(midEnergy / 100 > 0.15);
+
+  const mixWav = encodeStereoPcmToWav(mixed.left, mixed.right, sampleRate);
+  assert.equal(String.fromCharCode(mixWav[0], mixWav[1], mixWav[2], mixWav[3]), 'RIFF');
+
+  // 10-song bundle test (Gapless vs Crossfade)
+  const tenSegments = Array.from({ length: 10 }, (_, i) => ({
+    pcm: makeTone(220 + i * 20, 1.0, 0.4),
+    trimStart: 0,
+    trimEnd: 1.0,
+    volume: 1.0,
+    fadeIn: 0,
+    fadeOut: 0,
+  }));
+
+  const gaplessBundle = concatenateBundlePcm(tenSegments, 0, sampleRate);
+  assert.equal(gaplessBundle.duration, 10.0);
+
+  const crossfadeBundle = concatenateBundlePcm(tenSegments, 0.25, sampleRate);
+  assert.ok(crossfadeBundle.duration < 10.0 && crossfadeBundle.duration > 7.5);
+});
+
+test('musicLibrary: enforces 5-song limit, blocks duplicates, updates categories, and frees slot on delete', () => {
+  assert.deepEqual(SONG_CATEGORIES, ['Desh Bhakti', 'Bhajan', 'Love', 'Other Music']);
+  let list: LibrarySong[] = [];
+
+  for (let i = 1; i <= MAX_LIBRARY_SONGS; i++) {
+    const res = addSongToLibraryList(list, {
+      id: `song_${i}`,
+      name: `Track ${i}`,
+      singer: `Singer ${i}`,
+      category: SONG_CATEGORIES[(i - 1) % 4],
+      duration: 60 + i,
+      fileSize: 1024 * 1024 * i,
+      fileName: `track_${i}.mp3`,
+      mimeType: 'audio/mpeg',
+      fingerprint: `fp_${i}`,
+      uploadedAt: new Date().toISOString(),
+      mediaKey: `library:song_${i}`,
+    });
+    assert.equal(res.error, undefined);
+    list = res.songs;
+  }
+  assert.equal(list.length, 5);
+
+  // 6th song blocked with exact Hindi message
+  const sixth = addSongToLibraryList(list, {
+    id: 'song_6',
+    name: 'Track 6',
+    singer: 'Singer 6',
+    category: 'Love',
+    duration: 90,
+    fileSize: 2048,
+    fileName: 'track_6.mp3',
+    mimeType: 'audio/mpeg',
+    fingerprint: 'fp_6',
+    uploadedAt: new Date().toISOString(),
+    mediaKey: 'library:song_6',
+  });
+  assert.equal(sixth.songs.length, 5);
+  assert.equal(sixth.error, LIBRARY_LIMIT_ERROR_MSG);
+
+  // Update song details & category
+  list = updateSongInLibraryList(list, 'song_1', {
+    name: 'Desh Bhakti Master',
+    singer: 'SAINIWALAA',
+    category: 'Desh Bhakti',
+  });
+  assert.equal(list.find((s) => s.id === 'song_1')?.name, 'Desh Bhakti Master');
+
+  // Remove/delete 1 song -> duplicate check & adding 6th succeeds
+  const afterRemove = removeSongFromLibraryList(list, 'song_2');
+  assert.equal(afterRemove.songs.length, 4);
+  assert.equal(afterRemove.removed?.id, 'song_2');
+
+  // Duplicate check on remaining fingerprint blocked
+  const dupAttempt = addSongToLibraryList(afterRemove.songs, {
+    id: 'song_dup',
+    name: 'Dup',
+    singer: 'Singer',
+    category: 'Bhajan',
+    duration: 50,
+    fileSize: 1024,
+    fileName: 'track_1.mp3',
+    mimeType: 'audio/mpeg',
+    fingerprint: 'fp_1',
+    uploadedAt: new Date().toISOString(),
+    mediaKey: 'library:song_dup',
+  });
+  assert.ok(dupAttempt.error?.includes('Duplicate'));
+
+  // Adding a genuinely new song after deleting 1 works cleanly
+  const replacement = addSongToLibraryList(afterRemove.songs, {
+    id: 'song_6',
+    name: 'New Song After Delete',
+    singer: 'SAINIWALAA',
+    category: 'Bhajan',
+    duration: 90,
+    fileSize: 2048,
+    fileName: 'track_6.mp3',
+    mimeType: 'audio/mpeg',
+    fingerprint: 'fp_6',
+    uploadedAt: new Date().toISOString(),
+    mediaKey: 'library:song_6',
+  });
+  assert.equal(replacement.error, undefined);
+  assert.equal(replacement.songs.length, 5);
+});
+
 test('projectStorage: exports and imports project JSON safely without blob URLs or oversized inline data', () => {
   const project = createNewProject('Test Song');
   project.background.videoUrl = 'blob:https://example.com/123';
@@ -129,7 +307,7 @@ test('projectStorage: exports and imports project JSON safely without blob URLs 
   assert.throws(() => importProjectFromJson('{bad json'));
 });
 
-test('videoExporter: validates MP4 ftyp header, export plans, and background cache eligibility', () => {
+test('videoExporter: validates MP4 ftyp/moov/mdat atoms, 480p/720p/1080p presets, and size estimates', () => {
   const validMp4 = new Uint8Array(64);
   validMp4[4] = 'f'.charCodeAt(0);
   validMp4[5] = 't'.charCodeAt(0);
@@ -148,17 +326,28 @@ test('videoExporter: validates MP4 ftyp header, export plans, and background cac
   playableMp4.set([109, 100, 97, 116], 32); // 'mdat'
   assert.equal(validatePlayableMp4Bytes(playableMp4).valid, true);
 
-  const hdPlan = buildExportPlan('landscape', 30, 60, '1080p', 'high');
-  assert.equal(hdPlan.width, 1920);
-  assert.equal(hdPlan.height, 1080);
-  assert.equal(hdPlan.fps, 30);
-  assert.equal(hdPlan.quality, 'high');
-  assert.equal(hdPlan.totalFrames, 1800);
+  const small480Plan = buildExportPlan('landscape', 30, 60, '480p', 'small');
+  assert.equal(small480Plan.width, 854);
+  assert.equal(small480Plan.height, 480);
+  assert.equal(small480Plan.quality, 'small');
+  assert.equal(small480Plan.audioKbps, 128);
 
-  const p720Plan = buildExportPlan('landscape', 30, 60, '720p', 'standard');
-  assert.equal(p720Plan.width, 1280);
-  assert.equal(p720Plan.height, 720);
-  assert.equal(p720Plan.fps, 30);
+  const balanced720Plan = buildExportPlan('landscape', 30, 60, '720p', 'balanced');
+  assert.equal(balanced720Plan.width, 1280);
+  assert.equal(balanced720Plan.height, 720);
+  assert.equal(balanced720Plan.quality, 'balanced');
+  assert.equal(balanced720Plan.audioKbps, 192);
+
+  const hd1080Plan = buildExportPlan('landscape', 30, 60, '1080p', 'high');
+  assert.equal(hd1080Plan.width, 1920);
+  assert.equal(hd1080Plan.height, 1080);
+  assert.equal(hd1080Plan.fps, 30);
+  assert.equal(hd1080Plan.quality, 'high');
+  assert.equal(hd1080Plan.audioKbps, 256);
+  assert.equal(hd1080Plan.totalFrames, 1800);
+
+  assert.ok(small480Plan.estimatedOutputBytes < balanced720Plan.estimatedOutputBytes);
+  assert.ok(balanced720Plan.estimatedOutputBytes < hd1080Plan.estimatedOutputBytes);
 
   const lowMemPlan = buildExportPlan('shorts', 30, 60, true);
   assert.equal(lowMemPlan.width, 720);
@@ -178,16 +367,18 @@ test('videoExporter: validates MP4 ftyp header, export plans, and background cac
   assert.equal(canUseStaticBackgroundCache(staticProj), false);
 });
 
-test('youtubeUploader: enforces title and defaults privacy to private', () => {
+test('youtubeUploader: enforces title, madeForKids, and defaults privacy to private', () => {
   const meta = sanitizeYouTubeMetadata({
     title: '  <b>Midnight Track</b> ',
     description: 'Studio mix',
     tagsInput: 'music, visualizer',
     categoryId: '10',
     privacyStatus: 'private',
+    madeForKids: false,
   });
   assert.equal(meta.title, 'Midnight Track');
   assert.equal(meta.privacyStatus, 'private');
+  assert.equal(meta.madeForKids, false);
   assert.throws(() =>
     sanitizeYouTubeMetadata({
       title: '   ',

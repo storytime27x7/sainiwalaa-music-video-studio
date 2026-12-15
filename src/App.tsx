@@ -1,16 +1,21 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { AudioMixerPage } from './components/AudioMixerPage';
 import { DashboardPage } from './components/DashboardPage';
 import { ExportModal } from './components/ExportModal';
 import { HelpPage } from './components/HelpPage';
+import { MusicBundlePage } from './components/MusicBundlePage';
+import { MusicLibraryPage } from './components/MusicLibraryPage';
 import { ProjectsPage } from './components/ProjectsPage';
 import { SettingsPage } from './components/SettingsPage';
 import { Sidebar } from './components/Sidebar';
+import { StorageManagerPage } from './components/StorageManagerPage';
 import { StudioWorkflow } from './components/StudioWorkflow';
 import { TemplatesPage } from './components/TemplatesPage';
 import { TopBar } from './components/TopBar';
 import { YouTubeUploadPage } from './components/YouTubeUploadPage';
 import type {
   ExportedVideoResult,
+  LibrarySong,
   PageId,
   StudioProject,
   StudioSettings,
@@ -18,11 +23,13 @@ import type {
   YouTubeAuthState,
 } from './types/studio';
 import { AudioStudioEngine, extractWaveformPeaks } from './utils/audioAnalysis';
+import { loadMusicLibrary, saveMusicLibrary } from './utils/libraryStorage';
 import {
   clearAllProjectMedia,
   deleteAllMediaForProject,
   deleteProjectMediaSlot,
   loadProjectMedia,
+  saveCategorizedMedia,
   saveProjectMedia,
   type MediaSlot,
 } from './utils/mediaStorage';
@@ -53,6 +60,7 @@ export default function App() {
   const resolvedActiveProject =
     projects.find((p) => p.id === activeId) ?? projects[0];
 
+  const [librarySongs, setLibrarySongs] = useState<LibrarySong[]>(() => loadMusicLibrary());
   const [activePage, setActivePage] = useState<PageId>('dashboard');
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [exportModalOpen, setExportModalOpen] = useState(false);
@@ -76,6 +84,10 @@ export default function App() {
     channelTitle: null,
     channelId: null,
   });
+
+  useEffect(() => {
+    saveMusicLibrary(librarySongs);
+  }, [librarySongs]);
 
   const revokeHydratedUrls = useCallback(() => {
     for (const url of hydratedBlobUrlsRef.current) {
@@ -445,6 +457,98 @@ export default function App() {
     setTimeout(() => setSaveFeedback(null), 2000);
   };
 
+  const handleExportCompleted = useCallback(
+    (res: ExportedVideoResult) => {
+      if (lastExportedVideo?.url && lastExportedVideo.url !== res.url) {
+        URL.revokeObjectURL(lastExportedVideo.url);
+      }
+      setLastExportedVideo(res);
+      void saveCategorizedMedia('exported', `export_${Date.now()}`, res.blob, res.fileName);
+    },
+    [lastExportedVideo],
+  );
+
+  const handleLoadAudioIntoStudio = async (
+    file: File,
+    opts?: {
+      title?: string;
+      artist?: string;
+      description?: string;
+      coverImageFile?: File | null;
+    },
+  ) => {
+    await handleUploadAudio(file);
+    if (opts?.coverImageFile) {
+      const coverUrl = URL.createObjectURL(opts.coverImageFile);
+      hydratedBlobUrlsRef.current.push(coverUrl);
+      if (settings.autoSaveLocal) {
+        void saveProjectMedia(
+          resolvedActiveProject.id,
+          'bgImage',
+          opts.coverImageFile,
+          opts.coverImageFile.name,
+        );
+      }
+      updateActiveProject((p) => ({
+        ...p,
+        name: opts.title || p.name,
+        background: {
+          ...p.background,
+          mode: 'image',
+          imageUrl: coverUrl,
+          imageName: opts.coverImageFile?.name ?? p.background.imageName,
+        },
+        textOverlay: {
+          ...p.textOverlay,
+          title: opts.title || p.textOverlay.title,
+          artist: opts.artist || p.textOverlay.artist,
+          subtitle: opts.description ? opts.description.slice(0, 120) : p.textOverlay.subtitle,
+        },
+      }));
+    } else if (opts?.title || opts?.artist) {
+      updateActiveProject((p) => ({
+        ...p,
+        name: opts.title || p.name,
+        textOverlay: {
+          ...p.textOverlay,
+          title: opts.title || p.textOverlay.title,
+          artist: opts.artist || p.textOverlay.artist,
+        },
+      }));
+    }
+    setActivePage('studio');
+  };
+
+  const handleRevokeUnusedBlobUrls = () => {
+    let released = 0;
+    if (lastExportedVideo?.url) {
+      URL.revokeObjectURL(lastExportedVideo.url);
+      setLastExportedVideo(null);
+      released += 1;
+    }
+    if (hydratedBlobUrlsRef.current.length > 0) {
+      // Keep only URLs currently referenced by active project; release anything extra
+      const activeUrls = new Set(
+        [
+          resolvedActiveProject.logo.dataUrl,
+          resolvedActiveProject.background.imageUrl,
+          resolvedActiveProject.background.videoUrl,
+        ].filter(Boolean),
+      );
+      const retained: string[] = [];
+      for (const u of hydratedBlobUrlsRef.current) {
+        if (activeUrls.has(u)) {
+          retained.push(u);
+        } else {
+          URL.revokeObjectURL(u);
+          released += 1;
+        }
+      }
+      hydratedBlobUrlsRef.current = retained;
+    }
+    return released;
+  };
+
   const trimStart = resolvedActiveProject.audioMeta?.trimStart ?? 0;
   const trimmedDuration = resolvedActiveProject.audioMeta
     ? Math.max(0.5, resolvedActiveProject.audioMeta.trimEnd - trimStart)
@@ -459,6 +563,7 @@ export default function App() {
         mobileOpen={mobileNavOpen}
         onCloseMobile={() => setMobileNavOpen(false)}
         projectCount={projects.length}
+        libraryCount={librarySongs.length}
         hasAudioLoaded={hasAudioBuffer}
       />
 
@@ -511,16 +616,49 @@ export default function App() {
                 }
               }}
               onApplyTemplate={handleApplyTemplate}
-              onExportComplete={(res) => {
-                if (lastExportedVideo?.url && lastExportedVideo.url !== res.url) {
-                  URL.revokeObjectURL(lastExportedVideo.url);
-                }
-                setLastExportedVideo(res);
-              }}
+              onExportComplete={handleExportCompleted}
               onSendToYouTube={(res) => {
-                setLastExportedVideo(res);
+                handleExportCompleted(res);
                 setActivePage('youtube');
               }}
+            />
+          )}
+
+          {activePage === 'library' && (
+            <MusicLibraryPage
+              songs={librarySongs}
+              onChangeSongs={setLibrarySongs}
+              onLoadSongInStudio={(file, meta) =>
+                handleLoadAudioIntoStudio(file, { title: meta.name, artist: meta.singer })
+              }
+            />
+          )}
+
+          {activePage === 'mixer' && (
+            <AudioMixerPage
+              onSendMixToStudio={(file, title) =>
+                handleLoadAudioIntoStudio(file, { title, artist: 'Original Studio Mix' })
+              }
+            />
+          )}
+
+          {activePage === 'bundle' && (
+            <MusicBundlePage
+              onSendBundleToStudio={({ audioFile, title, description, coverImageFile }) =>
+                handleLoadAudioIntoStudio(audioFile, {
+                  title,
+                  description,
+                  artist: 'SAINIWALAA Bundle Mix',
+                  coverImageFile,
+                })
+              }
+            />
+          )}
+
+          {activePage === 'storage' && (
+            <StorageManagerPage
+              projects={projects}
+              onRevokeUnusedBlobUrls={handleRevokeUnusedBlobUrls}
             />
           )}
 
@@ -597,14 +735,9 @@ export default function App() {
         defaultLowMemory={settings.lowMemoryMode}
         onChangeFormat={(format) => updateActiveProject((p) => ({ ...p, format }))}
         onChangeFps={(fps) => updateActiveProject((p) => ({ ...p, fps }))}
-        onExportComplete={(res) => {
-          if (lastExportedVideo?.url && lastExportedVideo.url !== res.url) {
-            URL.revokeObjectURL(lastExportedVideo.url);
-          }
-          setLastExportedVideo(res);
-        }}
+        onExportComplete={handleExportCompleted}
         onSendToYouTube={(res) => {
-          setLastExportedVideo(res);
+          handleExportCompleted(res);
           setActivePage('youtube');
         }}
       />
