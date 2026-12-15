@@ -161,6 +161,44 @@ input[type="range"].studio-range::-moz-range-thumb {
   }
 }
 
+@keyframes sainiwalaaTextGlowHero {
+  0%,
+  100% {
+    filter: drop-shadow(0 0 8px rgba(245, 158, 11, 0.34))
+      drop-shadow(0 2px 10px rgba(251, 191, 36, 0.16));
+  }
+  50% {
+    filter: drop-shadow(0 0 16px rgba(253, 224, 71, 0.62))
+      drop-shadow(0 2px 18px rgba(245, 158, 11, 0.32));
+  }
+}
+
+@keyframes sainiwalaaWordmarkRotate {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+/* Studio-wide midnight navy backdrop with subtle warm amber studio light */
+.studio-shell-backdrop {
+  background-color: #070b14;
+  background-image:
+    radial-gradient(
+      ellipse 80% 42% at 50% -10%,
+      rgba(245, 158, 11, 0.08) 0%,
+      rgba(15, 23, 42, 0.25) 45%,
+      transparent 75%
+    ),
+    radial-gradient(
+      circle at 85% 15%,
+      rgba(30, 58, 138, 0.14) 0%,
+      transparent 45%
+    );
+}
+
 .sainiwalaa-logo-shell {
   position: relative;
   display: inline-flex;
@@ -278,6 +316,38 @@ input[type="range"].studio-range::-moz-range-thumb {
   will-change: transform, opacity;
 }
 
+/* Subtle rotating ambient golden reflection behind the Dashboard hero wordmark */
+.sainiwalaa-wordmark-stage {
+  position: relative;
+  display: inline-block;
+  isolation: isolate;
+}
+
+.sainiwalaa-wordmark-stage::before {
+  content: "";
+  position: absolute;
+  inset: -14px -22px;
+  z-index: -1;
+  border-radius: 9999px;
+  pointer-events: none;
+  background: conic-gradient(
+    from 0deg,
+    rgba(245, 158, 11, 0.04) 0deg,
+    rgba(251, 191, 36, 0.28) 60deg,
+    rgba(254, 240, 138, 0.36) 95deg,
+    rgba(245, 158, 11, 0.14) 140deg,
+    rgba(245, 158, 11, 0.02) 215deg,
+    rgba(251, 191, 36, 0.18) 290deg,
+    rgba(245, 158, 11, 0.04) 360deg
+  );
+  -webkit-mask-image: radial-gradient(ellipse 70% 65% at 50% 50%, #000 18%, transparent 72%);
+  mask-image: radial-gradient(ellipse 70% 65% at 50% 50%, #000 18%, transparent 72%);
+  filter: blur(12px);
+  opacity: 0.72;
+  animation: sainiwalaaWordmarkRotate 9s linear infinite;
+  will-change: transform;
+}
+
 /* SAINIWALAA golden gradient shine text (high contrast on navy, seamless continuous sweep) */
 .sainiwalaa-brand-text {
   color: #fbbf24;
@@ -287,12 +357,13 @@ input[type="range"].studio-range::-moz-range-thumb {
 @supports ((-webkit-background-clip: text) or (background-clip: text)) {
   .sainiwalaa-brand-text {
     background-image: linear-gradient(
-      110deg,
+      108deg,
       #f59e0b 0%,
-      #fde68a 22%,
-      #ffffff 45%,
-      #fef08a 55%,
-      #fbbf24 78%,
+      #fbbf24 18%,
+      #fef08a 38%,
+      #fffbeb 50%,
+      #fef08a 62%,
+      #fbbf24 82%,
       #f59e0b 100%
     );
     background-size: 200% 100%;
@@ -300,8 +371,38 @@ input[type="range"].studio-range::-moz-range-thumb {
     -webkit-background-clip: text;
     background-clip: text;
     color: transparent;
-    filter: drop-shadow(0 0 8px rgba(251, 191, 36, 0.24));
-    animation: sainiwalaaTextShine 3s linear infinite;
+    filter: drop-shadow(0 0 8px rgba(251, 191, 36, 0.26));
+    animation: sainiwalaaTextShine 3.4s linear infinite;
+    will-change: background-position, filter;
+  }
+
+  .sainiwalaa-brand-text--hero {
+    background-image: linear-gradient(
+      108deg,
+      #d97706 0%,
+      #fbbf24 18%,
+      #fef08a 38%,
+      #ffffff 50%,
+      #fef08a 62%,
+      #fbbf24 82%,
+      #d97706 100%
+    );
+    animation:
+      sainiwalaaTextShine 2.8s linear infinite,
+      sainiwalaaTextGlowHero 3.6s ease-in-out infinite;
+  }
+
+  .sainiwalaa-brand-text--subtle {
+    background-image: linear-gradient(
+      108deg,
+      #f59e0b 0%,
+      #fde68a 24%,
+      #fffbeb 48%,
+      #fde68a 72%,
+      #f59e0b 100%
+    );
+    filter: drop-shadow(0 0 5px rgba(245, 158, 11, 0.22));
+    animation: sainiwalaaTextShine 4.6s linear infinite;
   }
 }
 
@@ -318,7 +419,7 @@ input[type="range"].studio-range::-moz-range-thumb {
 
   .sainiwalaa-brand-text:hover,
   .group\/brand:hover .sainiwalaa-brand-text {
-    filter: drop-shadow(0 0 12px rgba(251, 191, 36, 0.55));
+    filter: drop-shadow(0 0 14px rgba(251, 191, 36, 0.62));
   }
 }
 
@@ -334,7 +435,10 @@ input[type="range"].studio-range::-moz-range-thumb {
   .sainiwalaa-logo-orbit,
   .sainiwalaa-logo-glow,
   .sainiwalaa-logo-img,
-  .sainiwalaa-brand-text {
+  .sainiwalaa-brand-text,
+  .sainiwalaa-brand-text--hero,
+  .sainiwalaa-brand-text--subtle,
+  .sainiwalaa-wordmark-stage::before {
     animation: none !important;
   }
 
@@ -344,7 +448,8 @@ input[type="range"].studio-range::-moz-range-thumb {
   }
 
   .sainiwalaa-logo-orbit::after,
-  .sainiwalaa-logo-sheen::after {
+  .sainiwalaa-logo-sheen::after,
+  .sainiwalaa-wordmark-stage::before {
     display: none !important;
   }
 
@@ -353,8 +458,10 @@ input[type="range"].studio-range::-moz-range-thumb {
     filter: none !important;
   }
 
-  .sainiwalaa-brand-text {
-    background-position: 22% 50%;
+  .sainiwalaa-brand-text,
+  .sainiwalaa-brand-text--hero,
+  .sainiwalaa-brand-text--subtle {
+    background-position: 38% 50%;
     filter: none !important;
   }
 

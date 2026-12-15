@@ -102,7 +102,7 @@ export function TemplatesPage({ activeTemplateId, onApplyTemplate }: TemplatesPa
           </p>
         </div>
 
-        <div className="flex flex-wrap sm:inline-flex items-center p-1 gap-1 rounded-lg bg-[#0D1322] border border-white/[0.08] w-full sm:w-auto">
+        <div className="flex flex-wrap sm:inline-flex items-center p-1 gap-1 rounded-lg bg-[#0C1324] border border-white/[0.08] w-full sm:w-auto">
           {(
             [
               { id: 'ALL', label: 'All Templates' },
@@ -116,7 +116,7 @@ export function TemplatesPage({ activeTemplateId, onApplyTemplate }: TemplatesPa
               onClick={() => setFilter(tab.id)}
               className={`flex-1 sm:flex-none px-3 sm:px-3.5 py-2 sm:py-1.5 rounded-md text-xs font-medium transition-colors whitespace-nowrap ${
                 filter === tab.id
-                  ? 'bg-amber-400 text-slate-950 font-semibold'
+                  ? 'bg-amber-400 text-slate-950 font-semibold shadow-sm shadow-amber-500/20'
                   : 'text-slate-300 hover:text-white'
               }`}
             >
@@ -132,8 +132,10 @@ export function TemplatesPage({ activeTemplateId, onApplyTemplate }: TemplatesPa
           return (
             <article
               key={tpl.id}
-              className={`rounded-xl bg-[#0D1322] border overflow-hidden flex flex-col ${
-                isApplied ? 'border-amber-400/70' : 'border-white/[0.08]'
+              className={`group rounded-xl bg-[#0C1324]/95 border transition-all duration-200 hover:-translate-y-0.5 overflow-hidden flex flex-col ${
+                isApplied
+                  ? 'border-amber-400/70 shadow-[0_14px_34px_-22px_rgba(245,158,11,0.45)]'
+                  : 'border-white/[0.08] hover:border-amber-400/40'
               }`}
             >
               <div className="aspect-video bg-[#070B14] relative overflow-hidden">
@@ -141,14 +143,14 @@ export function TemplatesPage({ activeTemplateId, onApplyTemplate }: TemplatesPa
                   src={tpl.previewImage}
                   alt={tpl.name}
                   referrerPolicy="no-referrer"
-                  className="w-full h-full object-cover"
+                  className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
                 />
-                <div className="absolute inset-0 bg-gradient-to-t from-[#0D1322] via-transparent to-transparent" />
+                <div className="absolute inset-0 bg-gradient-to-t from-[#0C1324] via-transparent to-transparent" />
               </div>
 
               <div className="p-5 flex-1 flex flex-col justify-between gap-4">
                 <div>
-                  <p className="text-xs font-medium text-amber-400">
+                  <p className="text-xs font-semibold text-amber-400">
                     {tpl.category === 'STATIC' ? 'Static Video' : 'Animated Video'} · {tpl.visualizer.type}
                   </p>
                   <h2 className="font-display text-lg font-semibold text-white mt-1">
@@ -163,9 +165,9 @@ export function TemplatesPage({ activeTemplateId, onApplyTemplate }: TemplatesPa
                   <button
                     type="button"
                     onClick={() => setPreviewTemplate(tpl)}
-                    className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-medium bg-white/[0.05] hover:bg-white/[0.1] text-slate-200 border border-white/[0.08] whitespace-nowrap"
+                    className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-medium bg-white/[0.06] hover:bg-white/[0.11] hover:border-amber-400/35 text-slate-200 border border-white/[0.08] transition-colors whitespace-nowrap"
                   >
-                    <Eye className="h-3.5 w-3.5" />
+                    <Eye className="h-3.5 w-3.5 text-amber-400" />
                     Preview
                   </button>
                   <button
@@ -174,7 +176,7 @@ export function TemplatesPage({ activeTemplateId, onApplyTemplate }: TemplatesPa
                     className={`flex-1 inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap ${
                       isApplied
                         ? 'bg-amber-500/20 text-amber-300 border border-amber-500/40'
-                        : 'bg-amber-400 text-slate-950 hover:bg-amber-300'
+                        : 'bg-amber-400 text-slate-950 hover:bg-amber-300 shadow-sm shadow-amber-500/20'
                     }`}
                   >
                     {isApplied && <Check className="h-3.5 w-3.5" />}

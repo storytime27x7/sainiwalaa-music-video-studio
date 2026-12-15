@@ -581,10 +581,10 @@ export function YouTubeUploadPage({
           </span>
           <div className="space-y-1 min-w-0 flex-1">
             <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
-              <span className="font-display text-xs font-bold tracking-wider uppercase text-white">
+              <span className="sainiwalaa-brand-text sainiwalaa-brand-text--subtle font-display text-xs font-bold tracking-wider uppercase">
                 SAINIWALAA
               </span>
-              <span className="text-[11px] font-medium text-amber-400/90">
+              <span className="text-[11px] font-medium text-amber-300/95">
                 Music Video Studio
               </span>
               <span aria-hidden="true" className="text-slate-600">

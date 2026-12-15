@@ -125,7 +125,7 @@ export function ProjectsPage({
         </div>
       )}
 
-      <div className="rounded-xl bg-[#0D1322] border border-white/[0.08] divide-y divide-white/[0.06]">
+      <div className="rounded-xl bg-[#0C1324]/95 border border-white/[0.08] divide-y divide-white/[0.06] overflow-hidden">
         {projects.map((proj) => {
           const isCurrent = proj.id === activeProjectId;
           const isEditing = editingId === proj.id;
@@ -134,7 +134,9 @@ export function ProjectsPage({
           return (
             <div
               key={proj.id}
-              className="p-4 sm:px-6 flex flex-wrap items-center justify-between gap-4 hover:bg-white/[0.02] transition-colors"
+              className={`p-4 sm:px-6 flex flex-wrap items-center justify-between gap-4 transition-colors ${
+                isCurrent ? 'bg-amber-400/[0.04]' : 'hover:bg-white/[0.025]'
+              }`}
             >
               <div className="min-w-0 flex-1">
                 {isEditing ? (
@@ -156,14 +158,14 @@ export function ProjectsPage({
                     />
                     <button
                       type="submit"
-                      className="px-3 py-1.5 min-h-[36px] rounded text-xs font-semibold bg-amber-400 text-slate-950"
+                      className="px-3 py-1.5 min-h-[36px] rounded text-xs font-semibold bg-amber-400 text-slate-950 hover:bg-amber-300 transition-colors"
                     >
                       Save
                     </button>
                     <button
                       type="button"
                       onClick={() => setEditingId(null)}
-                      className="px-2.5 py-1.5 min-h-[36px] text-xs text-slate-400"
+                      className="px-2.5 py-1.5 min-h-[36px] text-xs text-slate-400 hover:text-slate-200"
                     >
                       Cancel
                     </button>
@@ -174,7 +176,7 @@ export function ProjectsPage({
                       {proj.name}
                     </h2>
                     {isCurrent && (
-                      <span className="text-xs font-medium text-amber-400 whitespace-nowrap shrink-0">
+                      <span className="text-xs font-semibold text-amber-400 whitespace-nowrap shrink-0">
                         · Active
                       </span>
                     )}
@@ -190,7 +192,7 @@ export function ProjectsPage({
                 <button
                   type="button"
                   onClick={() => onOpenProject(proj.id)}
-                  className="inline-flex items-center justify-center gap-1.5 px-3 py-2 min-h-[38px] rounded-lg text-xs font-semibold bg-amber-400 text-slate-950 hover:bg-amber-300 whitespace-nowrap"
+                  className="inline-flex items-center justify-center gap-1.5 px-3 py-2 min-h-[38px] rounded-lg text-xs font-semibold bg-amber-400 text-slate-950 hover:bg-amber-300 shadow-sm shadow-amber-500/20 transition-colors whitespace-nowrap"
                 >
                   <FolderOpen className="h-3.5 w-3.5 shrink-0" />
                   Open in Studio
@@ -202,7 +204,7 @@ export function ProjectsPage({
                     setDraftName(proj.name);
                   }}
                   title="Rename project"
-                  className="inline-flex items-center justify-center gap-1.5 px-2.5 py-2 min-h-[38px] rounded-lg text-xs font-medium bg-white/[0.05] hover:bg-white/[0.1] text-slate-200 border border-white/[0.08] whitespace-nowrap"
+                  className="inline-flex items-center justify-center gap-1.5 px-2.5 py-2 min-h-[38px] rounded-lg text-xs font-medium bg-white/[0.06] hover:bg-white/[0.11] hover:border-amber-400/35 text-slate-200 border border-white/[0.08] transition-colors whitespace-nowrap"
                 >
                   <Edit3 className="h-3.5 w-3.5 shrink-0" />
                   Rename
@@ -211,7 +213,7 @@ export function ProjectsPage({
                   type="button"
                   onClick={() => handleDownloadJson(proj)}
                   title="Export settings as JSON"
-                  className="inline-flex items-center justify-center gap-1.5 px-2.5 py-2 min-h-[38px] rounded-lg text-xs font-medium bg-white/[0.05] hover:bg-white/[0.1] text-slate-200 border border-white/[0.08] whitespace-nowrap"
+                  className="inline-flex items-center justify-center gap-1.5 px-2.5 py-2 min-h-[38px] rounded-lg text-xs font-medium bg-white/[0.06] hover:bg-white/[0.11] hover:border-amber-400/35 text-slate-200 border border-white/[0.08] transition-colors whitespace-nowrap"
                 >
                   <Download className="h-3.5 w-3.5 shrink-0" />
                   Export JSON
@@ -221,7 +223,7 @@ export function ProjectsPage({
                     type="button"
                     onClick={() => onDeleteProject(proj.id)}
                     title="Delete project"
-                    className="inline-flex items-center justify-center gap-1.5 px-2.5 py-2 min-h-[38px] rounded-lg text-xs font-medium text-rose-300 hover:bg-rose-500/10 border border-white/[0.08] whitespace-nowrap"
+                    className="inline-flex items-center justify-center gap-1.5 px-2.5 py-2 min-h-[38px] rounded-lg text-xs font-medium text-rose-300 hover:bg-rose-500/12 border border-white/[0.08] transition-colors whitespace-nowrap"
                   >
                     <Trash2 className="h-3.5 w-3.5 shrink-0" />
                     Delete

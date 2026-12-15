@@ -40,7 +40,7 @@ export function TopBar({
   const formatInfo = FORMAT_SPECS[activeProject.format];
 
   return (
-    <header className="sticky top-0 z-30 flex items-center justify-between gap-2.5 sm:gap-4 px-3.5 sm:px-6 py-3 sm:py-3.5 bg-[#070B14]/95 backdrop-blur-md border-b border-white/[0.08]">
+    <header className="sticky top-0 z-30 flex items-center justify-between gap-2.5 sm:gap-4 px-3.5 sm:px-6 py-3 sm:py-3.5 bg-[#070B14]/88 backdrop-blur-md border-b border-white/[0.08]">
       <div className="flex items-center gap-2 sm:gap-3 min-w-0 flex-1">
         <button
           type="button"
@@ -92,7 +92,7 @@ export function TopBar({
             <button
               type="button"
               onClick={onOpenExport}
-              className="inline-flex items-center gap-1.5 sm:gap-2 px-3 sm:px-4 py-2 min-h-[40px] rounded-lg text-xs font-semibold text-slate-950 bg-amber-400 hover:bg-amber-300 transition-colors whitespace-nowrap shrink-0"
+              className="inline-flex items-center gap-1.5 sm:gap-2 px-3 sm:px-4 py-2 min-h-[40px] rounded-lg text-xs font-semibold text-slate-950 bg-amber-400 hover:bg-amber-300 shadow-sm shadow-amber-500/20 transition-colors whitespace-nowrap shrink-0"
             >
               <Download className="h-3.5 w-3.5" />
               Export MP4
@@ -102,7 +102,7 @@ export function TopBar({
           <button
             type="button"
             onClick={onNewProject}
-            className="inline-flex items-center gap-1.5 sm:gap-2 px-3 sm:px-4 py-2 min-h-[40px] rounded-lg text-xs font-semibold text-slate-950 bg-amber-400 hover:bg-amber-300 transition-colors whitespace-nowrap shrink-0"
+            className="inline-flex items-center gap-1.5 sm:gap-2 px-3 sm:px-4 py-2 min-h-[40px] rounded-lg text-xs font-semibold text-slate-950 bg-amber-400 hover:bg-amber-300 shadow-sm shadow-amber-500/20 transition-colors whitespace-nowrap shrink-0"
           >
             <Plus className="h-3.5 w-3.5 shrink-0" />
             <span className="xs:hidden">New Video</span>

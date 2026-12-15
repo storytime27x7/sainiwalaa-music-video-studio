@@ -619,7 +619,7 @@ export default function App() {
   const timelineTimeSec = Math.max(0, currentAbsoluteTime - trimStart);
 
   return (
-    <div className="min-h-screen min-h-[100dvh] flex bg-[#070B14] text-slate-100 overflow-x-clip">
+    <div className="min-h-screen min-h-[100dvh] flex bg-[#070B14] studio-shell-backdrop text-slate-100 overflow-x-clip">
       <Sidebar
         activePage={activePage}
         onNavigate={navigateToPage}
@@ -794,14 +794,14 @@ export default function App() {
           {activePage === 'terms' && <TermsOfServicePage onNavigate={navigateToPage} />}
         </main>
 
-        <footer className="border-t border-white/[0.08] bg-[#070B14] px-4 sm:px-8 pt-4 pb-[max(1rem,env(safe-area-inset-bottom))]">
+        <footer className="border-t border-white/[0.08] bg-[#070B14]/90 backdrop-blur-sm px-4 sm:px-8 pt-4 pb-[max(1rem,env(safe-area-inset-bottom))]">
           <div className="max-w-[1320px] mx-auto flex flex-col sm:flex-row sm:flex-wrap items-start sm:items-center justify-between gap-3 text-xs text-slate-400">
             <p className="text-slate-400">
               © {new Date().getFullYear()}{' '}
-              <span className="font-display font-semibold text-slate-200 tracking-wide">
+              <span className="sainiwalaa-brand-text sainiwalaa-brand-text--subtle font-display font-bold tracking-wider uppercase">
                 SAINIWALAA
               </span>{' '}
-              <span className="text-amber-400/90 font-medium">Music Video Studio</span> · Browser-First Studio
+              <span className="text-amber-300/95 font-medium">Music Video Studio</span> · Browser-First Studio
             </p>
             <nav aria-label="Legal and support links" className="flex flex-wrap items-center gap-x-4 gap-y-2">
               <a

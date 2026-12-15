@@ -78,23 +78,34 @@ export function DashboardPage({
   return (
     <div className="p-4 sm:p-8 max-w-[1320px] mx-auto space-y-6 sm:space-y-8">
       {/* Clean SAINIWALAA Studio Hero */}
-      <section className="grid grid-cols-1 lg:grid-cols-12 gap-5 lg:gap-6 items-stretch rounded-xl bg-[#0D1322] border border-white/[0.08] overflow-hidden">
-        <div className="lg:col-span-7 p-5 sm:p-8 flex flex-col justify-between gap-5">
+      <section className="relative grid grid-cols-1 lg:grid-cols-12 gap-5 lg:gap-6 items-stretch rounded-2xl bg-gradient-to-br from-[#0F1830] via-[#0B1222] to-[#080D1A] border border-amber-400/20 shadow-[0_24px_60px_-24px_rgba(0,0,0,0.85)] overflow-hidden">
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute -top-24 -left-16 h-64 w-64 rounded-full bg-amber-400/10 blur-3xl"
+        />
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute -bottom-24 left-1/3 h-56 w-72 rounded-full bg-blue-500/10 blur-3xl"
+        />
+
+        <div className="relative z-10 lg:col-span-7 p-5 sm:p-8 flex flex-col justify-between gap-5">
           <div className="space-y-4">
-            <div className="group/brand flex items-center gap-5 sm:gap-7 pl-3 py-3">
+            <div className="group/brand flex items-center gap-5 sm:gap-7 pl-2 sm:pl-3 py-2 sm:py-3">
               <BrandLogo variant="hero" active />
               <div className="min-w-0">
-                <span className="sainiwalaa-brand-text block font-display text-xl sm:text-2xl font-bold tracking-wider uppercase leading-tight">
-                  SAINIWALAA
+                <span className="sainiwalaa-wordmark-stage">
+                  <span className="sainiwalaa-brand-text sainiwalaa-brand-text--hero block font-display text-2xl sm:text-3xl font-bold tracking-wider uppercase leading-tight">
+                    SAINIWALAA
+                  </span>
                 </span>
-                <span className="block text-xs sm:text-sm font-semibold text-amber-400 tracking-wide mt-0.5">
+                <span className="block text-xs sm:text-sm font-semibold text-amber-300/95 tracking-wide mt-0.5">
                   Music Video Studio
                 </span>
               </div>
             </div>
 
-            <div className="space-y-2">
-              <h1 className="font-display text-[clamp(1.45rem,3.3vw,2.15rem)] leading-tight font-bold tracking-tight text-white text-balance">
+            <div className="space-y-2.5">
+              <h1 className="font-display text-[clamp(1.45rem,3.3vw,2.2rem)] leading-tight font-bold tracking-tight text-white text-balance">
                 Create Music Videos Easily in Your Browser
               </h1>
               <p className="text-sm sm:text-base text-slate-300 max-w-xl leading-relaxed">
@@ -107,7 +118,7 @@ export function DashboardPage({
             <button
               type="button"
               onClick={() => onNavigate('studio')}
-              className="inline-flex items-center justify-center gap-2 px-4 sm:px-5 py-2.5 min-h-[44px] rounded-lg text-sm font-semibold bg-amber-400 text-slate-950 hover:bg-amber-300 transition-colors min-w-0 max-w-full"
+              className="inline-flex items-center justify-center gap-2 px-4 sm:px-5 py-2.5 min-h-[44px] rounded-lg text-sm font-semibold bg-amber-400 text-slate-950 hover:bg-amber-300 shadow-md shadow-amber-500/20 transition-all duration-200 min-w-0 max-w-full"
             >
               <Film className="h-4 w-4 shrink-0" />
               <span className="truncate">Continue: {activeProject.name}</span>
@@ -115,7 +126,7 @@ export function DashboardPage({
             <button
               type="button"
               onClick={onCreateProject}
-              className="inline-flex items-center justify-center gap-2 px-4 py-2.5 min-h-[44px] rounded-lg text-sm font-medium bg-white/[0.05] text-slate-100 hover:bg-white/[0.09] border border-white/[0.08] transition-colors whitespace-nowrap"
+              className="inline-flex items-center justify-center gap-2 px-4 py-2.5 min-h-[44px] rounded-lg text-sm font-medium bg-white/[0.06] text-slate-100 hover:bg-white/[0.1] hover:border-amber-400/35 border border-white/[0.1] transition-all duration-200 whitespace-nowrap"
             >
               <Plus className="h-4 w-4 text-amber-400 shrink-0" />
               Start Fresh Video
@@ -123,17 +134,17 @@ export function DashboardPage({
           </div>
         </div>
 
-        <div className="lg:col-span-5 relative min-h-[200px] lg:min-h-full bg-[#090D18]">
+        <div className="relative z-10 lg:col-span-5 min-h-[205px] lg:min-h-full bg-[#090D18] lg:border-l border-t lg:border-t-0 border-white/[0.08]">
           <img
             src="/src/assets/images/template_midnight_vinyl_1797249421265.jpg"
             alt="SAINIWALAA Music Video Studio preview"
             referrerPolicy="no-referrer"
             className="w-full h-full object-cover opacity-85"
           />
-          <div className="absolute inset-0 bg-gradient-to-t from-[#0D1322] via-[#0D1322]/30 to-transparent" />
+          <div className="absolute inset-0 bg-gradient-to-t from-[#080D1A] via-[#0B1222]/40 to-transparent" />
           <div className="absolute bottom-5 left-5 right-5">
-            <p className="text-xs text-amber-300 font-medium">Current Project</p>
-            <p className="font-display text-lg font-semibold text-white truncate">
+            <p className="text-xs text-amber-300 font-semibold tracking-wide">Current Project</p>
+            <p className="font-display text-lg font-semibold text-white truncate mt-0.5">
               {activeProject.name}
             </p>
             <p className="text-xs text-slate-300 mt-0.5">
@@ -144,12 +155,12 @@ export function DashboardPage({
       </section>
 
       {/* 4 Core Studio Destinations */}
-      <section className="space-y-3">
+      <section className="space-y-3.5">
         <div className="flex flex-wrap items-baseline justify-between gap-2">
-          <h2 className="font-display text-lg font-semibold text-white">
+          <h2 className="font-display text-lg font-semibold text-white tracking-tight">
             What Would You Like to Do?
           </h2>
-          <span className="text-xs text-slate-400">शुरू करने के लिए चुनें</span>
+          <span className="text-xs text-amber-300/80 font-medium">शुरू करने के लिए चुनें</span>
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
@@ -160,24 +171,24 @@ export function DashboardPage({
                 key={card.id}
                 type="button"
                 onClick={card.onClick}
-                className={`group p-5 rounded-xl text-left border transition-colors flex flex-col justify-between gap-4 ${
+                className={`group p-5 rounded-xl text-left border transition-all duration-200 hover:-translate-y-0.5 flex flex-col justify-between gap-4 ${
                   card.featured
-                    ? 'bg-amber-400/10 border-amber-400/50 hover:bg-amber-400/15'
-                    : 'bg-[#0D1322] border-white/[0.08] hover:border-amber-500/40'
+                    ? 'bg-gradient-to-br from-amber-400/14 via-amber-400/5 to-[#0D1322] border-amber-400/45 hover:border-amber-300/70 shadow-[0_14px_34px_-22px_rgba(245,158,11,0.55)]'
+                    : 'bg-[#0C1324]/95 border-white/[0.08] hover:border-amber-400/40 hover:bg-[#0F172D]'
                 }`}
               >
                 <div className="space-y-2.5">
                   <div className="flex items-center justify-between">
                     <span
-                      className={`inline-flex h-10 w-10 items-center justify-center rounded-lg ${
+                      className={`inline-flex h-10 w-10 items-center justify-center rounded-lg transition-colors ${
                         card.featured
-                          ? 'bg-amber-400 text-slate-950'
-                          : 'bg-white/[0.06] text-amber-400'
+                          ? 'bg-amber-400 text-slate-950 shadow-sm shadow-amber-500/30'
+                          : 'bg-white/[0.06] text-amber-400 group-hover:bg-amber-400/15'
                       }`}
                     >
                       <Icon className="h-5 w-5" />
                     </span>
-                    <ArrowRight className="h-4 w-4 text-slate-400 group-hover:text-amber-300 transition-colors" />
+                    <ArrowRight className="h-4 w-4 text-slate-400 group-hover:text-amber-300 group-hover:translate-x-0.5 transition-all" />
                   </div>
                   <div>
                     <h3 className="font-display text-base font-semibold text-white">
@@ -191,7 +202,7 @@ export function DashboardPage({
                 </div>
 
                 <span
-                  className={`text-xs font-semibold ${
+                  className={`text-xs font-semibold transition-colors ${
                     card.featured ? 'text-amber-300' : 'text-slate-200 group-hover:text-amber-300'
                   }`}
                 >
@@ -204,10 +215,10 @@ export function DashboardPage({
       </section>
 
       {/* Secondary Section: Recent Saved Projects */}
-      <section className="rounded-xl bg-[#0D1322] border border-white/[0.08] p-4 sm:p-6 space-y-4">
+      <section className="rounded-xl bg-[#0C1324]/95 border border-white/[0.08] p-4 sm:p-6 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
-            <h2 className="font-display text-base font-semibold text-white">
+            <h2 className="font-display text-base font-semibold text-white tracking-tight">
               Recent Saved Projects
             </h2>
             <p className="text-xs text-slate-400 mt-0.5">
@@ -217,9 +228,9 @@ export function DashboardPage({
           <button
             type="button"
             onClick={() => onNavigate('projects')}
-            className="text-xs font-medium text-amber-400 hover:text-amber-300 whitespace-nowrap"
+            className="text-xs font-semibold text-amber-400 hover:text-amber-300 transition-colors whitespace-nowrap"
           >
-            View All ({projects.length})
+            View All ({projects.length}) →
           </button>
         </div>
 
@@ -229,13 +240,17 @@ export function DashboardPage({
             return (
               <div
                 key={proj.id}
-                className="p-3.5 rounded-lg bg-[#080C17] border border-white/[0.06] flex items-center justify-between gap-3"
+                className={`p-3.5 rounded-lg bg-[#080C17]/95 border transition-colors flex items-center justify-between gap-3 ${
+                  isCurrent
+                    ? 'border-amber-400/35'
+                    : 'border-white/[0.06] hover:border-amber-400/30'
+                }`}
               >
                 <div className="min-w-0">
                   <div className="flex items-center gap-2">
                     <p className="text-sm font-medium text-slate-100 truncate">{proj.name}</p>
                     {isCurrent && (
-                      <span className="text-[11px] font-medium text-amber-400 shrink-0">
+                      <span className="text-[11px] font-semibold text-amber-400 shrink-0">
                         · Active
                       </span>
                     )}
@@ -251,7 +266,7 @@ export function DashboardPage({
                     onOpenProject(proj.id);
                     onNavigate('studio');
                   }}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-white/[0.05] hover:bg-white/[0.09] text-slate-200 border border-white/[0.08] whitespace-nowrap shrink-0"
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-white/[0.06] hover:bg-amber-400/15 hover:border-amber-400/35 text-slate-200 border border-white/[0.08] transition-colors whitespace-nowrap shrink-0"
                 >
                   <FolderOpen className="h-3.5 w-3.5 text-amber-400" />
                   Open
@@ -266,7 +281,7 @@ export function DashboardPage({
       <section className="space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
-            <h2 className="font-display text-base font-semibold text-white">
+            <h2 className="font-display text-base font-semibold text-white tracking-tight">
               Ready-Made Video Templates
             </h2>
             <p className="text-xs text-slate-400 mt-0.5">
@@ -276,9 +291,9 @@ export function DashboardPage({
           <button
             type="button"
             onClick={() => onNavigate('templates')}
-            className="text-xs font-medium text-amber-400 hover:text-amber-300 whitespace-nowrap"
+            className="text-xs font-semibold text-amber-400 hover:text-amber-300 transition-colors whitespace-nowrap"
           >
-            See All {STUDIO_TEMPLATES.length} Templates
+            See All {STUDIO_TEMPLATES.length} Templates →
           </button>
         </div>
 
@@ -286,7 +301,7 @@ export function DashboardPage({
           {STUDIO_TEMPLATES.slice(0, 4).map((tpl) => (
             <div
               key={tpl.id}
-              className="group rounded-xl bg-[#0D1322] border border-white/[0.08] overflow-hidden flex flex-col"
+              className="group rounded-xl bg-[#0C1324]/95 border border-white/[0.08] hover:border-amber-400/40 hover:-translate-y-0.5 transition-all duration-200 overflow-hidden flex flex-col"
             >
               <div className="aspect-video bg-[#080C17] relative overflow-hidden">
                 <img
@@ -295,11 +310,11 @@ export function DashboardPage({
                   referrerPolicy="no-referrer"
                   className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
                 />
-                <div className="absolute inset-0 bg-gradient-to-t from-[#0D1322] via-transparent to-transparent" />
+                <div className="absolute inset-0 bg-gradient-to-t from-[#0C1324] via-transparent to-transparent" />
               </div>
               <div className="p-4 flex-1 flex flex-col justify-between gap-3">
                 <div>
-                  <p className="text-[11px] font-medium text-amber-400">
+                  <p className="text-[11px] font-semibold text-amber-400">
                     {tpl.category === 'STATIC' ? 'Static Layout' : 'Animated Style'}
                   </p>
                   <h3 className="font-display text-sm font-semibold text-white mt-0.5">
@@ -315,7 +330,7 @@ export function DashboardPage({
                     onApplyTemplate(tpl);
                     onNavigate('studio');
                   }}
-                  className="w-full py-2 px-3 rounded-lg text-xs font-medium bg-white/[0.05] hover:bg-amber-400 hover:text-slate-950 text-slate-100 border border-white/[0.08] transition-colors whitespace-nowrap"
+                  className="w-full py-2 px-3 rounded-lg text-xs font-semibold bg-white/[0.06] hover:bg-amber-400 hover:text-slate-950 hover:border-amber-400 text-slate-100 border border-white/[0.08] transition-colors whitespace-nowrap"
                 >
                   Use This Template
                 </button>

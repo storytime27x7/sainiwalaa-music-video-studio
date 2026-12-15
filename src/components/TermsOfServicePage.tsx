@@ -22,10 +22,10 @@ export function TermsOfServicePage({ onNavigate }: TermsOfServicePageProps) {
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div className="min-w-0">
           <p className="flex flex-wrap items-baseline gap-x-1.5 text-xs tracking-wider uppercase">
-            <span className="font-display font-bold text-white">
+            <span className="sainiwalaa-brand-text sainiwalaa-brand-text--subtle font-display font-bold">
               SAINIWALAA
             </span>
-            <span className="font-semibold text-amber-400">
+            <span className="font-semibold text-amber-300/95">
               Music Video Studio
             </span>
           </p>

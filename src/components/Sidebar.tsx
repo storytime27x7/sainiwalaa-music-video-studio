@@ -48,7 +48,7 @@ export function Sidebar({
   hasAudioLoaded,
 }: SidebarProps) {
   const navContent = (
-    <div className="flex h-full flex-col bg-[#0A0F1C] border-r border-white/[0.08]">
+    <div className="flex h-full flex-col bg-[#090F1E]/95 border-r border-white/[0.08]">
       <div className="flex items-center justify-between px-5 py-5 border-b border-white/[0.08]">
         <button
           type="button"
@@ -58,12 +58,15 @@ export function Sidebar({
           }}
           className="group/brand flex items-center gap-2.5 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500 rounded-md min-w-0"
         >
-          <span aria-hidden="true" className="w-1 h-7 rounded-full bg-amber-400 shrink-0" />
+          <span
+            aria-hidden="true"
+            className="w-1 h-7 rounded-full bg-gradient-to-b from-amber-300 to-amber-500 shadow-[0_0_10px_rgba(251,191,36,0.45)] shrink-0"
+          />
           <span className="min-w-0">
-            <span className="block font-display text-sm font-bold tracking-wider text-white group-hover/brand:text-amber-300 transition-colors whitespace-nowrap">
+            <span className="sainiwalaa-brand-text sainiwalaa-brand-text--subtle block font-display text-sm font-bold tracking-wider uppercase whitespace-nowrap">
               SAINIWALAA
             </span>
-            <span className="block text-[11px] font-medium text-amber-400/90 whitespace-nowrap">
+            <span className="block text-[11px] font-medium text-amber-300/90 whitespace-nowrap">
               Music Video Studio
             </span>
           </span>
@@ -90,14 +93,14 @@ export function Sidebar({
                 onNavigate(item.id);
                 onCloseMobile();
               }}
-              className={`w-full min-h-[42px] flex items-center justify-between gap-3 px-3.5 py-2.5 rounded-lg text-sm font-medium transition-colors whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500 ${
+              className={`w-full min-h-[42px] flex items-center justify-between gap-3 px-3.5 py-2.5 rounded-lg text-sm font-medium transition-all duration-150 whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500 ${
                 isActive
-                  ? 'bg-amber-500/15 text-amber-300 border border-amber-500/30'
-                  : 'text-slate-300 hover:bg-white/[0.04] hover:text-white border border-transparent'
+                  ? 'bg-gradient-to-r from-amber-400/18 via-amber-400/8 to-transparent text-amber-200 border border-amber-400/35 shadow-[inset_0_1px_0_rgba(253,230,138,0.12)]'
+                  : 'text-slate-300 hover:bg-white/[0.05] hover:text-white border border-transparent'
               }`}
             >
               <span className="flex items-center gap-3 min-w-0">
-                <Icon className={`h-4 w-4 shrink-0 ${isActive ? 'text-amber-400' : 'text-slate-400'}`} />
+                <Icon className={`h-4 w-4 shrink-0 ${isActive ? 'text-amber-300' : 'text-slate-400'}`} />
                 <span className="truncate">{item.label}</span>
               </span>
               {item.id === 'projects' && (
