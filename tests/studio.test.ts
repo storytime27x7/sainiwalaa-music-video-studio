@@ -20,8 +20,10 @@ import {
   concatenateBundlePcm,
   encodeAudioBufferToWav,
   encodeStereoPcmToWav,
+  extractTrimmedStereoPlanar,
   extractWaveformPeaks,
   mixMultiTrackPcm,
+  type AudioAnalysisFrame,
   type PcmStereoData,
 } from '../src/utils/audioAnalysis.ts';
 import {
@@ -32,12 +34,27 @@ import {
 } from '../src/utils/projectStorage.ts';
 import {
   buildExportPlan,
+  computeAudioChunkTimestampUs,
+  computeVideoFrameTiming,
+  createMp4BlobFromBytes,
+  exportProjectToMp4,
+  getExportCapabilities,
   isFfmpegCached,
+  revokeObjectUrlSafely,
+  selectWebCodecsConfig,
   validateMp4Bytes,
   validatePlayableMp4Bytes,
 } from '../src/utils/videoExporter.ts';
 import { canUseStaticBackgroundCache } from '../src/utils/canvasRenderer.ts';
-import { sanitizeYouTubeMetadata } from '../src/utils/youtubeUploader.ts';
+import {
+  formatGoogleOAuthError,
+  getRemainingTokenSeconds,
+  isTokenExpired,
+  parseYouTubeApiError,
+  sanitizeYouTubeMetadata,
+  validateGoogleClientId,
+  YOUTUBE_UPLOAD_SCOPE,
+} from '../src/utils/youtubeUploader.ts';
 import {
   addSongToLibraryList,
   LIBRARY_LIMIT_ERROR_MSG,
@@ -367,7 +384,45 @@ test('videoExporter: validates MP4 ftyp/moov/mdat atoms, 480p/720p/1080p presets
   assert.equal(canUseStaticBackgroundCache(staticProj), false);
 });
 
-test('youtubeUploader: enforces title, madeForKids, and defaults privacy to private', () => {
+test('youtubeUploader: enforces minimum scope, client ID validation, expiry, error handling, and private default', () => {
+  assert.equal(YOUTUBE_UPLOAD_SCOPE, 'https://www.googleapis.com/auth/youtube.upload');
+
+  // Client ID validation & secret blocking
+  assert.equal(
+    validateGoogleClientId('624065254021-abc123def.apps.googleusercontent.com').valid,
+    true,
+  );
+  assert.equal(validateGoogleClientId('').valid, false);
+  const secretAttempt = validateGoogleClientId('GOCSPX-secretValue12345');
+  assert.equal(secretAttempt.valid, false);
+  assert.ok(secretAttempt.error?.includes('Client Secret'));
+
+  // Token expiry helpers
+  assert.equal(isTokenExpired(null), true);
+  assert.equal(isTokenExpired(Date.now() - 1000), true);
+  assert.equal(isTokenExpired(Date.now() + 120_000), false);
+  assert.ok(getRemainingTokenSeconds(Date.now() + 65_000) >= 60);
+
+  // Error classification (expired auth, quota, disabled API, testing-mode access_denied)
+  const err401 = parseYouTubeApiError(401, JSON.stringify({ error: { errors: [{ reason: 'authError' }] } }));
+  assert.equal(err401.isAuthExpired, true);
+
+  const errQuota = parseYouTubeApiError(
+    403,
+    JSON.stringify({ error: { errors: [{ reason: 'quotaExceeded' }] } }),
+  );
+  assert.equal(errQuota.isQuotaError, true);
+
+  const errApiDisabled = parseYouTubeApiError(
+    403,
+    JSON.stringify({ error: { errors: [{ reason: 'accessNotConfigured' }] } }),
+  );
+  assert.equal(errApiDisabled.isPermissionError, true);
+
+  assert.ok(formatGoogleOAuthError({ error: 'access_denied' }).includes('Test Users'));
+  assert.ok(formatGoogleOAuthError({ type: 'popup_failed_to_open' }).includes('popup'));
+
+  // Metadata sanitization & Private default
   const meta = sanitizeYouTubeMetadata({
     title: '  <b>Midnight Track</b> ',
     description: 'Studio mix',
@@ -388,4 +443,172 @@ test('youtubeUploader: enforces title, madeForKids, and defaults privacy to priv
       privacyStatus: 'private',
     }),
   );
+});
+
+test('videoExporter: selects WebCodecs hardware-first codecs and falls back when unsupported', async () => {
+  const mockVideoEncoder = {
+    isConfigSupported: async (cfg: VideoEncoderConfig) => ({
+      supported: cfg.codec === 'avc1.64002a' && cfg.hardwareAcceleration === 'prefer-hardware',
+      config: cfg,
+    }),
+  } as unknown as typeof VideoEncoder;
+
+  const mockAudioEncoder = {
+    isConfigSupported: async (cfg: AudioEncoderConfig) => ({
+      supported: cfg.codec === 'mp4a.40.2' && cfg.sampleRate === 48000,
+      config: cfg,
+    }),
+  } as unknown as typeof AudioEncoder;
+
+  const hdSelection = await selectWebCodecsConfig(1920, 1080, 30, 2300, 48000, 192, {
+    VideoEncoder: mockVideoEncoder,
+    AudioEncoder: mockAudioEncoder,
+    hasFrameConstructors: true,
+  });
+  assert.equal(hdSelection.supported, true);
+  assert.equal(hdSelection.videoCodec, 'avc1.64002a');
+  assert.equal(hdSelection.hardwareAcceleration, 'prefer-hardware');
+  assert.equal(hdSelection.audioCodec, 'mp4a.40.2');
+  assert.equal(hdSelection.audioSampleRate, 48000);
+
+  // Software fallback when prefer-hardware is rejected
+  const swVideoEncoder = {
+    isConfigSupported: async (cfg: VideoEncoderConfig) => ({
+      supported: cfg.codec === 'avc1.42001f' && cfg.hardwareAcceleration === 'prefer-software',
+      config: cfg,
+    }),
+  } as unknown as typeof VideoEncoder;
+
+  const sdSelection = await selectWebCodecsConfig(854, 480, 24, 420, 44100, 128, {
+    VideoEncoder: swVideoEncoder,
+    AudioEncoder: mockAudioEncoder,
+    hasFrameConstructors: true,
+  });
+  assert.equal(sdSelection.supported, true);
+  assert.equal(sdSelection.hardwareAcceleration, 'prefer-software');
+  assert.equal(sdSelection.videoCodec, 'avc1.42001f');
+  assert.equal(sdSelection.audioSampleRate, 48000);
+
+  // Unsupported WebCodecs cleanly triggers fallback path
+  const unsupportedSelection = await selectWebCodecsConfig(1920, 1080, 30, 2300, 44100, 192, {
+    VideoEncoder: { isConfigSupported: async () => ({ supported: false }) } as unknown as typeof VideoEncoder,
+    AudioEncoder: mockAudioEncoder,
+    hasFrameConstructors: true,
+  });
+  assert.equal(unsupportedSelection.supported, false);
+
+  const missingSelection = await selectWebCodecsConfig(1920, 1080, 30, 2300, 44100, 192, {
+    VideoEncoder: undefined,
+    AudioEncoder: undefined,
+    hasFrameConstructors: false,
+  });
+  assert.equal(missingSelection.supported, false);
+});
+
+test('videoExporter: maintains gapless A/V timestamp synchronization at 24fps and 30fps', () => {
+  // 24fps over 10 seconds = 240 frames -> sum of integer durations equals exact 10,000,000 us
+  let total24Us = 0;
+  for (let i = 0; i < 240; i++) {
+    const t = computeVideoFrameTiming(i, 24);
+    assert.equal(t.timestampUs, total24Us);
+    total24Us += t.durationUs;
+  }
+  assert.equal(total24Us, 10_000_000);
+
+  // 30fps over 5 minutes = 9000 frames -> exact 300,000,000 us with zero drift
+  let total30Us = 0;
+  for (let i = 0; i < 9000; i++) {
+    const t = computeVideoFrameTiming(i, 30);
+    assert.equal(t.timestampUs, total30Us);
+    total30Us += t.durationUs;
+  }
+  assert.equal(total30Us, 300_000_000);
+
+  assert.equal(computeAudioChunkTimestampUs(44100, 44100), 1_000_000);
+  assert.equal(computeAudioChunkTimestampUs(48000 * 5, 48000), 5_000_000);
+});
+
+test('audioAnalysis: reuses FFT scratch buffers and resamples trimmed stereo planar audio', () => {
+  const sampleRate = 48000;
+  const pcm = new Float32Array(sampleRate);
+  for (let i = 0; i < pcm.length; i++) {
+    pcm[i] = 0.5 * Math.sin((2 * Math.PI * 330 * i) / sampleRate);
+  }
+  const reusable: AudioAnalysisFrame = {
+    frequencyData: new Uint8Array(128),
+    timeDomainData: new Uint8Array(128),
+    rms: 0,
+    bass: 0,
+    mid: 0,
+    treble: 0,
+  };
+  const out = computeDeterministicAudioFrame(pcm, null, sampleRate, 0.5, 256, reusable);
+  assert.equal(out, reusable);
+  assert.ok(out.rms > 0.2);
+
+  const mockBuffer = {
+    sampleRate,
+    length: pcm.length,
+    numberOfChannels: 1,
+    duration: 1.0,
+    getChannelData: () => pcm,
+  } as unknown as AudioBuffer;
+
+  const resampled = extractTrimmedStereoPlanar(mockBuffer, 0.25, 0.75, 0.8, 44100);
+  assert.equal(resampled.sampleRate, 44100);
+  assert.ok(Math.abs(resampled.left.length - 22050) <= 2);
+  assert.equal(resampled.left.length, resampled.right.length);
+});
+
+test('videoExporter: handles Blob creation, memory warning for long 1080p, cancellation, and URL cleanup', async () => {
+  const bytes = new Uint8Array([0, 0, 0, 24, 102, 116, 121, 112, 109, 112, 52, 50]);
+  const blob = createMp4BlobFromBytes(bytes);
+  assert.equal(blob.size, bytes.byteLength);
+  assert.equal(blob.type, 'video/mp4');
+
+  const long1080 = buildExportPlan('landscape', 30, 300, '1080p', 'balanced');
+  assert.equal(long1080.totalFrames, 9000);
+  assert.ok(long1080.memoryWarning !== null);
+
+  const caps = getExportCapabilities();
+  assert.equal(typeof caps.webCodecsVideo, 'boolean');
+  assert.equal(typeof caps.webCodecsAudio, 'boolean');
+
+  assert.equal(revokeObjectUrlSafely(null), false);
+
+  // Verify pre-aborted export throws AbortError cleanly without rendering
+  const origDoc = globalThis.document;
+  (globalThis as unknown as { document: unknown }).document = {
+    createElement: () => ({ getContext: () => ({}) }),
+  };
+  try {
+    const controller = new AbortController();
+    controller.abort();
+    const proj = createNewProject('Abort Test');
+    const pcm = new Float32Array(44100);
+    const buf = {
+      sampleRate: 44100,
+      length: pcm.length,
+      numberOfChannels: 1,
+      duration: 1,
+      getChannelData: () => pcm,
+    } as unknown as AudioBuffer;
+
+    await assert.rejects(
+      () =>
+        exportProjectToMp4({
+          project: proj,
+          audioBuffer: buf,
+          format: 'landscape',
+          resolution: '480p',
+          fps: 24,
+          quality: 'small',
+          signal: controller.signal,
+          onProgress: () => undefined,
+        }),
+      (err: unknown) => err instanceof DOMException && err.name === 'AbortError',
+    );
+  } finally {
+    (globalThis as unknown as { document: unknown }).document = origDoc;
+  }
 });

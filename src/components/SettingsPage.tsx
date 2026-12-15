@@ -1,6 +1,7 @@
 import { useState } from 'react';
-import { Check, Shield, Trash2 } from 'lucide-react';
+import { AlertTriangle, Check, Shield, Trash2 } from 'lucide-react';
 import { FORMAT_SPECS, type AspectFormat, type StudioSettings } from '../types/studio';
+import { AUTHORIZED_PRODUCTION_ORIGIN, validateGoogleClientId } from '../utils/youtubeUploader';
 
 interface SettingsPageProps {
   settings: StudioSettings;
@@ -15,12 +16,23 @@ export function SettingsPage({
 }: SettingsPageProps) {
   const [draft, setDraft] = useState<StudioSettings>(settings);
   const [savedNotice, setSavedNotice] = useState(false);
+  const [clientIdError, setClientIdError] = useState<string | null>(null);
 
   const handleSave = (e: React.FormEvent) => {
     e.preventDefault();
+    setClientIdError(null);
+    const trimmedId = draft.googleClientId.trim();
+    if (trimmedId) {
+      const check = validateGoogleClientId(trimmedId);
+      if (!check.valid) {
+        setClientIdError(check.error || 'Invalid Google OAuth Web Client ID.');
+        return;
+      }
+    }
+
     onSaveSettings({
       ...draft,
-      googleClientId: draft.googleClientId.trim(),
+      googleClientId: trimmedId,
     });
     setSavedNotice(true);
     setTimeout(() => setSavedNotice(false), 2500);
@@ -31,7 +43,7 @@ export function SettingsPage({
       <div>
         <h1 className="font-display text-2xl font-bold text-white">Studio Settings</h1>
         <p className="text-sm text-slate-400 mt-1">
-          Configure default export preferences, browser memory mode, and optional Google OAuth Client ID.
+          Configure default export preferences, browser memory mode, and optional Google OAuth Web Client ID.
         </p>
       </div>
 
@@ -108,7 +120,7 @@ export function SettingsPage({
           </label>
         </div>
 
-        <div className="pt-3 border-t border-white/[0.08] space-y-2">
+        <div className="pt-3 border-t border-white/[0.08] space-y-2.5">
           <label className="block space-y-1.5 text-xs">
             <span className="text-slate-300 font-medium block">
               Google OAuth 2.0 Web Client ID (Optional, for YouTube Upload)
@@ -116,14 +128,28 @@ export function SettingsPage({
             <input
               type="text"
               value={draft.googleClientId}
-              onChange={(e) => setDraft((s) => ({ ...s, googleClientId: e.target.value }))}
-              placeholder="1234567890-abcdef.apps.googleusercontent.com"
+              onChange={(e) => {
+                setClientIdError(null);
+                setDraft((s) => ({ ...s, googleClientId: e.target.value }));
+              }}
+              placeholder="624065254021-xxxxxxxxxxxxxxxx.apps.googleusercontent.com"
               className="w-full px-3 py-2.5 rounded-lg bg-[#080C17] border border-white/[0.1] font-mono text-xs text-slate-100 focus:border-amber-400 focus:outline-none"
             />
           </label>
-          <p className="text-xs text-slate-400 flex items-center gap-1.5">
-            <Shield className="h-3.5 w-3.5 text-amber-400 shrink-0" />
-            Only a public Web Client ID is used with Google Identity Services. Never paste an OAuth Client Secret here.
+
+          {clientIdError && (
+            <div className="p-3 rounded-lg bg-rose-500/10 border border-rose-500/30 text-xs text-rose-200 flex items-start gap-2">
+              <AlertTriangle className="h-4 w-4 text-rose-400 shrink-0 mt-0.5" />
+              <span>{clientIdError}</span>
+            </div>
+          )}
+
+          <p className="text-xs text-slate-400 flex items-start gap-1.5 leading-relaxed">
+            <Shield className="h-3.5 w-3.5 text-amber-400 shrink-0 mt-0.5" />
+            <span>
+              Matches Google Cloud project <code className="font-mono text-slate-300">sainiwalaa-music-video-studio</code> (<code className="font-mono text-slate-300">624065254021</code>) with Authorized Origin{' '}
+              <code className="font-mono text-amber-300">{AUTHORIZED_PRODUCTION_ORIGIN}</code>. Only the public Web Client ID is used; never enter or store an OAuth Client Secret.
+            </span>
           </p>
         </div>
 

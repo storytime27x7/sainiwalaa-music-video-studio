@@ -6,11 +6,60 @@ import type {
 import type { AudioAnalysisFrame } from './audioAnalysis';
 import { findActiveCaption } from './srt';
 
+export interface RenderLayerCache {
+  eqGradKey?: string;
+  eqGrad?: CanvasGradient;
+  specGradKey?: string;
+  specGrad?: CanvasGradient;
+  titleCanvasKey?: string;
+  titleCanvas?: HTMLCanvasElement | OffscreenCanvas;
+  lyricCanvasKey?: string;
+  lyricCanvas?: HTMLCanvasElement | OffscreenCanvas;
+  scaledLogoKey?: string;
+  scaledLogoCanvas?: HTMLCanvasElement | OffscreenCanvas;
+}
+
 export interface RenderResources {
-  bgImage: HTMLImageElement | null;
+  bgImage: HTMLImageElement | HTMLCanvasElement | OffscreenCanvas | null;
   bgVideo: HTMLVideoElement | null;
-  logoImage: HTMLImageElement | null;
+  logoImage: HTMLImageElement | HTMLCanvasElement | OffscreenCanvas | null;
   cachedBgCanvas?: HTMLCanvasElement | OffscreenCanvas | null;
+  cache?: RenderLayerCache;
+  preferFastShadows?: boolean;
+}
+
+function getImageDimensions(
+  media: HTMLImageElement | HTMLVideoElement | HTMLCanvasElement | OffscreenCanvas,
+): { w: number; h: number; ready: boolean } {
+  if (typeof HTMLImageElement !== 'undefined' && media instanceof HTMLImageElement) {
+    return { w: media.naturalWidth, h: media.naturalHeight, ready: media.complete && media.naturalWidth > 0 };
+  }
+  if (typeof HTMLVideoElement !== 'undefined' && media instanceof HTMLVideoElement) {
+    return { w: media.videoWidth, h: media.videoHeight, ready: media.readyState >= 2 && media.videoWidth > 0 };
+  }
+  const c = media as HTMLCanvasElement | OffscreenCanvas;
+  return { w: c.width, h: c.height, ready: c.width > 0 && c.height > 0 };
+}
+
+function createOffscreenBuffer(w: number, h: number): {
+  canvas: HTMLCanvasElement | OffscreenCanvas;
+  ctx: CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D;
+} | null {
+  const safeW = Math.max(2, Math.ceil(w));
+  const safeH = Math.max(2, Math.ceil(h));
+  if (typeof OffscreenCanvas !== 'undefined') {
+    const c = new OffscreenCanvas(safeW, safeH);
+    const ctx = c.getContext('2d');
+    if (ctx) return { canvas: c, ctx };
+  }
+  if (typeof document !== 'undefined') {
+    const c = document.createElement('canvas');
+    c.width = safeW;
+    c.height = safeH;
+    const ctx = c.getContext('2d');
+    if (ctx) return { canvas: c, ctx };
+  }
+  return null;
 }
 
 export function canUseStaticBackgroundCache(project: StudioProject): boolean {
@@ -33,11 +82,13 @@ export function renderBackgroundLayerToCanvas(
   width: number,
   height: number,
   project: StudioProject,
-  bgImage: HTMLImageElement | null,
+  bgImage: HTMLImageElement | HTMLCanvasElement | OffscreenCanvas | null,
 ): void {
   const { background } = project;
   ctx.fillStyle = '#070B14';
   ctx.fillRect(0, 0, width, height);
+
+  const bgDims = bgImage ? getImageDimensions(bgImage) : { w: 0, h: 0, ready: false };
 
   if (background.mode === 'solid') {
     ctx.fillStyle = background.color1 || '#070B14';
@@ -57,12 +108,12 @@ export function renderBackgroundLayerToCanvas(
     grad.addColorStop(1, background.color2 || '#2A1806');
     ctx.fillStyle = grad;
     ctx.fillRect(0, 0, width, height);
-  } else if (background.mode === 'image' && bgImage && bgImage.complete && bgImage.naturalWidth > 0) {
+  } else if (background.mode === 'image' && bgImage && bgDims.ready) {
     drawCoverImageOrVideo(
       ctx as CanvasRenderingContext2D,
       bgImage,
-      bgImage.naturalWidth,
-      bgImage.naturalHeight,
+      bgDims.w,
+      bgDims.h,
       width,
       height,
       background.fit,
@@ -137,7 +188,7 @@ function drawRoundedRect(
 
 function drawCoverImageOrVideo(
   ctx: CanvasRenderingContext2D,
-  media: HTMLImageElement | HTMLVideoElement,
+  media: HTMLImageElement | HTMLVideoElement | HTMLCanvasElement | OffscreenCanvas,
   mediaWidth: number,
   mediaHeight: number,
   width: number,
@@ -156,7 +207,7 @@ function drawCoverImageOrVideo(
   ctx.scale(zoomFactor, zoomFactor);
 
   if (fit === 'fill') {
-    ctx.drawImage(media, -width / 2, -height / 2, width, height);
+    ctx.drawImage(media as CanvasImageSource, -width / 2, -height / 2, width, height);
     ctx.restore();
     return;
   }
@@ -191,8 +242,63 @@ function drawCoverImageOrVideo(
   const offsetX = (cropX / 50) * maxOffsetX;
   const offsetY = (cropY / 50) * maxOffsetY;
 
-  ctx.drawImage(media, -drawW / 2 - offsetX, -drawH / 2 - offsetY, drawW, drawH);
+  ctx.drawImage(
+    media as CanvasImageSource,
+    -drawW / 2 - offsetX,
+    -drawH / 2 - offsetY,
+    drawW,
+    drawH,
+  );
   ctx.restore();
+}
+
+function renderTitleTextBlock(
+  ctx: CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D,
+  width: number,
+  baseY: number,
+  scaleRef: number,
+  project: StudioProject,
+): void {
+  const { textOverlay } = project;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+
+  const fontFace =
+    textOverlay.fontFamily === 'Georgia'
+      ? 'Georgia, serif'
+      : `"${textOverlay.fontFamily}", sans-serif`;
+
+  const titlePx = Math.round(58 * scaleRef * textOverlay.size);
+  const artistPx = Math.round(28 * scaleRef * textOverlay.size);
+  const subPx = Math.round(20 * scaleRef * textOverlay.size);
+
+  ctx.shadowColor = 'rgba(0, 0, 0, 0.72)';
+  ctx.shadowBlur = 18 * scaleRef;
+
+  if (textOverlay.subtitle) {
+    ctx.font = `600 ${subPx}px ${fontFace}`;
+    ctx.fillStyle = textOverlay.accentColor;
+    ctx.fillText(textOverlay.subtitle, width / 2, baseY - titlePx * 0.95);
+  }
+
+  if (textOverlay.title) {
+    ctx.font = `700 ${titlePx}px ${fontFace}`;
+    ctx.fillStyle = textOverlay.color;
+    ctx.fillText(textOverlay.title, width / 2, baseY);
+  }
+
+  const metaParts = [textOverlay.artist, textOverlay.album].filter(Boolean);
+  if (metaParts.length > 0) {
+    ctx.font = `500 ${artistPx}px ${fontFace}`;
+    ctx.fillStyle = 'rgba(241, 245, 249, 0.88)';
+    ctx.fillText(metaParts.join('  ·  '), width / 2, baseY + titlePx * 0.78);
+  }
+
+  if (textOverlay.customText) {
+    ctx.font = `400 ${Math.round(subPx * 0.95)}px ${fontFace}`;
+    ctx.fillStyle = 'rgba(226, 232, 240, 0.82)';
+    ctx.fillText(textOverlay.customText, width / 2, baseY + titlePx * 1.35);
+  }
 }
 
 export function renderStudioFrame(
@@ -207,6 +313,7 @@ export function renderStudioFrame(
   const { background, visualizer, effects, logo, textOverlay, captions, tracks } = project;
   const scaleRef = Math.min(width, height) / 1080;
   const bassBoost = effects.soundReactive ? 1 + analysis.bass * 0.35 * effects.intensity : 1;
+  const layerCache = resources.cache;
 
   // 1. Background Track
   if (isTrackActive(tracks, 'background', timeSec)) {
@@ -226,6 +333,7 @@ export function renderStudioFrame(
           : 1;
       const panX = fxActive && effects.movingBg ? Math.sin(timeSec * 0.35) * 18 * scaleRef : 0;
       const panY = fxActive && effects.movingBg ? Math.cos(timeSec * 0.25) * 12 * scaleRef : 0;
+      const bgDims = resources.bgImage ? getImageDimensions(resources.bgImage) : { w: 0, h: 0, ready: false };
 
       if (resources.cachedBgCanvas) {
         ctx.drawImage(resources.cachedBgCanvas, 0, 0);
@@ -270,12 +378,12 @@ export function renderStudioFrame(
           panX,
           panY,
         );
-      } else if (background.mode === 'image' && resources.bgImage && resources.bgImage.complete && resources.bgImage.naturalWidth > 0) {
+      } else if (background.mode === 'image' && resources.bgImage && bgDims.ready) {
         drawCoverImageOrVideo(
           ctx as CanvasRenderingContext2D,
           resources.bgImage,
-          resources.bgImage.naturalWidth,
-          resources.bgImage.naturalHeight,
+          bgDims.w,
+          bgDims.h,
           width,
           height,
           background.fit,
@@ -334,7 +442,6 @@ export function renderStudioFrame(
     if (effects.particles) {
       const count = 42;
       for (let i = 0; i < count; i++) {
-        // Deterministic pseudo-random per particle index
         const seed1 = ((i * 73856093) % 1000) / 1000;
         const seed2 = ((i * 19349663) % 1000) / 1000;
         const seed3 = ((i * 83492791) % 1000) / 1000;
@@ -373,7 +480,8 @@ export function renderStudioFrame(
     ctx.save();
     ctx.globalAlpha = visAlpha;
 
-    if (effects.glow && isTrackActive(tracks, 'effects', timeSec)) {
+    const useGlow = effects.glow && isTrackActive(tracks, 'effects', timeSec);
+    if (useGlow && !resources.preferFastShadows) {
       ctx.shadowColor = visualizer.primaryColor;
       ctx.shadowBlur = (16 + analysis.bass * 24) * scaleRef * effects.intensity;
     }
@@ -392,11 +500,36 @@ export function renderStudioFrame(
       const barW = Math.max(2, slotW * 0.64);
       const maxH = height * 0.28 * vScale;
 
-      const grad = ctx.createLinearGradient(0, centerY - maxH, 0, centerY + 10);
-      grad.addColorStop(0, visualizer.secondaryColor);
-      grad.addColorStop(1, visualizer.primaryColor);
-      ctx.fillStyle = grad;
+      const eqKey = `${width}|${height}|${centerY}|${maxH}|${visualizer.primaryColor}|${visualizer.secondaryColor}`;
+      let grad = layerCache?.eqGradKey === eqKey ? layerCache.eqGrad : undefined;
+      if (!grad) {
+        grad = ctx.createLinearGradient(0, centerY - maxH, 0, centerY + 10);
+        grad.addColorStop(0, visualizer.secondaryColor);
+        grad.addColorStop(1, visualizer.primaryColor);
+        if (layerCache) {
+          layerCache.eqGradKey = eqKey;
+          layerCache.eqGrad = grad;
+        }
+      }
 
+      if (useGlow && resources.preferFastShadows) {
+        // Lightweight outer glow pass (avoids expensive per-bar Skia CPU shadowBlur on 56 rects)
+        ctx.save();
+        ctx.globalAlpha = visAlpha * (0.16 + analysis.bass * 0.14) * Math.min(1, effects.intensity);
+        ctx.fillStyle = visualizer.primaryColor;
+        const pad = 4 * scaleRef;
+        for (let i = 0; i < bars; i++) {
+          const bin = Math.min(freq.length - 1, Math.floor((i / bars) * (freq.length * 0.78)));
+          const val = Math.min(1, ((freq[bin] || 0) / 255) * sens);
+          const barH = Math.max(6 * scaleRef, val * maxH);
+          const x = startX + i * slotW + (slotW - barW) / 2;
+          const y = centerY - barH;
+          ctx.fillRect(x - pad, y - pad, barW + pad * 2, barH + pad * 1.5);
+        }
+        ctx.restore();
+      }
+
+      ctx.fillStyle = grad;
       for (let i = 0; i < bars; i++) {
         const bin = Math.min(freq.length - 1, Math.floor((i / bars) * (freq.length * 0.78)));
         const val = Math.min(1, ((freq[bin] || 0) / 255) * sens);
@@ -427,7 +560,6 @@ export function renderStudioFrame(
       }
       ctx.stroke();
 
-      // Mirror subtle secondary ribbon
       ctx.strokeStyle = visualizer.secondaryColor;
       ctx.globalAlpha = visAlpha * 0.4;
       ctx.lineWidth = Math.max(1.5, 2 * scaleRef);
@@ -477,10 +609,18 @@ export function renderStudioFrame(
       const maxH = height * 0.25 * vScale;
       const bins = Math.min(80, freq.length);
 
-      const fillGrad = ctx.createLinearGradient(0, centerY - maxH, 0, centerY);
-      fillGrad.addColorStop(0, visualizer.secondaryColor);
-      fillGrad.addColorStop(0.5, visualizer.primaryColor);
-      fillGrad.addColorStop(1, 'rgba(245, 158, 11, 0.05)');
+      const specKey = `${width}|${height}|${centerY}|${maxH}|${visualizer.primaryColor}|${visualizer.secondaryColor}`;
+      let fillGrad = layerCache?.specGradKey === specKey ? layerCache.specGrad : undefined;
+      if (!fillGrad) {
+        fillGrad = ctx.createLinearGradient(0, centerY - maxH, 0, centerY);
+        fillGrad.addColorStop(0, visualizer.secondaryColor);
+        fillGrad.addColorStop(0.5, visualizer.primaryColor);
+        fillGrad.addColorStop(1, 'rgba(245, 158, 11, 0.05)');
+        if (layerCache) {
+          layerCache.specGradKey = specKey;
+          layerCache.specGrad = fillGrad;
+        }
+      }
 
       ctx.beginPath();
       ctx.moveTo(startX, centerY);
@@ -552,17 +692,17 @@ export function renderStudioFrame(
     ctx.restore();
   }
 
-  // 4. Logo Track
+  // 4. Logo Track (pre-scaled once when layerCache is active)
+  const logoDims = resources.logoImage ? getImageDimensions(resources.logoImage) : { w: 0, h: 0, ready: false };
   if (
     logo.dataUrl &&
     resources.logoImage &&
-    resources.logoImage.complete &&
-    resources.logoImage.naturalWidth > 0 &&
+    logoDims.ready &&
     isTrackActive(tracks, 'logo', timeSec)
   ) {
     const logoAlpha = getTrackFadeAlpha(tracks, 'logo', timeSec) * logo.opacity;
     const targetW = (logo.size / 100) * width;
-    const ratio = resources.logoImage.naturalHeight / resources.logoImage.naturalWidth;
+    const ratio = logoDims.h / logoDims.w;
     const targetH = targetW * ratio;
     const margin = logo.margin * scaleRef;
 
@@ -582,13 +722,29 @@ export function renderStudioFrame(
       ly = (height - targetH) / 2;
     }
 
+    let drawLogo: HTMLImageElement | HTMLCanvasElement | OffscreenCanvas = resources.logoImage;
+    if (layerCache) {
+      const logoKey = `${logo.dataUrl}|${Math.round(targetW)}x${Math.round(targetH)}`;
+      if (layerCache.scaledLogoKey !== logoKey || !layerCache.scaledLogoCanvas) {
+        const buf = createOffscreenBuffer(targetW, targetH);
+        if (buf) {
+          buf.ctx.drawImage(resources.logoImage as CanvasImageSource, 0, 0, buf.canvas.width, buf.canvas.height);
+          layerCache.scaledLogoKey = logoKey;
+          layerCache.scaledLogoCanvas = buf.canvas;
+        }
+      }
+      if (layerCache.scaledLogoCanvas) {
+        drawLogo = layerCache.scaledLogoCanvas;
+      }
+    }
+
     ctx.save();
     ctx.globalAlpha = Math.max(0, Math.min(1, logoAlpha));
-    ctx.drawImage(resources.logoImage, lx, ly, targetW, targetH);
+    ctx.drawImage(drawLogo as CanvasImageSource, lx, ly, targetW, targetH);
     ctx.restore();
   }
 
-  // 5. Title & Text Overlay Track
+  // 5. Title & Text Overlay Track (cached to offscreen bitmap once intro animation finishes)
   if (isTrackActive(tracks, 'text', timeSec)) {
     const textTrack = tracks.find((t) => t.id === 'text');
     const relTime = Math.max(0, timeSec - (textTrack?.startTime ?? 0));
@@ -608,60 +764,51 @@ export function renderStudioFrame(
     }
 
     if (textOverlay.title || textOverlay.artist || textOverlay.album || textOverlay.subtitle || textOverlay.customText) {
-      ctx.save();
-      ctx.globalAlpha = Math.max(0, Math.min(1, alpha));
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-
       let baseY = height * 0.22;
       if (textOverlay.position === 'center') baseY = height * 0.46;
       else if (textOverlay.position === 'bottom') baseY = height * 0.78;
 
-      ctx.translate(width / 2, baseY + offsetY);
-      ctx.scale(scaleAnim, scaleAnim);
+      const canCacheTitle = Boolean(
+        layerCache &&
+          textOverlay.animation !== 'pulse' &&
+          offsetY === 0 &&
+          scaleAnim === 1,
+      );
 
-      const fontFace =
-        textOverlay.fontFamily === 'Georgia'
-          ? 'Georgia, serif'
-          : `"${textOverlay.fontFamily}", sans-serif`;
-
-      const titlePx = Math.round(58 * scaleRef * textOverlay.size);
-      const artistPx = Math.round(28 * scaleRef * textOverlay.size);
-      const subPx = Math.round(20 * scaleRef * textOverlay.size);
-
-      ctx.shadowColor = 'rgba(0, 0, 0, 0.72)';
-      ctx.shadowBlur = 18 * scaleRef;
-
-      if (textOverlay.subtitle) {
-        ctx.font = `600 ${subPx}px ${fontFace}`;
-        ctx.fillStyle = textOverlay.accentColor;
-        ctx.fillText(textOverlay.subtitle, 0, -titlePx * 0.95);
+      if (canCacheTitle && layerCache) {
+        const titleKey = `${width}x${height}|${textOverlay.title}|${textOverlay.artist}|${textOverlay.album}|${textOverlay.subtitle}|${textOverlay.customText}|${textOverlay.fontFamily}|${textOverlay.color}|${textOverlay.accentColor}|${textOverlay.size}|${textOverlay.position}`;
+        if (layerCache.titleCanvasKey !== titleKey || !layerCache.titleCanvas) {
+          const buf = createOffscreenBuffer(width, height);
+          if (buf) {
+            renderTitleTextBlock(buf.ctx, width, baseY, scaleRef, project);
+            layerCache.titleCanvasKey = titleKey;
+            layerCache.titleCanvas = buf.canvas;
+          }
+        }
+        if (layerCache.titleCanvas) {
+          ctx.save();
+          ctx.globalAlpha = Math.max(0, Math.min(1, alpha));
+          ctx.drawImage(layerCache.titleCanvas, 0, 0);
+          ctx.restore();
+        } else {
+          ctx.save();
+          ctx.globalAlpha = Math.max(0, Math.min(1, alpha));
+          renderTitleTextBlock(ctx, width, baseY + offsetY, scaleRef, project);
+          ctx.restore();
+        }
+      } else {
+        ctx.save();
+        ctx.globalAlpha = Math.max(0, Math.min(1, alpha));
+        ctx.translate(width / 2, baseY + offsetY);
+        ctx.scale(scaleAnim, scaleAnim);
+        ctx.translate(-width / 2, -baseY);
+        renderTitleTextBlock(ctx, width, baseY, scaleRef, project);
+        ctx.restore();
       }
-
-      if (textOverlay.title) {
-        ctx.font = `700 ${titlePx}px ${fontFace}`;
-        ctx.fillStyle = textOverlay.color;
-        ctx.fillText(textOverlay.title, 0, 0);
-      }
-
-      const metaParts = [textOverlay.artist, textOverlay.album].filter(Boolean);
-      if (metaParts.length > 0) {
-        ctx.font = `500 ${artistPx}px ${fontFace}`;
-        ctx.fillStyle = 'rgba(241, 245, 249, 0.88)';
-        ctx.fillText(metaParts.join('  ·  '), 0, titlePx * 0.78);
-      }
-
-      if (textOverlay.customText) {
-        ctx.font = `400 ${Math.round(subPx * 0.95)}px ${fontFace}`;
-        ctx.fillStyle = 'rgba(226, 232, 240, 0.82)';
-        ctx.fillText(textOverlay.customText, 0, titlePx * 1.35);
-      }
-
-      ctx.restore();
     }
   }
 
-  // 6. Lyrics / Captions Track
+  // 6. Lyrics / Captions Track (per-cue offscreen bitmap cache)
   if (isTrackActive(tracks, 'lyrics', timeSec)) {
     const activeCue = findActiveCaption(captions, timeSec);
     if (activeCue) {
@@ -669,45 +816,78 @@ export function renderStudioFrame(
       const cueFadeOut = Math.min(1, (activeCue.endTime - timeSec) / 0.2);
       const cueAlpha = Math.max(0, Math.min(1, Math.min(cueFadeIn, cueFadeOut))) * getTrackFadeAlpha(tracks, 'lyrics', timeSec);
 
-      ctx.save();
-      ctx.globalAlpha = cueAlpha;
       const lyricFontSize = Math.round(34 * scaleRef * Math.max(0.85, textOverlay.size * 0.95));
       const fontFace =
         textOverlay.fontFamily === 'Georgia'
           ? 'Georgia, serif'
           : `"${textOverlay.fontFamily}", sans-serif`;
-      ctx.font = `600 ${lyricFontSize}px ${fontFace}`;
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-
-      const lines = activeCue.text.split('\n').slice(0, 3);
-      const lineHeight = lyricFontSize * 1.35;
       const lyricY = textOverlay.position === 'bottom' ? height * 0.56 : height * 0.87;
 
-      // Measure box for clean readable scrim behind lyric line
-      let maxLineW = 0;
-      for (const line of lines) {
-        maxLineW = Math.max(maxLineW, ctx.measureText(line).width);
+      const drawLyricCard = (
+        targetCtx: CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D,
+        cardW: number,
+        cardCenterY: number,
+      ) => {
+        targetCtx.font = `600 ${lyricFontSize}px ${fontFace}`;
+        targetCtx.textAlign = 'center';
+        targetCtx.textBaseline = 'middle';
+
+        const lines = activeCue.text.split('\n').slice(0, 3);
+        const lineHeight = lyricFontSize * 1.35;
+
+        let maxLineW = 0;
+        for (const line of lines) {
+          maxLineW = Math.max(maxLineW, targetCtx.measureText(line).width);
+        }
+
+        const padX = 28 * scaleRef;
+        const padY = 14 * scaleRef;
+        const boxW = Math.min(cardW * 0.9, maxLineW + padX * 2);
+        const boxH = lines.length * lineHeight + padY * 1.5;
+
+        targetCtx.fillStyle = 'rgba(7, 11, 20, 0.68)';
+        targetCtx.beginPath();
+        drawRoundedRect(
+          targetCtx,
+          (cardW - boxW) / 2,
+          cardCenterY - boxH / 2,
+          boxW,
+          boxH,
+          10 * scaleRef,
+        );
+        targetCtx.fill();
+
+        targetCtx.fillStyle = '#FFFFFF';
+        targetCtx.shadowColor = 'rgba(0,0,0,0.6)';
+        targetCtx.shadowBlur = 8 * scaleRef;
+        const startLineY = cardCenterY - ((lines.length - 1) * lineHeight) / 2;
+        lines.forEach((line, idx) => {
+          targetCtx.fillText(line, cardW / 2, startLineY + idx * lineHeight, cardW * 0.86);
+        });
+      };
+
+      if (layerCache) {
+        const lyricKey = `${width}x${height}|${activeCue.id}|${activeCue.text}|${lyricFontSize}|${textOverlay.fontFamily}|${textOverlay.position}`;
+        if (layerCache.lyricCanvasKey !== lyricKey || !layerCache.lyricCanvas) {
+          const buf = createOffscreenBuffer(width, height);
+          if (buf) {
+            drawLyricCard(buf.ctx, width, lyricY);
+            layerCache.lyricCanvasKey = lyricKey;
+            layerCache.lyricCanvas = buf.canvas;
+          }
+        }
+        if (layerCache.lyricCanvas) {
+          ctx.save();
+          ctx.globalAlpha = cueAlpha;
+          ctx.drawImage(layerCache.lyricCanvas, 0, 0);
+          ctx.restore();
+          return;
+        }
       }
 
-      const padX = 28 * scaleRef;
-      const padY = 14 * scaleRef;
-      const boxW = Math.min(width * 0.9, maxLineW + padX * 2);
-      const boxH = lines.length * lineHeight + padY * 1.5;
-
-      ctx.fillStyle = 'rgba(7, 11, 20, 0.68)';
-      ctx.beginPath();
-      drawRoundedRect(ctx, (width - boxW) / 2, lyricY - boxH / 2, boxW, boxH, 10 * scaleRef);
-      ctx.fill();
-
-      ctx.fillStyle = '#FFFFFF';
-      ctx.shadowColor = 'rgba(0,0,0,0.6)';
-      ctx.shadowBlur = 8 * scaleRef;
-      const startLineY = lyricY - ((lines.length - 1) * lineHeight) / 2;
-      lines.forEach((line, idx) => {
-        ctx.fillText(line, width / 2, startLineY + idx * lineHeight, width * 0.86);
-      });
-
+      ctx.save();
+      ctx.globalAlpha = cueAlpha;
+      drawLyricCard(ctx, width, lyricY);
       ctx.restore();
     }
   }

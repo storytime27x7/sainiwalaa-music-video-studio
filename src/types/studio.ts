@@ -198,6 +198,17 @@ export interface ExportProgress {
   estimatedSecondsRemaining?: number | null;
 }
 
+export interface ExportTimingBreakdown {
+  engine: 'webcodecs' | 'ffmpeg-wasm';
+  hardwareAccelerated: boolean;
+  audioProcessingMs: number;
+  frameRenderMs: number;
+  videoEncodeMs: number;
+  finalizeMs: number;
+  totalExportMs: number;
+  effectiveFps: number;
+}
+
 export interface ExportedVideoResult {
   blob: Blob;
   url: string;
@@ -209,6 +220,7 @@ export interface ExportedVideoResult {
   sizeBytes: number;
   codecValidated: boolean;
   renderTimeSeconds: number;
+  timing?: ExportTimingBreakdown;
 }
 
 export interface YouTubeAuthState {
@@ -216,6 +228,8 @@ export interface YouTubeAuthState {
   expiresAt: number | null;
   channelTitle: string | null;
   channelId: string | null;
+  scope?: string;
+  authorizedAt?: number;
 }
 
 export interface YouTubeUploadHistoryItem {

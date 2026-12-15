@@ -194,6 +194,15 @@ export function setActiveProjectId(id: string): void {
   }
 }
 
+function sanitizeClientIdSetting(raw: unknown): string {
+  if (typeof raw !== 'string') return '';
+  const trimmed = raw.trim();
+  if (!trimmed || /^GOCSPX-/i.test(trimmed) || /client_secret/i.test(trimmed)) {
+    return '';
+  }
+  return trimmed;
+}
+
 export function loadSettingsFromStorage(): StudioSettings {
   const defaults = getDefaultSettings();
   try {
@@ -201,13 +210,11 @@ export function loadSettingsFromStorage(): StudioSettings {
     const raw = localStorage.getItem(SETTINGS_KEY);
     if (!raw) return defaults;
     const parsed = JSON.parse(raw);
+    const storedClientId = sanitizeClientIdSetting(parsed.googleClientId);
     return {
       ...defaults,
       ...parsed,
-      googleClientId:
-        typeof parsed.googleClientId === 'string' && parsed.googleClientId.trim()
-          ? parsed.googleClientId.trim()
-          : defaults.googleClientId,
+      googleClientId: storedClientId || sanitizeClientIdSetting(defaults.googleClientId),
     };
   } catch {
     return defaults;
@@ -217,7 +224,11 @@ export function loadSettingsFromStorage(): StudioSettings {
 export function saveSettingsToStorage(settings: StudioSettings): void {
   try {
     if (typeof localStorage === 'undefined') return;
-    localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
+    const clean: StudioSettings = {
+      ...settings,
+      googleClientId: sanitizeClientIdSetting(settings.googleClientId),
+    };
+    localStorage.setItem(SETTINGS_KEY, JSON.stringify(clean));
   } catch {
     // ignore
   }

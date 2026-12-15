@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
   CheckCircle2,
+  Clock,
   ExternalLink,
   History,
   Image as ImageIcon,
@@ -12,6 +13,7 @@ import {
   Trash2,
   Upload,
   UploadCloud,
+  XCircle,
 } from 'lucide-react';
 import type {
   ExportedVideoResult,
@@ -27,10 +29,15 @@ import {
 } from '../utils/libraryStorage';
 import { formatBytes, validateExportMp4File, validateImageFile } from '../utils/security';
 import {
+  AUTHORIZED_PRODUCTION_ORIGIN,
   connectYouTubeChannel,
   disconnectYouTubeChannel,
+  getRemainingTokenSeconds,
+  isTokenExpired,
   sanitizeYouTubeMetadata,
   uploadVideoResumableToYouTube,
+  YOUTUBE_UPLOAD_SCOPE,
+  YouTubeApiError,
   type YouTubeUploadResult,
 } from '../utils/youtubeUploader';
 
@@ -50,6 +57,8 @@ const YOUTUBE_CATEGORIES = [
   { id: '1', label: 'Film & Animation' },
   { id: '27', label: 'Education' },
 ];
+
+type UploadLifecycle = 'idle' | 'uploading' | 'completed' | 'cancelled' | 'error';
 
 export function YouTubeUploadPage({
   project,
@@ -77,12 +86,21 @@ export function YouTubeUploadPage({
   const [confirmedRights, setConfirmedRights] = useState(false);
 
   const [connecting, setConnecting] = useState(false);
-  const [uploading, setUploading] = useState(false);
+  const [lifecycle, setLifecycle] = useState<UploadLifecycle>('idle');
   const [uploadPct, setUploadPct] = useState(0);
   const [uploadStage, setUploadStage] = useState('');
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [sessionNotice, setSessionNotice] = useState<string | null>(null);
   const [uploadResult, setUploadResult] = useState<YouTubeUploadResult | null>(null);
   const [history, setHistory] = useState<YouTubeUploadHistoryItem[]>(() => loadYouTubeHistory());
+  const [remainingSeconds, setRemainingSeconds] = useState<number>(() =>
+    getRemainingTokenSeconds(authState.expiresAt),
+  );
+
+  const uploadAbortRef = useRef<AbortController | null>(null);
+  const resumableUrlRef = useRef<string | null>(null);
+  const mp4InputRef = useRef<HTMLInputElement>(null);
+  const thumbInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     setTitle(
@@ -101,11 +119,43 @@ export function YouTubeUploadPage({
     }
   }, [lastExportedVideo]);
 
-  const mp4InputRef = useRef<HTMLInputElement>(null);
-  const thumbInputRef = useRef<HTMLInputElement>(null);
+  // Monitor in-memory OAuth access token expiration and automatically clear expired sessions
+  useEffect(() => {
+    if (!authState.accessToken || !authState.expiresAt) {
+      setRemainingSeconds(0);
+      return;
+    }
+
+    const tick = () => {
+      const left = getRemainingTokenSeconds(authState.expiresAt);
+      setRemainingSeconds(left);
+      if (isTokenExpired(authState.expiresAt, 5_000)) {
+        onChangeAuth({
+          accessToken: null,
+          expiresAt: null,
+          channelTitle: null,
+          channelId: null,
+          scope: undefined,
+          authorizedAt: undefined,
+        });
+        setSessionNotice(
+          'Your Google OAuth session expired. Reconnect your YouTube channel to authorize a fresh upload token.',
+        );
+      }
+    };
+
+    tick();
+    const timer = window.setInterval(tick, 10_000);
+    return () => window.clearInterval(timer);
+  }, [authState.accessToken, authState.expiresAt, onChangeAuth]);
+
+  // Reset cached resumable session URL if the selected video changes
+  useEffect(() => {
+    resumableUrlRef.current = null;
+  }, [useExportedVideo, lastExportedVideo, localMp4File]);
 
   const isConnected = Boolean(
-    authState.accessToken && authState.expiresAt && authState.expiresAt > Date.now(),
+    authState.accessToken && authState.expiresAt && !isTokenExpired(authState.expiresAt, 5_000),
   );
 
   const activeVideoBlob: Blob | null =
@@ -121,8 +171,17 @@ export function YouTubeUploadPage({
         ? `${localMp4File.name} (${formatBytes(localMp4File.size)})`
         : null;
 
+  const currentOrigin = typeof window !== 'undefined' ? window.location.origin : '';
+  const isLocalhostOrigin =
+    currentOrigin.startsWith('http://localhost') || currentOrigin.startsWith('http://127.0.0.1');
+  const isAuthorizedOrigin =
+    currentOrigin === AUTHORIZED_PRODUCTION_ORIGIN || isLocalhostOrigin;
+
+  const uploading = lifecycle === 'uploading';
+
   const handleConnect = async () => {
     setErrorMsg(null);
+    setSessionNotice(null);
     try {
       setConnecting(true);
       const next = await connectYouTubeChannel(googleClientId);
@@ -135,21 +194,33 @@ export function YouTubeUploadPage({
   };
 
   const handleDisconnect = () => {
+    uploadAbortRef.current?.abort();
+    resumableUrlRef.current = null;
     disconnectYouTubeChannel(authState.accessToken);
     onChangeAuth({
       accessToken: null,
       expiresAt: null,
       channelTitle: null,
       channelId: null,
+      scope: undefined,
+      authorizedAt: undefined,
     });
+    setLifecycle('idle');
+    setErrorMsg(null);
+    setSessionNotice('Signed out. OAuth access token revoked and removed from memory.');
+  };
+
+  const handleCancelUpload = () => {
+    uploadAbortRef.current?.abort();
   };
 
   const handleUpload = async () => {
     setErrorMsg(null);
+    setSessionNotice(null);
     setUploadResult(null);
 
     if (!isConnected || !authState.accessToken) {
-      setErrorMsg('Connect your YouTube channel first.');
+      setErrorMsg('Connect and authorize your YouTube channel first.');
       return;
     }
     if (!activeVideoBlob) {
@@ -161,6 +232,9 @@ export function YouTubeUploadPage({
       return;
     }
 
+    const controller = new AbortController();
+    uploadAbortRef.current = controller;
+
     try {
       const metadata = sanitizeYouTubeMetadata({
         title,
@@ -171,21 +245,30 @@ export function YouTubeUploadPage({
         madeForKids,
       });
 
-      setUploading(true);
+      setLifecycle('uploading');
       setUploadPct(1);
       setUploadStage('Starting resumable YouTube upload...');
 
       const res = await uploadVideoResumableToYouTube({
         accessToken: authState.accessToken,
+        expiresAt: authState.expiresAt,
         videoFile: activeVideoBlob,
         metadata,
         thumbnailFile,
+        signal: controller.signal,
+        existingUploadUrl: resumableUrlRef.current,
+        onSessionCreated: (url) => {
+          resumableUrlRef.current = url;
+        },
         onProgress: (pct, stage) => {
           setUploadPct(pct);
           setUploadStage(stage);
         },
       });
+
+      setLifecycle('completed');
       setUploadResult(res);
+      resumableUrlRef.current = null;
       const updatedHistory = appendYouTubeHistoryItem({
         id: `yt_${Date.now()}`,
         title: metadata.title,
@@ -200,11 +283,31 @@ export function YouTubeUploadPage({
       });
       setHistory(updatedHistory);
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'YouTube upload failed.');
+      if (err instanceof DOMException && err.name === 'AbortError') {
+        setLifecycle('cancelled');
+        setUploadStage('Upload cancelled. You can click Retry Upload to resume or start again.');
+        setErrorMsg('Upload cancelled by user.');
+      } else if (err instanceof YouTubeApiError && err.isAuthExpired) {
+        onChangeAuth({
+          accessToken: null,
+          expiresAt: null,
+          channelTitle: null,
+          channelId: null,
+          scope: undefined,
+          authorizedAt: undefined,
+        });
+        setLifecycle('error');
+        setErrorMsg(err.message);
+      } else {
+        setLifecycle('error');
+        setErrorMsg(err instanceof Error ? err.message : 'YouTube upload failed.');
+      }
     } finally {
-      setUploading(false);
+      uploadAbortRef.current = null;
     }
   };
+
+  const remainingMinutes = Math.floor(remainingSeconds / 60);
 
   return (
     <div className="p-5 sm:p-8 max-w-[1160px] mx-auto space-y-6">
@@ -212,8 +315,12 @@ export function YouTubeUploadPage({
         <div>
           <h1 className="font-display text-2xl font-bold text-white">YouTube Direct Upload</h1>
           <p className="text-sm text-slate-400 mt-1">
-            Google Identity Services + YouTube Data API v3 resumable uploader (Default: Private).
+            Official Google Identity Services OAuth 2.0 + YouTube Data API v3 resumable uploader (Default: Private).
           </p>
+        </div>
+        <div className="text-xs font-mono text-slate-400 text-right">
+          <div>Scope: <span className="text-amber-300">youtube.upload</span> (Minimum)</div>
+          <div>Client: <span className="text-slate-300">SAINIWALAA Music Video Studio Web Client</span></div>
         </div>
       </div>
 
@@ -227,7 +334,7 @@ export function YouTubeUploadPage({
                 Google OAuth Web Client ID Not Configured
               </p>
               <p>
-                All audio editing, mixing, bundle creation, visualizer, timeline, and MP4 export features work offline without YouTube OAuth. To enable direct YouTube uploads, configure your public <code className="font-mono text-amber-300">VITE_GOOGLE_CLIENT_ID</code> in <code className="font-mono text-amber-300">.env</code> or enter it in Studio Settings (OAuth Client Secrets are never used or stored in frontend code).
+                All audio editing, mixing, bundle creation, visualizer, timeline, and MP4 export features work locally without YouTube OAuth. To enable direct YouTube uploads, set <code className="font-mono text-amber-300">VITE_GOOGLE_CLIENT_ID</code> at build time or paste your public Web Client ID in Studio Settings (OAuth Client Secrets are never used or stored in frontend code).
               </p>
               <button
                 type="button"
@@ -241,15 +348,33 @@ export function YouTubeUploadPage({
         </div>
       )}
 
+      {googleClientId.trim() && currentOrigin && !isAuthorizedOrigin && (
+        <div className="p-4 rounded-xl bg-amber-500/10 border border-amber-500/30 flex items-start gap-2.5 text-xs text-amber-100">
+          <AlertTriangle className="h-4 w-4 text-amber-400 shrink-0 mt-0.5" />
+          <span>
+            Current browser origin is <code className="font-mono text-amber-300">{currentOrigin}</code>. Production OAuth is configured for{' '}
+            <code className="font-mono text-amber-300">{AUTHORIZED_PRODUCTION_ORIGIN}</code>. If testing on another preview origin, add it under Authorized JavaScript Origins in Google Cloud Console (Project <code className="font-mono">624065254021</code>).
+          </span>
+        </div>
+      )}
+
       {/* Channel Connection Card */}
       <section className="p-5 rounded-xl bg-[#0D1322] border border-white/[0.08] flex flex-wrap items-center justify-between gap-4">
         <div className="space-y-1">
-          <p className="text-xs text-slate-400">YouTube OAuth 2.0 Session (In-Memory Only)</p>
+          <div className="flex flex-wrap items-center gap-2">
+            <p className="text-xs text-slate-400">Google OAuth 2.0 Session (In-Memory Only)</p>
+            {isConnected && (
+              <span className="inline-flex items-center gap-1 text-[11px] font-mono text-emerald-300">
+                <Clock className="h-3 w-3" />
+                {remainingMinutes > 0 ? `~${remainingMinutes}m left` : `${remainingSeconds}s left`}
+              </span>
+            )}
+          </div>
           <p className="font-display text-base font-semibold text-white">
-            {isConnected ? authState.channelTitle || 'Connected Channel' : 'Not Connected'}
+            {isConnected ? authState.channelTitle || 'Authorized YouTube Account' : 'Not Connected'}
           </p>
           <p className="text-xs text-slate-400">
-            Access tokens stay in React memory only and are cleared automatically when you disconnect or close this tab.
+            Requests only <code className="font-mono text-slate-300">{YOUTUBE_UPLOAD_SCOPE}</code>. No tokens are saved to localStorage or IndexedDB, and signing out revokes the session token.
           </p>
         </div>
 
@@ -257,11 +382,12 @@ export function YouTubeUploadPage({
           {isConnected ? (
             <button
               type="button"
+              disabled={uploading}
               onClick={handleDisconnect}
-              className="inline-flex items-center gap-2 px-4 py-2 rounded-lg text-xs font-medium bg-white/[0.06] hover:bg-rose-500/15 text-slate-200 hover:text-rose-200 border border-white/[0.08]"
+              className="inline-flex items-center gap-2 px-4 py-2 rounded-lg text-xs font-medium bg-white/[0.06] hover:bg-rose-500/15 text-slate-200 hover:text-rose-200 border border-white/[0.08] disabled:opacity-40"
             >
               <LogOut className="h-3.5 w-3.5" />
-              Disconnect Account
+              Sign Out &amp; Revoke
             </button>
           ) : (
             <button
@@ -271,15 +397,25 @@ export function YouTubeUploadPage({
               className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg text-xs font-semibold bg-amber-400 text-slate-950 hover:bg-amber-300 disabled:opacity-40 disabled:cursor-not-allowed"
             >
               {connecting ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <UploadCloud className="h-3.5 w-3.5" />}
-              Connect YouTube Channel
+              {connecting ? 'Authorizing...' : 'Connect YouTube Channel'}
             </button>
           )}
         </div>
       </section>
 
+      {sessionNotice && (
+        <div className="p-3.5 rounded-xl bg-amber-500/10 border border-amber-500/30 text-xs text-amber-200 flex items-center gap-2">
+          <Clock className="h-4 w-4 text-amber-400 shrink-0" />
+          <span>{sessionNotice}</span>
+        </div>
+      )}
+
       {errorMsg && (
         <div className="p-4 rounded-xl bg-rose-500/10 border border-rose-500/30 flex flex-wrap items-center justify-between gap-3 text-xs text-rose-200">
-          <span>{errorMsg}</span>
+          <div className="flex items-start gap-2 min-w-0 flex-1">
+            <AlertTriangle className="h-4 w-4 text-rose-400 shrink-0 mt-0.5" />
+            <span>{errorMsg}</span>
+          </div>
           {isConnected && activeVideoBlob && confirmedRights && !uploading && (
             <button
               type="button"
@@ -294,20 +430,31 @@ export function YouTubeUploadPage({
       )}
 
       {uploadResult && (
-        <div className="p-5 rounded-xl bg-emerald-500/10 border border-emerald-500/30 space-y-2">
+        <div className="p-5 rounded-xl bg-emerald-500/10 border border-emerald-500/30 space-y-2.5">
           <div className="flex items-center gap-2 text-emerald-300 font-semibold text-sm">
             <CheckCircle2 className="h-4 w-4" />
             Video Uploaded to YouTube ({privacyStatus})
           </div>
-          <a
-            href={uploadResult.videoUrl}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="inline-flex items-center gap-1.5 text-sm font-mono text-amber-300 hover:underline"
-          >
-            {uploadResult.videoUrl}
-            <ExternalLink className="h-3.5 w-3.5" />
-          </a>
+          <div className="flex flex-wrap items-center gap-4">
+            <a
+              href={uploadResult.videoUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1.5 text-sm font-mono text-amber-300 hover:underline"
+            >
+              {uploadResult.videoUrl}
+              <ExternalLink className="h-3.5 w-3.5" />
+            </a>
+            <a
+              href={`https://studio.youtube.com/video/${encodeURIComponent(uploadResult.videoId)}/edit`}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1.5 text-xs font-medium text-emerald-200 hover:underline"
+            >
+              Open in YouTube Studio
+              <ExternalLink className="h-3 w-3" />
+            </a>
+          </div>
           {uploadResult.thumbnailWarning && (
             <p className="text-xs text-amber-200">{uploadResult.thumbnailWarning}</p>
           )}
@@ -398,7 +545,7 @@ export function YouTubeUploadPage({
 
         <div className="lg:col-span-5 p-5 rounded-xl bg-[#0D1322] border border-white/[0.08] space-y-4 flex flex-col justify-between">
           <div className="space-y-4">
-            <h2 className="font-display text-base font-semibold text-white">MP4 & Thumbnail Source</h2>
+            <h2 className="font-display text-base font-semibold text-white">MP4 &amp; Thumbnail Source</h2>
 
             {lastExportedVideo && (
               <button
@@ -439,8 +586,9 @@ export function YouTubeUploadPage({
               />
               <button
                 type="button"
+                disabled={uploading}
                 onClick={() => mp4InputRef.current?.click()}
-                className="w-full inline-flex items-center justify-center gap-2 py-2.5 px-3 rounded-lg text-xs font-medium bg-white/[0.06] hover:bg-white/[0.1] text-slate-100 border border-white/[0.08]"
+                className="w-full inline-flex items-center justify-center gap-2 py-2.5 px-3 rounded-lg text-xs font-medium bg-white/[0.06] hover:bg-white/[0.1] text-slate-100 border border-white/[0.08] disabled:opacity-40"
               >
                 <Upload className="h-3.5 w-3.5 text-amber-400" />
                 Select Local MP4 File
@@ -473,8 +621,9 @@ export function YouTubeUploadPage({
               />
               <button
                 type="button"
+                disabled={uploading}
                 onClick={() => thumbInputRef.current?.click()}
-                className="w-full inline-flex items-center justify-center gap-2 py-2 px-3 rounded-lg text-xs font-medium bg-[#080C17] hover:bg-white/[0.06] text-slate-200 border border-white/[0.08]"
+                className="w-full inline-flex items-center justify-center gap-2 py-2 px-3 rounded-lg text-xs font-medium bg-[#080C17] hover:bg-white/[0.06] text-slate-200 border border-white/[0.08] disabled:opacity-40"
               >
                 <ImageIcon className="h-3.5 w-3.5 text-amber-400" />
                 {thumbnailFile ? `Thumbnail: ${thumbnailFile.name}` : 'Optional Custom Thumbnail (PNG/JPG)'}
@@ -495,30 +644,47 @@ export function YouTubeUploadPage({
           </div>
 
           <div className="space-y-3 pt-2">
-            {uploading && (
+            {(uploading || lifecycle === 'cancelled') && (
               <div className="space-y-1.5">
                 <div className="flex justify-between text-xs">
-                  <span className="text-slate-300">{uploadStage}</span>
+                  <span className="text-slate-300 truncate">{uploadStage}</span>
                   <span className="font-mono tabular-nums text-amber-400">{uploadPct}%</span>
                 </div>
                 <div className="h-2 rounded-full bg-white/[0.06] overflow-hidden">
                   <div
                     style={{ width: `${uploadPct}%` }}
-                    className="h-full bg-amber-400 transition-all duration-150"
+                    className={`h-full transition-all duration-150 ${
+                      lifecycle === 'cancelled' ? 'bg-rose-500' : 'bg-amber-400'
+                    }`}
                   />
                 </div>
               </div>
             )}
 
-            <button
-              type="button"
-              disabled={!isConnected || !activeVideoBlob || !confirmedRights || uploading}
-              onClick={() => void handleUpload()}
-              className="w-full inline-flex items-center justify-center gap-2 py-2.5 px-4 rounded-lg text-xs font-semibold bg-amber-400 text-slate-950 hover:bg-amber-300 disabled:opacity-40 disabled:cursor-not-allowed"
-            >
-              {uploading ? <Loader2 className="h-4 w-4 animate-spin" /> : <ShieldCheck className="h-4 w-4" />}
-              {uploading ? 'Uploading to YouTube...' : 'Upload Video'}
-            </button>
+            <div className="flex items-center gap-2">
+              {uploading ? (
+                <button
+                  type="button"
+                  onClick={handleCancelUpload}
+                  className="w-full inline-flex items-center justify-center gap-2 py-2.5 px-4 rounded-lg text-xs font-semibold bg-rose-500/20 text-rose-200 border border-rose-500/40 hover:bg-rose-500/30"
+                >
+                  <XCircle className="h-4 w-4" />
+                  Cancel Upload
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  disabled={!isConnected || !activeVideoBlob || !confirmedRights}
+                  onClick={() => void handleUpload()}
+                  className="w-full inline-flex items-center justify-center gap-2 py-2.5 px-4 rounded-lg text-xs font-semibold bg-amber-400 text-slate-950 hover:bg-amber-300 disabled:opacity-40 disabled:cursor-not-allowed"
+                >
+                  <ShieldCheck className="h-4 w-4" />
+                  {lifecycle === 'error' || lifecycle === 'cancelled'
+                    ? 'Retry Upload'
+                    : 'Upload Video'}
+                </button>
+              )}
+            </div>
           </div>
         </div>
       </div>

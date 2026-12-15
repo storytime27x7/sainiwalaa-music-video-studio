@@ -32,16 +32,15 @@ npm run build
 
 ## Optional YouTube OAuth Setup
 
-1. Open [Google Cloud Console](https://console.cloud.google.com/) and create/select a project.
+1. Open [Google Cloud Console](https://console.cloud.google.com/) for project `sainiwalaa-music-video-studio` (`624065254021`).
 2. Enable **YouTube Data API v3**.
-3. Configure the OAuth consent screen and add the scope `https://www.googleapis.com/auth/youtube.upload`.
-4. Create an **OAuth 2.0 Client ID** for a **Web application**.
-5. Add your app URLs (for example `http://localhost:3000` and your hosted domain) to **Authorized JavaScript origins**.
-6. Copy the public Client ID into `.env`:
+3. Configure the OAuth consent screen with the minimum required scope `https://www.googleapis.com/auth/youtube.upload` and add your uploader Google accounts under **Test users** while in Testing mode.
+4. In OAuth 2.0 Client **SAINIWALAA Music Video Studio Web Client** (**Web application**), verify **Authorized JavaScript origins** includes `https://sainiwalaa-music-video-studio.web.app` (and `http://localhost:3000` for local testing).
+5. Copy only the public Web Client ID into `.env` (or configure `VITE_GOOGLE_CLIENT_ID` at build time, or paste it into the **Settings** page inside the app):
    ```env
-   VITE_GOOGLE_CLIENT_ID="YOUR_PUBLIC_CLIENT_ID.apps.googleusercontent.com"
+   VITE_GOOGLE_CLIENT_ID="624065254021-YOUR_PUBLIC_CLIENT_ID.apps.googleusercontent.com"
    ```
-   Or paste it into the **Settings** page inside the app. **Never place an OAuth Client Secret in frontend code or `.env` files.**
+   **Never place `GOOGLE_CLIENT_SECRET` in frontend code, Vite env vars, client bundles, or GitHub.**
 
 ## Privacy & Security
 

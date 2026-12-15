@@ -1,4 +1,5 @@
 import type { FFmpeg as FFmpegType } from '@ffmpeg/ffmpeg';
+import { ArrayBufferTarget, Muxer } from 'mp4-muxer';
 import {
   FORMAT_SPECS,
   type AspectFormat,
@@ -6,19 +7,25 @@ import {
   type ExportProgress,
   type ExportQuality,
   type ExportResolution,
+  type ExportTimingBreakdown,
   type StudioProject,
 } from '../types/studio';
 import {
   computeDeterministicAudioFrame,
   encodeAudioBufferToWav,
+  extractTrimmedStereoPlanar,
+  type AudioAnalysisFrame,
 } from './audioAnalysis';
 import {
   canUseStaticBackgroundCache,
   renderBackgroundLayerToCanvas,
   renderStudioFrame,
+  type RenderLayerCache,
   type RenderResources,
 } from './canvasRenderer';
 import { formatBytes, sanitizeText } from './security';
+
+export type ExportEnginePreference = 'auto' | 'webcodecs' | 'ffmpeg';
 
 export interface ExportOptions {
   project: StudioProject;
@@ -28,6 +35,7 @@ export interface ExportOptions {
   fps: 24 | 30;
   quality?: ExportQuality;
   lowMemoryMode?: boolean;
+  preferredEngine?: ExportEnginePreference;
   signal: AbortSignal;
   onProgress: (progress: ExportProgress) => void;
 }
@@ -49,10 +57,21 @@ export interface ExportPlan {
   memoryWarning: string | null;
 }
 
+export interface WebCodecsSelection {
+  supported: boolean;
+  videoCodec?: string;
+  hardwareAcceleration?: HardwareAcceleration;
+  audioCodec?: string;
+  audioSampleRate?: number;
+  reason?: string;
+}
+
 export function getExportCapabilities(): {
   offscreenCanvas: boolean;
   hardwareAccelerationLikely: boolean;
   webAssembly: boolean;
+  webCodecsVideo: boolean;
+  webCodecsAudio: boolean;
 } {
   const offscreenCanvas = typeof OffscreenCanvas !== 'undefined';
   const hardwareAccelerationLikely =
@@ -60,7 +79,222 @@ export function getExportCapabilities(): {
     typeof navigator.hardwareConcurrency === 'number' &&
     navigator.hardwareConcurrency >= 2;
   const webAssembly = typeof WebAssembly !== 'undefined';
-  return { offscreenCanvas, hardwareAccelerationLikely, webAssembly };
+  const webCodecsVideo =
+    typeof VideoEncoder !== 'undefined' && typeof VideoFrame !== 'undefined';
+  const webCodecsAudio =
+    typeof AudioEncoder !== 'undefined' && typeof AudioData !== 'undefined';
+  return {
+    offscreenCanvas,
+    hardwareAccelerationLikely,
+    webAssembly,
+    webCodecsVideo,
+    webCodecsAudio,
+  };
+}
+
+/**
+ * Computes exact integer microsecond timestamp and gapless duration for a video frame.
+ */
+export function computeVideoFrameTiming(
+  frameIndex: number,
+  fps: number,
+): { timestampUs: number; durationUs: number; timelineSec: number } {
+  const timestampUs = Math.round((frameIndex * 1_000_000) / fps);
+  const nextTimestampUs = Math.round(((frameIndex + 1) * 1_000_000) / fps);
+  return {
+    timestampUs,
+    durationUs: Math.max(1, nextTimestampUs - timestampUs),
+    timelineSec: frameIndex / fps,
+  };
+}
+
+/**
+ * Computes microsecond timestamp for sequential planar audio chunks.
+ */
+export function computeAudioChunkTimestampUs(
+  sampleOffset: number,
+  sampleRate: number,
+): number {
+  return Math.round((sampleOffset * 1_000_000) / sampleRate);
+}
+
+/**
+ * Safely creates an MP4 Blob without duplicating multi-megabyte buffers when backing ArrayBuffer is exact.
+ */
+export function createMp4BlobFromBytes(bytes: Uint8Array): Blob {
+  if (
+    typeof SharedArrayBuffer === 'undefined' ||
+    !(bytes.buffer instanceof SharedArrayBuffer)
+  ) {
+    if (bytes.byteOffset === 0 && bytes.byteLength === bytes.buffer.byteLength) {
+      return new Blob([bytes.buffer as ArrayBuffer], { type: 'video/mp4' });
+    }
+    return new Blob([bytes as unknown as BlobPart], { type: 'video/mp4' });
+  }
+  const copy = new Uint8Array(bytes.byteLength);
+  copy.set(bytes);
+  return new Blob([copy.buffer], { type: 'video/mp4' });
+}
+
+/**
+ * Triggers a non-blocking browser file download for an exported MP4 object URL.
+ */
+export function triggerMp4Download(url: string, fileName: string): number {
+  if (typeof document === 'undefined' || !url) return 0;
+  const start = typeof performance !== 'undefined' ? performance.now() : Date.now();
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = fileName;
+  a.style.display = 'none';
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  const end = typeof performance !== 'undefined' ? performance.now() : Date.now();
+  return Math.max(0, Math.round((end - start) * 10) / 10);
+}
+
+export function revokeObjectUrlSafely(url: string | null | undefined): boolean {
+  if (!url || typeof URL === 'undefined' || typeof URL.revokeObjectURL !== 'function') {
+    return false;
+  }
+  try {
+    URL.revokeObjectURL(url);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+// Fast main-thread yield via MessageChannel (avoids 4ms Chrome setTimeout clamping)
+function yieldToMain(): Promise<void> {
+  if (typeof MessageChannel !== 'undefined') {
+    return new Promise((resolve) => {
+      const ch = new MessageChannel();
+      ch.port1.onmessage = () => {
+        ch.port1.close();
+        ch.port2.close();
+        resolve();
+      };
+      ch.port2.postMessage(null);
+    });
+  }
+  return new Promise((resolve) => setTimeout(resolve, 0));
+}
+
+export interface WebCodecsGlobals {
+  VideoEncoder?: typeof VideoEncoder;
+  AudioEncoder?: typeof AudioEncoder;
+  hasFrameConstructors?: boolean;
+}
+
+/**
+ * Probes WebCodecs H.264 + AAC availability across hardware-first profiles and proper AVC levels.
+ */
+export async function selectWebCodecsConfig(
+  width: number,
+  height: number,
+  fps: number,
+  videoBitrateKbps: number,
+  audioSampleRate: number,
+  audioBitrateKbps: number,
+  globals?: WebCodecsGlobals,
+): Promise<WebCodecsSelection> {
+  const VideoEnc = globals?.VideoEncoder ?? (typeof VideoEncoder !== 'undefined' ? VideoEncoder : undefined);
+  const AudioEnc = globals?.AudioEncoder ?? (typeof AudioEncoder !== 'undefined' ? AudioEncoder : undefined);
+  const hasFrames =
+    globals?.hasFrameConstructors ??
+    (typeof VideoFrame !== 'undefined' && typeof AudioData !== 'undefined');
+
+  if (!VideoEnc || !AudioEnc || !hasFrames) {
+    return { supported: false, reason: 'WebCodecs API unavailable in this browser' };
+  }
+
+  if (width % 2 !== 0 || height % 2 !== 0) {
+    return { supported: false, reason: 'Dimensions must be even for H.264 YUV420 encoding' };
+  }
+
+  const pixelCount = width * height;
+  // Level 3.1 (0x1f) caps at 1280x720; 1080p requires Level 4.0/4.2 (0x28 / 0x2a)
+  const h264Candidates =
+    pixelCount > 1280 * 720
+      ? ['avc1.64002a', 'avc1.4d002a', 'avc1.420028', 'avc1.640028']
+      : ['avc1.64001f', 'avc1.4d001f', 'avc1.42001f', 'avc1.64002a', 'avc1.4d002a'];
+
+  const accelModes: HardwareAcceleration[] = [
+    'prefer-hardware',
+    'no-preference',
+    'prefer-software',
+  ];
+
+  let chosenVideoCodec: string | undefined;
+  let chosenAccel: HardwareAcceleration | undefined;
+
+  for (const accel of accelModes) {
+    for (const codec of h264Candidates) {
+      try {
+        const res = await VideoEnc.isConfigSupported({
+          codec,
+          width,
+          height,
+          bitrate: videoBitrateKbps * 1000,
+          framerate: fps,
+          hardwareAcceleration: accel,
+          latencyMode: 'quality',
+        });
+        if (res?.supported) {
+          chosenVideoCodec = codec;
+          chosenAccel = accel;
+          break;
+        }
+      } catch {
+        // try next candidate
+      }
+    }
+    if (chosenVideoCodec) break;
+  }
+
+  if (!chosenVideoCodec || !chosenAccel) {
+    return {
+      supported: false,
+      reason: 'Browser does not support WebCodecs H.264 (AVC) encoding',
+    };
+  }
+
+  const preferredRate = audioSampleRate === 48000 ? 48000 : 44100;
+  const rateCandidates = Array.from(new Set([preferredRate, 48000, 44100]));
+  let chosenAudioRate: number | undefined;
+
+  for (const rate of rateCandidates) {
+    try {
+      const res = await AudioEnc.isConfigSupported({
+        codec: 'mp4a.40.2',
+        numberOfChannels: 2,
+        sampleRate: rate,
+        bitrate: audioBitrateKbps * 1000,
+      });
+      if (res?.supported) {
+        chosenAudioRate = rate;
+        break;
+      }
+    } catch {
+      // try next sample rate
+    }
+  }
+
+  if (!chosenAudioRate) {
+    return {
+      supported: false,
+      reason: 'Browser does not support WebCodecs AAC (mp4a.40.2) encoding',
+    };
+  }
+
+  return {
+    supported: true,
+    videoCodec: chosenVideoCodec,
+    hardwareAcceleration: chosenAccel,
+    audioCodec: 'mp4a.40.2',
+    audioSampleRate: chosenAudioRate,
+  };
 }
 
 // Reusable FFmpeg.wasm singleton & cached core URLs so repeated exports skip ~31MB WASM reload
@@ -186,7 +420,6 @@ export function buildExportPlan(
 
   const estimatedVideoKbps = presetSpecs.videoKbpsByRes[resolution];
   const audioKbps = presetSpecs.audioKbps;
-  // Total output bytes = ((video + audio kbps) * 1000 / 8) * duration
   const estimatedOutputBytes = Math.round(((estimatedVideoKbps + audioKbps) * 1000 / 8) * duration);
 
   const bytesPerFrame = presetSpecs.ramKbPerFrame[resolution] * 1024;
@@ -221,6 +454,7 @@ export function buildExportPlan(
 }
 
 function loadImageElement(url: string): Promise<HTMLImageElement | null> {
+  if (typeof Image === 'undefined') return Promise.resolve(null);
   return new Promise((resolve) => {
     const img = new Image();
     img.crossOrigin = 'anonymous';
@@ -266,6 +500,97 @@ function checkCodecAndCanvasSupport(): void {
   }
 }
 
+function createRenderSurface(width: number, height: number): {
+  canvas: HTMLCanvasElement | OffscreenCanvas;
+  ctx: CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D;
+  encodeJpeg: (quality: number) => Promise<Uint8Array>;
+} {
+  if (typeof OffscreenCanvas !== 'undefined') {
+    const offscreen = new OffscreenCanvas(width, height);
+    const ctx = offscreen.getContext('2d', { alpha: false });
+    if (ctx) {
+      return {
+        canvas: offscreen,
+        ctx,
+        encodeJpeg: async (q: number) => {
+          const blob = await offscreen.convertToBlob({ type: 'image/jpeg', quality: q });
+          return new Uint8Array(await blob.arrayBuffer());
+        },
+      };
+    }
+  }
+
+  const canvas = document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext('2d', { alpha: false });
+  if (!ctx) {
+    throw new Error('Could not acquire 2D Canvas rendering context.');
+  }
+  return {
+    canvas,
+    ctx,
+    encodeJpeg: async (q: number) => {
+      const blob = await new Promise<Blob>((resolve, reject) => {
+        canvas.toBlob(
+          (b) => (b ? resolve(b) : reject(new Error('Failed to encode canvas frame.'))),
+          'image/jpeg',
+          q,
+        );
+      });
+      return new Uint8Array(await blob.arrayBuffer());
+    },
+  };
+}
+
+/**
+ * Downscales overly large background images (e.g., 4K/8K photos) once before rendering so animated zoom/pan blits stay fast.
+ */
+function prepareOptimalBackgroundImage(
+  bgImage: HTMLImageElement | null,
+  targetW: number,
+  targetH: number,
+): HTMLImageElement | HTMLCanvasElement | OffscreenCanvas | null {
+  if (!bgImage || !bgImage.complete || bgImage.naturalWidth <= 0) return bgImage;
+  const maxW = Math.round(targetW * 1.25);
+  const maxH = Math.round(targetH * 1.25);
+  if (bgImage.naturalWidth <= maxW && bgImage.naturalHeight <= maxH) {
+    return bgImage;
+  }
+  const scale = Math.max(maxW / bgImage.naturalWidth, maxH / bgImage.naturalHeight);
+  const outW = Math.max(2, Math.round(bgImage.naturalWidth * scale));
+  const outH = Math.max(2, Math.round(bgImage.naturalHeight * scale));
+  const surf = createRenderSurface(outW, outH);
+  surf.ctx.drawImage(bgImage, 0, 0, outW, outH);
+  return surf.canvas;
+}
+
+async function prepareBackgroundVideo(project: StudioProject): Promise<HTMLVideoElement | null> {
+  if (project.background.mode !== 'video' || !project.background.videoUrl) return null;
+  const bgVideo = document.createElement('video');
+  bgVideo.src = project.background.videoUrl;
+  bgVideo.muted = true;
+  bgVideo.playsInline = true;
+  await new Promise<void>((resolve) => {
+    bgVideo.onloadeddata = () => resolve();
+    bgVideo.onerror = () => resolve();
+    setTimeout(resolve, 2500);
+  });
+  return bgVideo;
+}
+
+function createReusableAnalysisFrame(fftSize = 256): AudioAnalysisFrame {
+  const bins = fftSize / 2;
+  return {
+    frequencyData: new Uint8Array(bins),
+    timeDomainData: new Uint8Array(bins),
+    rms: 0,
+    bass: 0,
+    mid: 0,
+    treble: 0,
+  };
+}
+
 async function getOrLoadFfmpeg(
   checkAbort: () => void,
   onProgressMsg: (msg: string) => void,
@@ -274,7 +599,7 @@ async function getOrLoadFfmpeg(
     return sharedFfmpeg;
   }
 
-  onProgressMsg('Loading FFmpeg.wasm video encoder...');
+  onProgressMsg('Loading FFmpeg.wasm fallback encoder...');
 
   const [{ FFmpeg }, { toBlobURL }] = await Promise.all([
     import('@ffmpeg/ffmpeg'),
@@ -321,131 +646,439 @@ async function getOrLoadFfmpeg(
   return ffmpeg;
 }
 
-function createRenderSurface(width: number, height: number): {
-  canvas: HTMLCanvasElement | OffscreenCanvas;
-  ctx: CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D;
-  encodeJpeg: (quality: number) => Promise<Uint8Array>;
-} {
-  if (typeof OffscreenCanvas !== 'undefined') {
-    const offscreen = new OffscreenCanvas(width, height);
-    const ctx = offscreen.getContext('2d', { alpha: false });
-    if (ctx) {
-      return {
-        canvas: offscreen,
-        ctx,
-        encodeJpeg: async (q: number) => {
-          const blob = await offscreen.convertToBlob({ type: 'image/jpeg', quality: q });
-          return new Uint8Array(await blob.arrayBuffer());
-        },
-      };
-    }
-  }
-
-  const canvas = document.createElement('canvas');
-  canvas.width = width;
-  canvas.height = height;
-  const ctx = canvas.getContext('2d', { alpha: false });
-  if (!ctx) {
-    throw new Error('Could not acquire 2D Canvas rendering context.');
-  }
-  return {
-    canvas,
-    ctx,
-    encodeJpeg: async (q: number) => {
-      const blob = await new Promise<Blob>((resolve, reject) => {
-        canvas.toBlob(
-          (b) => (b ? resolve(b) : reject(new Error('Failed to encode canvas frame.'))),
-          'image/jpeg',
-          q,
-        );
-      });
-      return new Uint8Array(await blob.arrayBuffer());
-    },
-  };
-}
-
-export async function exportProjectToMp4(options: ExportOptions): Promise<ExportedVideoResult> {
+/**
+ * Primary Hardware-Accelerated Pipeline: WebCodecs (VideoEncoder H.264 + AudioEncoder AAC + mp4-muxer).
+ * Eliminates per-frame JPEG encoding, MEMFS file I/O, and single-threaded WASM H.264 decoding/encoding.
+ */
+async function exportWithWebCodecs(params: {
+  project: StudioProject;
+  audioBuffer: AudioBuffer;
+  plan: ExportPlan;
+  codecConfig: WebCodecsSelection;
+  trimStart: number;
+  trimEnd: number;
+  effectiveVolume: number;
+  bgImage: HTMLImageElement | null;
+  logoImage: HTMLImageElement | null;
+  exportStartMs: number;
+  signal: AbortSignal;
+  onProgress: (progress: ExportProgress) => void;
+}): Promise<ExportedVideoResult> {
   const {
     project,
     audioBuffer,
-    format,
-    resolution,
-    fps,
-    quality = 'standard',
-    lowMemoryMode = false,
+    plan,
+    codecConfig,
+    trimStart,
+    trimEnd,
+    effectiveVolume,
+    bgImage,
+    logoImage,
+    exportStartMs,
     signal,
     onProgress,
-  } = options;
+  } = params;
 
-  checkCodecAndCanvasSupport();
-
-  const trimStart = project.audioMeta?.trimStart ?? 0;
-  const trimEnd = project.audioMeta?.trimEnd ?? audioBuffer.duration;
-  const volume = project.audioMeta?.volume ?? 0.9;
-  const duration = Math.max(0.5, trimEnd - trimStart);
-
-  if (duration > 600) {
-    throw new Error(
-      'Browser MP4 export supports up to 10 minutes per render. Please trim your song under 10 minutes.',
-    );
-  }
-
-  const effectiveResOrFlag: boolean | ExportResolution =
-    resolution ?? (lowMemoryMode ? true : '1080p');
-  const plan = buildExportPlan(format, fps, duration, effectiveResOrFlag, quality);
-
-  const exportStartMs = performance.now();
   const getElapsed = () => Math.max(0, Math.round((performance.now() - exportStartMs) / 1000));
-
   const checkAbort = () => {
     if (signal.aborted) {
       throw new DOMException('Export cancelled by user.', 'AbortError');
     }
   };
 
-  // Stage 1: Preparing audio
+  const targetAudioRate = codecConfig.audioSampleRate ?? 44100;
+  const hwAccel = codecConfig.hardwareAcceleration === 'prefer-hardware';
+
+  const target = new ArrayBufferTarget();
+  const muxer = new Muxer({
+    target,
+    video: {
+      codec: 'avc',
+      width: plan.width,
+      height: plan.height,
+      frameRate: plan.fps,
+    },
+    audio: {
+      codec: 'aac',
+      numberOfChannels: 2,
+      sampleRate: targetAudioRate,
+    },
+    fastStart: 'in-memory',
+    firstTimestampBehavior: 'offset',
+  });
+
+  let fatalEncoderError: Error | null = null;
+  let videoEncoder: VideoEncoder | null = null;
+  let audioEncoder: AudioEncoder | null = null;
+
+  try {
+    // Stage 1: Audio slicing & AAC encoding
+    const audioStartMs = performance.now();
+    onProgress({
+      phase: 'preparing-audio',
+      percent: 4,
+      message: `Preparing & encoding AAC audio (${targetAudioRate / 1000} kHz)...`,
+      elapsedSeconds: getElapsed(),
+    });
+    checkAbort();
+
+    const stereo = extractTrimmedStereoPlanar(
+      audioBuffer,
+      trimStart,
+      trimEnd,
+      effectiveVolume,
+      targetAudioRate,
+    );
+
+    audioEncoder = new AudioEncoder({
+      output: (chunk, meta) => muxer.addAudioChunk(chunk, meta),
+      error: (err) => {
+        fatalEncoderError = err instanceof Error ? err : new Error(String(err));
+      },
+    });
+
+    audioEncoder.configure({
+      codec: codecConfig.audioCodec ?? 'mp4a.40.2',
+      numberOfChannels: 2,
+      sampleRate: targetAudioRate,
+      bitrate: plan.audioKbps * 1000,
+    });
+
+    const AUDIO_CHUNK_FRAMES = 16384;
+    const totalAudioFrames = stereo.left.length;
+    for (let offset = 0; offset < totalAudioFrames; offset += AUDIO_CHUNK_FRAMES) {
+      checkAbort();
+      if (fatalEncoderError) throw fatalEncoderError;
+
+      const chunkFrames = Math.min(AUDIO_CHUNK_FRAMES, totalAudioFrames - offset);
+      const planar = new Float32Array(chunkFrames * 2);
+      planar.set(stereo.left.subarray(offset, offset + chunkFrames), 0);
+      planar.set(stereo.right.subarray(offset, offset + chunkFrames), chunkFrames);
+
+      const audioData = new AudioData({
+        format: 'f32-planar',
+        sampleRate: targetAudioRate,
+        numberOfFrames: chunkFrames,
+        numberOfChannels: 2,
+        timestamp: computeAudioChunkTimestampUs(offset, targetAudioRate),
+        data: planar,
+      });
+
+      try {
+        audioEncoder.encode(audioData);
+      } finally {
+        audioData.close();
+      }
+
+      if (audioEncoder.encodeQueueSize > 8) {
+        await yieldToMain();
+      }
+    }
+
+    await audioEncoder.flush();
+    audioEncoder.close();
+    audioEncoder = null;
+    if (fatalEncoderError) throw fatalEncoderError;
+    const audioProcessingMs = Math.round(performance.now() - audioStartMs);
+
+    // Stage 2: Visuals & H.264 VideoEncoder setup
+    checkAbort();
+    onProgress({
+      phase: 'preparing-visuals',
+      percent: 12,
+      message: hwAccel
+        ? 'Initializing Hardware H.264 encoder & canvas cache...'
+        : 'Initializing WebCodecs H.264 encoder & canvas cache...',
+      elapsedSeconds: getElapsed(),
+    });
+
+    const bgVideo = await prepareBackgroundVideo(project);
+    const optimalBgImage = prepareOptimalBackgroundImage(bgImage, plan.width, plan.height);
+    let cachedBgCanvas: HTMLCanvasElement | OffscreenCanvas | null = null;
+    if (canUseStaticBackgroundCache(project)) {
+      const cacheSurface = createRenderSurface(plan.width, plan.height);
+      renderBackgroundLayerToCanvas(cacheSurface.ctx, plan.width, plan.height, project, optimalBgImage);
+      cachedBgCanvas = cacheSurface.canvas;
+    }
+
+    const layerCache: RenderLayerCache = {};
+    const resources: RenderResources = {
+      bgImage: optimalBgImage,
+      bgVideo,
+      logoImage,
+      cachedBgCanvas,
+      cache: layerCache,
+      preferFastShadows: true,
+    };
+
+    const surface = createRenderSurface(plan.width, plan.height);
+    const analysisReusable = createReusableAnalysisFrame(256);
+    const leftChannel = audioBuffer.getChannelData(0);
+    const rightChannel = audioBuffer.numberOfChannels > 1 ? audioBuffer.getChannelData(1) : null;
+    const sampleRate = audioBuffer.sampleRate;
+
+    videoEncoder = new VideoEncoder({
+      output: (chunk, meta) => muxer.addVideoChunk(chunk, meta),
+      error: (err) => {
+        fatalEncoderError = err instanceof Error ? err : new Error(String(err));
+      },
+    });
+
+    videoEncoder.configure({
+      codec: codecConfig.videoCodec ?? 'avc1.64002a',
+      width: plan.width,
+      height: plan.height,
+      bitrate: plan.estimatedVideoKbps * 1000,
+      framerate: plan.fps,
+      hardwareAcceleration: codecConfig.hardwareAcceleration ?? 'prefer-hardware',
+      latencyMode: 'quality',
+    });
+
+    // Stage 3 + 4: Streaming Canvas -> VideoFrame -> H.264 VideoEncoder (zero JPEG / MEMFS overhead)
+    const streamStartMs = performance.now();
+    let frameRenderMsAcc = 0;
+    const keyframeInterval = plan.fps * 2;
+    const PROGRESS_STRIDE = 15;
+
+    for (let frameIdx = 0; frameIdx < plan.totalFrames; frameIdx++) {
+      checkAbort();
+      if (fatalEncoderError) throw fatalEncoderError;
+
+      // Controlled backpressure prevents unbounded GPU/RAM queue buildup on 5-min 1080p renders
+      while (videoEncoder.encodeQueueSize >= 6) {
+        checkAbort();
+        if (fatalEncoderError) throw fatalEncoderError;
+        await yieldToMain();
+      }
+
+      const { timestampUs, durationUs, timelineSec } = computeVideoFrameTiming(frameIdx, plan.fps);
+      const absoluteAudioSec = trimStart + timelineSec;
+
+      if (bgVideo && bgVideo.readyState >= 2) {
+        await seekVideoTo(bgVideo, timelineSec);
+      }
+
+      const tRender0 = performance.now();
+      const analysis = computeDeterministicAudioFrame(
+        leftChannel,
+        rightChannel,
+        sampleRate,
+        absoluteAudioSec,
+        256,
+        analysisReusable,
+      );
+
+      renderStudioFrame(
+        surface.ctx,
+        plan.width,
+        plan.height,
+        project,
+        analysis,
+        timelineSec,
+        resources,
+      );
+
+      const videoFrame = new VideoFrame(surface.canvas, {
+        timestamp: timestampUs,
+        duration: durationUs,
+      });
+      frameRenderMsAcc += performance.now() - tRender0;
+
+      try {
+        videoEncoder.encode(videoFrame, {
+          keyFrame: frameIdx === 0 || frameIdx % keyframeInterval === 0,
+        });
+      } finally {
+        videoFrame.close();
+      }
+
+      if (frameIdx % PROGRESS_STRIDE === PROGRESS_STRIDE - 1 || frameIdx === plan.totalFrames - 1) {
+        const ratio = (frameIdx + 1) / plan.totalFrames;
+        const elapsedStreamSec = (performance.now() - streamStartMs) / 1000;
+        const etaSec =
+          ratio >= 0.04
+            ? Math.max(1, Math.round((elapsedStreamSec / ratio) * (1 - ratio)))
+            : null;
+
+        onProgress({
+          phase: frameIdx < plan.totalFrames - 1 ? 'rendering-video' : 'encoding-mp4',
+          percent: 15 + Math.round(ratio * 78),
+          message: `Rendering & hardware encoding frame ${frameIdx + 1} of ${plan.totalFrames}...`,
+          elapsedSeconds: getElapsed(),
+          currentFrame: frameIdx + 1,
+          totalFrames: plan.totalFrames,
+          estimatedSecondsRemaining: etaSec,
+        });
+        await yieldToMain();
+      }
+    }
+
+    checkAbort();
+    onProgress({
+      phase: 'encoding-mp4',
+      percent: 94,
+      message: 'Flushing H.264 video stream...',
+      elapsedSeconds: getElapsed(),
+    });
+
+    await videoEncoder.flush();
+    videoEncoder.close();
+    videoEncoder = null;
+    if (fatalEncoderError) throw fatalEncoderError;
+
+    const totalStreamMs = performance.now() - streamStartMs;
+    const frameRenderMs = Math.round(frameRenderMsAcc);
+    const videoEncodeMs = Math.max(0, Math.round(totalStreamMs - frameRenderMsAcc));
+
+    // Stage 5: Finalizing MP4 faststart container
+    const finalizeStartMs = performance.now();
+    onProgress({
+      phase: 'finalizing',
+      percent: 97,
+      message: 'Finalizing & validating MP4 container...',
+      elapsedSeconds: getElapsed(),
+    });
+
+    muxer.finalize();
+    const mp4Bytes = new Uint8Array(target.buffer);
+
+    const validation = validatePlayableMp4Bytes(mp4Bytes);
+    if (!validation.valid) {
+      throw new Error(validation.reason || 'Generated MP4 failed validation.');
+    }
+
+    const mp4Blob = createMp4BlobFromBytes(mp4Bytes);
+    const url = URL.createObjectURL(mp4Blob);
+    const baseName =
+      sanitizeText(project.name, 60).replace(/[^a-zA-Z0-9_-]+/g, '_') || 'sainiwalaa_music_video';
+    const finalizeMs = Math.round(performance.now() - finalizeStartMs);
+
+    const totalExportMs = Math.max(1, Math.round(performance.now() - exportStartMs));
+    const totalSeconds = Math.max(0.1, Math.round(totalExportMs / 100) / 10);
+    const effectiveFps = Math.round((plan.totalFrames / (totalExportMs / 1000)) * 10) / 10;
+
+    const timing: ExportTimingBreakdown = {
+      engine: 'webcodecs',
+      hardwareAccelerated: hwAccel,
+      audioProcessingMs,
+      frameRenderMs,
+      videoEncodeMs,
+      finalizeMs,
+      totalExportMs,
+      effectiveFps,
+    };
+
+    onProgress({
+      phase: 'ready',
+      percent: 100,
+      message: `MP4 ready (${formatBytes(mp4Blob.size)} · WebCodecs ${effectiveFps} fps)`,
+      elapsedSeconds: getElapsed(),
+    });
+
+    return {
+      blob: mp4Blob,
+      url,
+      fileName: `${baseName}_${plan.width}x${plan.height}.mp4`,
+      width: plan.width,
+      height: plan.height,
+      fps: plan.fps,
+      duration: plan.duration,
+      sizeBytes: mp4Blob.size,
+      codecValidated: true,
+      renderTimeSeconds: totalSeconds,
+      timing,
+    };
+  } finally {
+    if (audioEncoder && audioEncoder.state !== 'closed') {
+      try {
+        audioEncoder.close();
+      } catch {
+        // ignore close error
+      }
+    }
+    if (videoEncoder && videoEncoder.state !== 'closed') {
+      try {
+        videoEncoder.close();
+      } catch {
+        // ignore close error
+      }
+    }
+  }
+}
+
+/**
+ * Fallback Pipeline: Optimized FFmpeg.wasm with Canvas Layer Caching, Reusable FFT Tables, & Pipelined MEMFS writes.
+ */
+async function exportWithFfmpegWasm(params: {
+  project: StudioProject;
+  audioBuffer: AudioBuffer;
+  plan: ExportPlan;
+  trimStart: number;
+  trimEnd: number;
+  effectiveVolume: number;
+  bgImage: HTMLImageElement | null;
+  logoImage: HTMLImageElement | null;
+  exportStartMs: number;
+  signal: AbortSignal;
+  onProgress: (progress: ExportProgress) => void;
+}): Promise<ExportedVideoResult> {
+  const {
+    project,
+    audioBuffer,
+    plan,
+    trimStart,
+    trimEnd,
+    effectiveVolume,
+    bgImage,
+    logoImage,
+    exportStartMs,
+    signal,
+    onProgress,
+  } = params;
+
+  const getElapsed = () => Math.max(0, Math.round((performance.now() - exportStartMs) / 1000));
+  const checkAbort = () => {
+    if (signal.aborted) {
+      throw new DOMException('Export cancelled by user.', 'AbortError');
+    }
+  };
+
+  // Stage 1: Preparing WAV audio
+  const audioStartMs = performance.now();
   onProgress({
     phase: 'preparing-audio',
-    percent: 2,
+    percent: 3,
     message: 'Preparing trimmed audio track...',
     elapsedSeconds: getElapsed(),
   });
   checkAbort();
 
-  const audioTrack = project.tracks.find((t) => t.id === 'audio');
-  const effectiveVolume = audioTrack && !audioTrack.enabled ? 0 : volume;
   const wavBytes = encodeAudioBufferToWav(audioBuffer, trimStart, trimEnd, effectiveVolume);
+  const audioProcessingMs = Math.round(performance.now() - audioStartMs);
 
-  // Stage 2: Preparing visuals & reusable FFmpeg instance
+  // Stage 2: Load FFmpeg & prepare visuals
   onProgress({
     phase: 'preparing-visuals',
     percent: 6,
     message: isFfmpegCached()
-      ? 'Preparing visuals & cached video encoder...'
-      : 'Loading video encoder & preparing visuals...',
+      ? 'Preparing visuals & cached FFmpeg encoder...'
+      : 'Loading FFmpeg.wasm fallback encoder & visuals...',
     elapsedSeconds: getElapsed(),
   });
   checkAbort();
 
-  const [ffmpeg, bgImage, logoImage] = await Promise.all([
-    getOrLoadFfmpeg(checkAbort, (msg) =>
-      onProgress({
-        phase: 'preparing-visuals',
-        percent: 7,
-        message: msg,
-        elapsedSeconds: getElapsed(),
-      }),
-    ),
-    project.background.mode === 'image' && project.background.imageUrl
-      ? loadImageElement(project.background.imageUrl)
-      : Promise.resolve(null),
-    project.logo.dataUrl
-      ? loadImageElement(project.logo.dataUrl)
-      : Promise.resolve(null),
-  ]);
+  const ffmpeg = await getOrLoadFfmpeg(checkAbort, (msg) =>
+    onProgress({
+      phase: 'preparing-visuals',
+      percent: 7,
+      message: msg,
+      elapsedSeconds: getElapsed(),
+    }),
+  );
 
   const createdFiles: string[] = [];
   let abortedDuringExec = false;
+  let encodeStartMs = performance.now();
 
   const progressHandler = ({ progress }: { progress: number }) => {
     if (signal.aborted) return;
@@ -459,61 +1092,49 @@ export async function exportProjectToMp4(options: ExportOptions): Promise<Export
     onProgress({
       phase: 'encoding-mp4',
       percent: 65 + Math.round(clamped * 30),
-      message: `Encoding MP4 (${Math.round(clamped * 100)}%)...`,
+      message: `Encoding MP4 via FFmpeg (${Math.round(clamped * 100)}%)...`,
       elapsedSeconds: getElapsed(),
       estimatedSecondsRemaining: eta,
     });
   };
 
-  let encodeStartMs = performance.now();
-
   try {
     checkAbort();
 
-    let bgVideo: HTMLVideoElement | null = null;
-    if (project.background.mode === 'video' && project.background.videoUrl) {
-      bgVideo = document.createElement('video');
-      bgVideo.src = project.background.videoUrl;
-      bgVideo.muted = true;
-      bgVideo.playsInline = true;
-      await new Promise<void>((resolve) => {
-        if (!bgVideo) return resolve();
-        bgVideo.onloadeddata = () => resolve();
-        bgVideo.onerror = () => resolve();
-        setTimeout(resolve, 2500);
-      });
-    }
+    const bgVideo = await prepareBackgroundVideo(project);
+    const optimalBgImage = prepareOptimalBackgroundImage(bgImage, plan.width, plan.height);
 
-    // Pre-render static background cache once so every frame blits in <1ms
     let cachedBgCanvas: HTMLCanvasElement | OffscreenCanvas | null = null;
     if (canUseStaticBackgroundCache(project)) {
       const cacheSurface = createRenderSurface(plan.width, plan.height);
-      renderBackgroundLayerToCanvas(cacheSurface.ctx, plan.width, plan.height, project, bgImage);
+      renderBackgroundLayerToCanvas(cacheSurface.ctx, plan.width, plan.height, project, optimalBgImage);
       cachedBgCanvas = cacheSurface.canvas;
     }
 
     const resources: RenderResources = {
-      bgImage,
+      bgImage: optimalBgImage,
       bgVideo,
       logoImage,
       cachedBgCanvas,
+      cache: {},
+      preferFastShadows: true,
     };
 
     await ffmpeg.writeFile('audio.wav', wavBytes);
     createdFiles.push('audio.wav');
 
     const surface = createRenderSurface(plan.width, plan.height);
+    const analysisReusable = createReusableAnalysisFrame(256);
     const jpegQuality = plan.jpegQuality;
     const crfValue = plan.crfValue;
 
     const leftChannel = audioBuffer.getChannelData(0);
-    const rightChannel =
-      audioBuffer.numberOfChannels > 1 ? audioBuffer.getChannelData(1) : null;
+    const rightChannel = audioBuffer.numberOfChannels > 1 ? audioBuffer.getChannelData(1) : null;
     const sampleRate = audioBuffer.sampleRate;
 
-    // Stage 3: Rendering video frames with pipelined MEMFS writes
+    // Stage 3: Optimized frame rendering + pipelined MEMFS writes
     const renderStartMs = performance.now();
-    const WRITE_BATCH_SIZE = 6;
+    const WRITE_BATCH_SIZE = 12;
     let pendingWrites: Promise<unknown>[] = [];
 
     for (let frameIdx = 0; frameIdx < plan.totalFrames; frameIdx++) {
@@ -531,6 +1152,8 @@ export async function exportProjectToMp4(options: ExportOptions): Promise<Export
         rightChannel,
         sampleRate,
         absoluteAudioSec,
+        256,
+        analysisReusable,
       );
 
       renderStudioFrame(
@@ -568,10 +1191,11 @@ export async function exportProjectToMp4(options: ExportOptions): Promise<Export
           totalFrames: plan.totalFrames,
           estimatedSecondsRemaining: etaSec,
         });
-        await new Promise((r) => setTimeout(r, 0));
+        await yieldToMain();
       }
     }
 
+    const frameRenderMs = Math.round(performance.now() - renderStartMs);
     checkAbort();
 
     // Stage 4: Encoding MP4
@@ -599,6 +1223,8 @@ export async function exportProjectToMp4(options: ExportOptions): Promise<Export
       'ultrafast',
       '-crf',
       crfValue,
+      '-g',
+      String(plan.fps * 2),
       ...(plan.quality === 'small'
         ? [
             '-maxrate',
@@ -607,8 +1233,6 @@ export async function exportProjectToMp4(options: ExportOptions): Promise<Export
             `${Math.round(plan.estimatedVideoKbps * 2)}k`,
           ]
         : []),
-      '-tune',
-      'stillimage',
       '-pix_fmt',
       'yuv420p',
       '-c:a',
@@ -622,18 +1246,19 @@ export async function exportProjectToMp4(options: ExportOptions): Promise<Export
     ];
 
     const exitCode = await ffmpeg.exec(ffmpegArgs);
-
     abortedDuringExec = false;
 
     if (exitCode !== 0) {
       throw new Error(
-        `MP4 encoding failed (code ${exitCode}). Try switching Resolution to 720p or Standard quality.`,
+        `MP4 encoding failed (code ${exitCode}). Try switching Resolution to 720p or Balanced quality.`,
       );
     }
 
+    const videoEncodeMs = Math.round(performance.now() - encodeStartMs);
     checkAbort();
 
     // Stage 5: Finalizing file
+    const finalizeStartMs = performance.now();
     onProgress({
       phase: 'finalizing',
       percent: 96,
@@ -650,16 +1275,27 @@ export async function exportProjectToMp4(options: ExportOptions): Promise<Export
       throw new Error(validation.reason || 'Generated MP4 failed validation.');
     }
 
-    const safeCopy = new Uint8Array(mp4Bytes.byteLength);
-    safeCopy.set(mp4Bytes);
-    const mp4Blob = new Blob([safeCopy.buffer], { type: 'video/mp4' });
+    const mp4Blob = createMp4BlobFromBytes(mp4Bytes);
     const url = URL.createObjectURL(mp4Blob);
     const baseName =
       sanitizeText(project.name, 60).replace(/[^a-zA-Z0-9_-]+/g, '_') || 'sainiwalaa_music_video';
+    const finalizeMs = Math.round(performance.now() - finalizeStartMs);
 
-    const totalSeconds = Math.max(1, Math.round((performance.now() - exportStartMs) / 100) / 10);
+    const totalExportMs = Math.max(1, Math.round(performance.now() - exportStartMs));
+    const totalSeconds = Math.max(0.1, Math.round(totalExportMs / 100) / 10);
+    const effectiveFps = Math.round((plan.totalFrames / (totalExportMs / 1000)) * 10) / 10;
 
-    // Stage 6: Download ready
+    const timing: ExportTimingBreakdown = {
+      engine: 'ffmpeg-wasm',
+      hardwareAccelerated: false,
+      audioProcessingMs,
+      frameRenderMs,
+      videoEncodeMs,
+      finalizeMs,
+      totalExportMs,
+      effectiveFps,
+    };
+
     onProgress({
       phase: 'ready',
       percent: 100,
@@ -678,9 +1314,9 @@ export async function exportProjectToMp4(options: ExportOptions): Promise<Export
       sizeBytes: mp4Blob.size,
       codecValidated: true,
       renderTimeSeconds: totalSeconds,
+      timing,
     };
   } catch (err) {
-    // If cancelled mid-exec, terminate the worker so it stops encoding immediately and re-inits cleanly next time
     if (err instanceof DOMException && err.name === 'AbortError' && abortedDuringExec) {
       resetFfmpegInstance();
     } else if (!(err instanceof DOMException && err.name === 'AbortError')) {
@@ -694,9 +1330,8 @@ export async function exportProjectToMp4(options: ExportOptions): Promise<Export
       // ignore if terminated
     }
 
-    // Parallel batch cleanup of MEMFS files when worker is alive
     if (sharedFfmpegLoaded && sharedFfmpeg === ffmpeg) {
-      const DELETE_BATCH = 24;
+      const DELETE_BATCH = 32;
       for (let i = 0; i < createdFiles.length; i += DELETE_BATCH) {
         const slice = createdFiles.slice(i, i + DELETE_BATCH);
         await Promise.all(
@@ -709,4 +1344,114 @@ export async function exportProjectToMp4(options: ExportOptions): Promise<Export
       }
     }
   }
+}
+
+export async function exportProjectToMp4(options: ExportOptions): Promise<ExportedVideoResult> {
+  const {
+    project,
+    audioBuffer,
+    format,
+    resolution,
+    fps,
+    quality = 'standard',
+    lowMemoryMode = false,
+    preferredEngine = 'auto',
+    signal,
+    onProgress,
+  } = options;
+
+  checkCodecAndCanvasSupport();
+
+  const trimStart = project.audioMeta?.trimStart ?? 0;
+  const trimEnd = project.audioMeta?.trimEnd ?? audioBuffer.duration;
+  const volume = project.audioMeta?.volume ?? 0.9;
+  const duration = Math.max(0.5, trimEnd - trimStart);
+
+  if (duration > 600) {
+    throw new Error(
+      'Browser MP4 export supports up to 10 minutes per render. Please trim your song under 10 minutes.',
+    );
+  }
+
+  const effectiveResOrFlag: boolean | ExportResolution =
+    resolution ?? (lowMemoryMode ? true : '1080p');
+  const plan = buildExportPlan(format, fps, duration, effectiveResOrFlag, quality);
+
+  const exportStartMs = performance.now();
+  const checkAbort = () => {
+    if (signal.aborted) {
+      throw new DOMException('Export cancelled by user.', 'AbortError');
+    }
+  };
+  checkAbort();
+
+  const audioTrack = project.tracks.find((t) => t.id === 'audio');
+  const effectiveVolume = audioTrack && !audioTrack.enabled ? 0 : volume;
+
+  const [bgImage, logoImage, webCodecsProbe] = await Promise.all([
+    project.background.mode === 'image' && project.background.imageUrl
+      ? loadImageElement(project.background.imageUrl)
+      : Promise.resolve(null),
+    project.logo.dataUrl
+      ? loadImageElement(project.logo.dataUrl)
+      : Promise.resolve(null),
+    preferredEngine === 'ffmpeg'
+      ? Promise.resolve<WebCodecsSelection>({
+          supported: false,
+          reason: 'FFmpeg.wasm explicitly requested',
+        })
+      : selectWebCodecsConfig(
+          plan.width,
+          plan.height,
+          plan.fps,
+          plan.estimatedVideoKbps,
+          audioBuffer.sampleRate,
+          plan.audioKbps,
+        ),
+  ]);
+
+  checkAbort();
+
+  if (webCodecsProbe.supported) {
+    try {
+      return await exportWithWebCodecs({
+        project,
+        audioBuffer,
+        plan,
+        codecConfig: webCodecsProbe,
+        trimStart,
+        trimEnd,
+        effectiveVolume,
+        bgImage,
+        logoImage,
+        exportStartMs,
+        signal,
+        onProgress,
+      });
+    } catch (err) {
+      if (err instanceof DOMException && err.name === 'AbortError') {
+        throw err;
+      }
+      if (preferredEngine === 'webcodecs') {
+        throw err;
+      }
+      // Auto fallback to FFmpeg.wasm if WebCodecs fails at runtime (e.g., GPU driver quirk)
+    }
+  } else if (preferredEngine === 'webcodecs') {
+    throw new Error(webCodecsProbe.reason || 'WebCodecs H.264/AAC encoding is not supported in this browser.');
+  }
+
+  return exportWithFfmpegWasm({
+    project,
+    audioBuffer,
+    plan,
+    trimStart,
+    trimEnd,
+    effectiveVolume,
+    bgImage,
+    logoImage,
+    exportStartMs,
+    signal,
+    onProgress,
+  });
 }

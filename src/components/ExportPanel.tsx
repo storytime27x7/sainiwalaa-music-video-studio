@@ -32,6 +32,7 @@ import {
   getExportCapabilities,
   isFfmpegCached,
   normalizeExportQuality,
+  triggerMp4Download,
 } from '../utils/videoExporter';
 
 interface ExportPanelProps {
@@ -86,6 +87,7 @@ export function ExportPanel({
   );
   const [fps, setFps] = useState<24 | 30>(project.fps);
   const [quality, setQuality] = useState<ExportQuality>('balanced');
+  const [autoDownload, setAutoDownload] = useState(true);
   const [showAdvanced, setShowAdvanced] = useState(false);
 
   const [progress, setProgress] = useState<ExportProgress>({
@@ -97,7 +99,7 @@ export function ExportPanel({
   const [liveElapsed, setLiveElapsed] = useState(0);
   const [result, setResult] = useState<ExportedVideoResult | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
-  const [downloadedOnce, setDownloadedOnce] = useState(false);
+  const [downloadState, setDownloadState] = useState<'idle' | 'auto-started' | 'manual'>('idle');
 
   const abortRef = useRef<AbortController | null>(null);
   const exportStartedAtRef = useRef<number | null>(null);
@@ -117,7 +119,7 @@ export function ExportPanel({
     }
     setResult(null);
     setErrorMsg(null);
-    setDownloadedOnce(false);
+    setDownloadState('idle');
     setLiveElapsed(0);
     setProgress({
       phase: 'idle',
@@ -165,7 +167,7 @@ export function ExportPanel({
     }
 
     setErrorMsg(null);
-    setDownloadedOnce(false);
+    setDownloadState('idle');
     setLiveElapsed(0);
     setResult(null);
 
@@ -188,6 +190,10 @@ export function ExportPanel({
         },
       });
       setResult(exported);
+      if (autoDownload) {
+        triggerMp4Download(exported.url, exported.fileName);
+        setDownloadState('auto-started');
+      }
       onExportComplete(exported);
     } catch (err) {
       if (err instanceof DOMException && err.name === 'AbortError') {
@@ -218,11 +224,8 @@ export function ExportPanel({
 
   const handleDownload = () => {
     if (!result) return;
-    const a = document.createElement('a');
-    a.href = result.url;
-    a.download = result.fileName;
-    a.click();
-    setDownloadedOnce(true);
+    triggerMp4Download(result.url, result.fileName);
+    setDownloadState('manual');
   };
 
   const applyLowMemoryPreset = () => {
@@ -372,7 +375,11 @@ export function ExportPanel({
         <div className="flex items-center gap-2 text-[11px] text-slate-400">
           <Cpu className="h-3.5 w-3.5 text-amber-400" />
           <span>
-            {capabilities.offscreenCanvas ? 'OffscreenCanvas / Accelerated' : 'Standard 2D Canvas'}
+            {capabilities.webCodecsVideo && capabilities.webCodecsAudio
+              ? 'WebCodecs Hardware + FFmpeg Fallback'
+              : capabilities.offscreenCanvas
+                ? 'OffscreenCanvas + FFmpeg.wasm'
+                : 'Standard 2D Canvas'}
           </span>
         </div>
       </div>
@@ -436,17 +443,37 @@ export function ExportPanel({
               <div className="flex flex-wrap items-center gap-4 font-mono tabular-nums text-slate-300">
                 <span>Frames: {plan.totalFrames}</span>
                 <span>Est. RAM: {formatBytes(plan.estimatedMemoryBytes)}</span>
-                <span>Encoder: {isFfmpegCached() ? 'Cached in Memory' : 'Downloads ~31MB once'}</span>
+                <span>
+                  Engine:{' '}
+                  {capabilities.webCodecsVideo && capabilities.webCodecsAudio
+                    ? 'WebCodecs H.264 (Zero-Copy)'
+                    : isFfmpegCached()
+                      ? 'FFmpeg Cached'
+                      : 'FFmpeg (~31MB once)'}
+                </span>
               </div>
 
-              <button
-                type="button"
-                disabled={isRunning}
-                onClick={applyLowMemoryPreset}
-                className="px-3 py-1.5 rounded-lg text-xs font-medium bg-white/[0.06] hover:bg-white/[0.1] text-amber-300 border border-white/[0.08]"
-              >
-                Apply Compact Preset (480p · Small Size · 24 FPS)
-              </button>
+              <div className="flex flex-wrap items-center gap-2">
+                <label className="inline-flex items-center gap-1.5 text-xs text-slate-300 cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={autoDownload}
+                    onChange={(e) => setAutoDownload(e.target.checked)}
+                    disabled={isRunning}
+                    className="accent-amber-400"
+                  />
+                  Auto-download when done
+                </label>
+
+                <button
+                  type="button"
+                  disabled={isRunning}
+                  onClick={applyLowMemoryPreset}
+                  className="px-3 py-1.5 rounded-lg text-xs font-medium bg-white/[0.06] hover:bg-white/[0.1] text-amber-300 border border-white/[0.08]"
+                >
+                  Apply Compact Preset (480p · Small Size · 24 FPS)
+                </button>
+              </div>
             </div>
           </div>
         )}
@@ -600,17 +627,28 @@ export function ExportPanel({
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
               <p className="text-xs font-semibold text-emerald-300">
-                MP4 Render Complete — Ready to Download
+                Export Complete — {result.timing?.engine === 'webcodecs'
+                  ? result.timing.hardwareAccelerated
+                    ? 'WebCodecs (Hardware H.264)'
+                    : 'WebCodecs (H.264)'
+                  : 'FFmpeg.wasm'}
               </p>
               <p className="text-[11px] font-mono tabular-nums text-slate-300 mt-0.5">
-                {result.fileName} · {formatBytes(result.sizeBytes)} · {result.width}×{result.height} @ {result.fps} FPS · Rendered in {result.renderTimeSeconds}s
+                {result.fileName} · {formatBytes(result.sizeBytes)} · {result.width}×{result.height} @ {result.fps} FPS · Total {result.renderTimeSeconds}s
               </p>
+              {result.timing && (
+                <p className="text-[11px] font-mono tabular-nums text-slate-400 mt-0.5">
+                  Audio {(result.timing.audioProcessingMs / 1000).toFixed(2)}s · Render {(result.timing.frameRenderMs / 1000).toFixed(2)}s · Encode {(result.timing.videoEncodeMs / 1000).toFixed(2)}s · Finalize {(result.timing.finalizeMs / 1000).toFixed(2)}s · {result.timing.effectiveFps} fps
+                </p>
+              )}
             </div>
-            {downloadedOnce && (
-              <span className="text-[11px] font-medium text-emerald-300">
-                Saved to device Downloads
-              </span>
-            )}
+            <span className="text-[11px] font-medium text-emerald-300">
+              {downloadState === 'auto-started'
+                ? 'Download started automatically'
+                : downloadState === 'manual'
+                  ? 'Download triggered again'
+                  : 'Ready to download'}
+            </span>
           </div>
 
           <video
@@ -626,7 +664,7 @@ export function ExportPanel({
               className="flex-1 min-w-[180px] inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg text-xs font-semibold bg-amber-400 text-slate-950 hover:bg-amber-300"
             >
               <Download className="h-4 w-4" />
-              Download MP4 ({formatBytes(result.sizeBytes)})
+              {downloadState === 'idle' ? 'Download MP4' : 'Re-download MP4'} ({formatBytes(result.sizeBytes)})
             </button>
             <button
               type="button"

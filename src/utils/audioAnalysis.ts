@@ -35,6 +35,66 @@ export function extractWaveformPeaks(
   return peaks.map((p) => Number((p / globalMax).toFixed(4)));
 }
 
+// Cached FFT lookup tables & scratch buffers keyed by fftSize to avoid millions of Math.cos/Math.sin & TypedArray allocations during multi-minute renders
+interface FftTableCache {
+  hann: Float64Array;
+  bitRev: Uint16Array;
+  stageCos: Float64Array[];
+  stageSin: Float64Array[];
+  real: Float64Array;
+  imag: Float64Array;
+}
+
+const fftCacheMap = new Map<number, FftTableCache>();
+
+function getFftTables(fftSize: number): FftTableCache {
+  const cached = fftCacheMap.get(fftSize);
+  if (cached) return cached;
+
+  const hann = new Float64Array(fftSize);
+  for (let i = 0; i < fftSize; i++) {
+    hann[i] = 0.5 * (1 - Math.cos((2 * Math.PI * i) / (fftSize - 1)));
+  }
+
+  const bitRev = new Uint16Array(fftSize);
+  let j = 0;
+  for (let i = 0; i < fftSize; i++) {
+    bitRev[i] = j;
+    let m = fftSize >> 1;
+    while (m >= 1 && j >= m) {
+      j -= m;
+      m >>= 1;
+    }
+    j += m;
+  }
+
+  const stageCos: Float64Array[] = [];
+  const stageSin: Float64Array[] = [];
+  for (let size = 2; size <= fftSize; size <<= 1) {
+    const half = size >> 1;
+    const step = (-2 * Math.PI) / size;
+    const c = new Float64Array(half);
+    const s = new Float64Array(half);
+    for (let k = 0; k < half; k++) {
+      c[k] = Math.cos(step * k);
+      s[k] = Math.sin(step * k);
+    }
+    stageCos.push(c);
+    stageSin.push(s);
+  }
+
+  const entry: FftTableCache = {
+    hann,
+    bitRev,
+    stageCos,
+    stageSin,
+    real: new Float64Array(fftSize),
+    imag: new Float64Array(fftSize),
+  };
+  fftCacheMap.set(fftSize, entry);
+  return entry;
+}
+
 /**
  * Fast Radix-2 Cooley-Tukey FFT over real PCM window for deterministic offline rendering.
  * Ensures exported MP4 visualizers match the audio frame-for-frame.
@@ -45,66 +105,60 @@ export function computeDeterministicAudioFrame(
   sampleRate: number,
   timeSeconds: number,
   fftSize = 256,
+  reusableOut?: AudioAnalysisFrame,
 ): AudioAnalysisFrame {
   const binCount = fftSize / 2;
-  const frequencyData = new Uint8Array(binCount);
-  const timeDomainData = new Uint8Array(binCount);
+  const frequencyData =
+    reusableOut && reusableOut.frequencyData.length === binCount
+      ? reusableOut.frequencyData
+      : new Uint8Array(binCount);
+  const timeDomainData =
+    reusableOut && reusableOut.timeDomainData.length === binCount
+      ? reusableOut.timeDomainData
+      : new Uint8Array(binCount);
+
+  const tables = getFftTables(fftSize);
+  const { hann, bitRev, stageCos, stageSin, real, imag } = tables;
+  imag.fill(0);
 
   const centerSample = Math.floor(timeSeconds * sampleRate);
   const startSample = centerSample - fftSize / 2;
-
-  const real = new Float64Array(fftSize);
-  const imag = new Float64Array(fftSize);
+  const len = leftChannel.length;
 
   let sumSq = 0;
   for (let i = 0; i < fftSize; i++) {
     const idx = startSample + i;
     let sample = 0;
-    if (idx >= 0 && idx < leftChannel.length) {
+    if (idx >= 0 && idx < len) {
       sample = rightChannel ? (leftChannel[idx] + rightChannel[idx]) * 0.5 : leftChannel[idx];
     }
     sumSq += sample * sample;
-    // Hann window
-    const win = 0.5 * (1 - Math.cos((2 * Math.PI * i) / (fftSize - 1)));
-    real[i] = sample * win;
+    real[bitRev[i]] = sample * hann[i];
 
     if (i < binCount) {
       const idx2 = startSample + i * 2;
       let tdSample = 0;
-      if (idx2 >= 0 && idx2 < leftChannel.length) {
+      if (idx2 >= 0 && idx2 < len) {
         tdSample = rightChannel
           ? (leftChannel[idx2] + rightChannel[idx2]) * 0.5
           : leftChannel[idx2];
       }
-      timeDomainData[i] = Math.max(0, Math.min(255, Math.round((tdSample * 0.5 + 0.5) * 255)));
+      const clampedTd = Math.round((tdSample * 0.5 + 0.5) * 255);
+      timeDomainData[i] = clampedTd < 0 ? 0 : clampedTd > 255 ? 255 : clampedTd;
     }
   }
 
-  // Bit-reversal permutation
-  let j = 0;
-  for (let i = 0; i < fftSize; i++) {
-    if (i < j) {
-      const tr = real[i];
-      real[i] = real[j];
-      real[j] = tr;
-    }
-    let m = fftSize >> 1;
-    while (m >= 1 && j >= m) {
-      j -= m;
-      m >>= 1;
-    }
-    j += m;
-  }
-
-  // Butterfly stages
+  // Butterfly stages using precomputed twiddle factors
+  let stageIdx = 0;
   for (let size = 2; size <= fftSize; size <<= 1) {
     const half = size >> 1;
-    const step = (-2 * Math.PI) / size;
+    const cosArr = stageCos[stageIdx];
+    const sinArr = stageSin[stageIdx];
+    stageIdx++;
     for (let i = 0; i < fftSize; i += size) {
       for (let k = 0; k < half; k++) {
-        const angle = step * k;
-        const wr = Math.cos(angle);
-        const wi = Math.sin(angle);
+        const wr = cosArr[k];
+        const wi = sinArr[k];
         const idx1 = i + k;
         const idx2 = idx1 + half;
         const tr = wr * real[idx2] - wi * imag[idx2];
@@ -122,14 +176,15 @@ export function computeDeterministicAudioFrame(
   let trebleSum = 0;
   const bassEnd = Math.max(2, Math.floor(binCount * 0.12));
   const midEnd = Math.max(bassEnd + 2, Math.floor(binCount * 0.45));
+  const invScale = 1 / (fftSize * 0.25);
 
   for (let i = 0; i < binCount; i++) {
-    const mag = Math.sqrt(real[i] * real[i] + imag[i] * imag[i]) / (fftSize * 0.25);
+    const mag = Math.hypot(real[i], imag[i]) * invScale;
     // Log-compressed dB-like mapping similar to Web Audio AnalyserNode
-    const db = 20 * Math.log10(Math.max(1e-5, mag));
-    const norm = Math.max(0, Math.min(1, (db + 68) / 62));
-    const byteVal = Math.round(norm * 255);
-    frequencyData[i] = byteVal;
+    const db = 20 * Math.log10(mag > 1e-5 ? mag : 1e-5);
+    const rawNorm = (db + 68) / 62;
+    const norm = rawNorm <= 0 ? 0 : rawNorm >= 1 ? 1 : rawNorm;
+    frequencyData[i] = Math.round(norm * 255);
 
     if (i < bassEnd) bassSum += norm;
     else if (i < midEnd) midSum += norm;
@@ -137,6 +192,13 @@ export function computeDeterministicAudioFrame(
   }
 
   const rms = Math.min(1, Math.sqrt(sumSq / fftSize) * 2.2);
+  if (reusableOut) {
+    reusableOut.rms = rms;
+    reusableOut.bass = bassSum / bassEnd;
+    reusableOut.mid = midSum / (midEnd - bassEnd);
+    reusableOut.treble = trebleSum / Math.max(1, binCount - midEnd);
+    return reusableOut;
+  }
   return {
     frequencyData,
     timeDomainData,
@@ -144,6 +206,48 @@ export function computeDeterministicAudioFrame(
     bass: bassSum / bassEnd,
     mid: midSum / (midEnd - bassEnd),
     treble: trebleSum / Math.max(1, binCount - midEnd),
+  };
+}
+
+/**
+ * Extracts a trimmed, gain-adjusted stereo planar Float32 slice for WebCodecs AudioData encoding.
+ */
+export function extractTrimmedStereoPlanar(
+  audioBuffer: AudioBuffer,
+  trimStartSec: number,
+  trimEndSec: number,
+  volume = 1,
+  targetSampleRate?: number,
+): PcmStereoData {
+  const srcRate = audioBuffer.sampleRate;
+  const startSample = Math.max(0, Math.floor(trimStartSec * srcRate));
+  const endSample = Math.min(audioBuffer.length, Math.floor(trimEndSec * srcRate));
+  const frameCount = Math.max(1, endSample - startSample);
+  const safeVol = Math.max(0, Math.min(1.5, volume));
+
+  const srcL = audioBuffer.getChannelData(0);
+  const srcR = audioBuffer.numberOfChannels > 1 ? audioBuffer.getChannelData(1) : srcL;
+
+  let left: Float32Array = new Float32Array(frameCount);
+  let right: Float32Array = new Float32Array(frameCount);
+  for (let i = 0; i < frameCount; i++) {
+    const l = srcL[startSample + i] * safeVol;
+    const r = srcR[startSample + i] * safeVol;
+    left[i] = l < -1 ? -1 : l > 1 ? 1 : l;
+    right[i] = r < -1 ? -1 : r > 1 ? 1 : r;
+  }
+
+  const outRate = targetSampleRate && targetSampleRate !== srcRate ? targetSampleRate : srcRate;
+  if (outRate !== srcRate) {
+    left = resampleLinear(left, srcRate, outRate);
+    right = resampleLinear(right, srcRate, outRate);
+  }
+
+  return {
+    left,
+    right,
+    sampleRate: outRate,
+    duration: left.length / outRate,
   };
 }
 

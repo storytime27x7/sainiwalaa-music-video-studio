@@ -46,11 +46,10 @@ export function HelpPage() {
           YouTube Data API v3 OAuth Setup Instructions
         </div>
         <ol className="text-xs text-slate-300 space-y-2 list-decimal pl-4 leading-relaxed">
-          <li>Create or select a Google Cloud project in Google Cloud Console and enable <strong>YouTube Data API v3</strong>.</li>
-          <li>Configure the OAuth consent screen (External or Testing) and add your test Google account if in Testing mode.</li>
-          <li>Create an OAuth 2.0 Client ID of type <strong>Web application</strong>.</li>
-          <li>Add your app origin (e.g., <code className="font-mono text-amber-300">http://localhost:3000</code> and your production origin) under <strong>Authorized JavaScript origins</strong>.</li>
-          <li>Copy only the public <strong>Client ID</strong> into <code className="font-mono text-amber-300">.env</code> (<code className="font-mono">VITE_GOOGLE_CLIENT_ID</code>) or paste it on the Settings page. Never put a Client Secret in frontend code.</li>
+          <li>Open Google Cloud Project <code className="font-mono text-amber-300">sainiwalaa-music-video-studio</code> (<code className="font-mono">624065254021</code>) and confirm <strong>YouTube Data API v3</strong> is enabled.</li>
+          <li>Configure the OAuth consent screen with the minimum scope <code className="font-mono text-amber-300">https://www.googleapis.com/auth/youtube.upload</code>, and add your uploader Google accounts under <strong>Test users</strong> while in Testing mode.</li>
+          <li>In OAuth 2.0 Client ID <strong>SAINIWALAA Music Video Studio Web Client</strong> (Web application), verify <strong>Authorized JavaScript origins</strong> includes <code className="font-mono text-amber-300">https://sainiwalaa-music-video-studio.web.app</code> (and <code className="font-mono">http://localhost:3000</code> for local dev).</li>
+          <li>Set only the public <strong>Web Client ID</strong> in <code className="font-mono text-amber-300">VITE_GOOGLE_CLIENT_ID</code> (build/GitHub variable or <code className="font-mono">.env</code>) or paste it on the Settings page. Never place <code className="font-mono">GOOGLE_CLIENT_SECRET</code> in frontend code.</li>
         </ol>
       </section>
 

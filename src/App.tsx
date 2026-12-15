@@ -78,6 +78,10 @@ export default function App() {
   const [isPlaying, setIsPlaying] = useState(false);
   const [currentAbsoluteTime, setCurrentAbsoluteTime] = useState(0);
   const [lastExportedVideo, setLastExportedVideo] = useState<ExportedVideoResult | null>(null);
+  const lastExportedVideoUrlRef = useRef<string | null>(null);
+  useEffect(() => {
+    lastExportedVideoUrlRef.current = lastExportedVideo?.url ?? null;
+  }, [lastExportedVideo]);
   const [youtubeAuth, setYoutubeAuth] = useState<YouTubeAuthState>({
     accessToken: null,
     expiresAt: null,
@@ -235,6 +239,13 @@ export default function App() {
     return () => {
       audioEngine.dispose();
       revokeHydratedUrls();
+      if (lastExportedVideoUrlRef.current) {
+        try {
+          URL.revokeObjectURL(lastExportedVideoUrlRef.current);
+        } catch {
+          // ignore
+        }
+      }
     };
   }, [audioEngine, revokeHydratedUrls]);
 
@@ -463,7 +474,10 @@ export default function App() {
         URL.revokeObjectURL(lastExportedVideo.url);
       }
       setLastExportedVideo(res);
-      void saveCategorizedMedia('exported', `export_${Date.now()}`, res.blob, res.fileName);
+      // Defer IndexedDB persistence slightly so immediate browser MP4 download triggers with zero IDB contention
+      window.setTimeout(() => {
+        void saveCategorizedMedia('exported', `export_${Date.now()}`, res.blob, res.fileName);
+      }, 150);
     },
     [lastExportedVideo],
   );
