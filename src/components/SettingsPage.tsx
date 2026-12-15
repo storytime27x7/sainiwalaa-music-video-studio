@@ -39,9 +39,11 @@ export function SettingsPage({
   };
 
   return (
-    <div className="p-5 sm:p-8 max-w-[880px] mx-auto space-y-6">
+    <div className="p-4 sm:p-8 max-w-[880px] mx-auto space-y-6">
       <div>
-        <h1 className="font-display text-2xl font-bold text-white">Studio Settings</h1>
+        <h1 className="font-display text-[clamp(1.25rem,2.6vw,1.5rem)] font-bold text-white">
+          Studio Settings
+        </h1>
         <p className="text-sm text-slate-400 mt-1">
           Configure default export preferences, browser memory mode, and optional Google OAuth Web Client ID.
         </p>
@@ -49,7 +51,7 @@ export function SettingsPage({
 
       <form
         onSubmit={handleSave}
-        className="p-6 rounded-xl bg-[#0D1322] border border-white/[0.08] space-y-5"
+        className="p-4 sm:p-6 rounded-xl bg-[#0D1322] border border-white/[0.08] space-y-5"
       >
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs">
           <label className="space-y-1.5">
@@ -146,28 +148,28 @@ export function SettingsPage({
 
           <p className="text-xs text-slate-400 flex items-start gap-1.5 leading-relaxed">
             <Shield className="h-3.5 w-3.5 text-amber-400 shrink-0 mt-0.5" />
-            <span>
+            <span className="min-w-0">
               Matches Google Cloud project <code className="font-mono text-slate-300">sainiwalaa-music-video-studio</code> (<code className="font-mono text-slate-300">624065254021</code>) with Authorized Origin{' '}
-              <code className="font-mono text-amber-300">{AUTHORIZED_PRODUCTION_ORIGIN}</code>. Only the public Web Client ID is used; never enter or store an OAuth Client Secret.
+              <code className="font-mono text-amber-300 break-all">{AUTHORIZED_PRODUCTION_ORIGIN}</code>. Only the public Web Client ID is used; never enter or store an OAuth Client Secret.
             </span>
           </p>
         </div>
 
-        <div className="flex items-center justify-between pt-2">
+        <div className="flex flex-wrap items-center justify-between gap-3 pt-2">
           <button
             type="button"
             onClick={onClearLocalProjects}
-            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-medium text-rose-300 hover:bg-rose-500/10 border border-white/[0.08]"
+            className="w-full xs:w-auto inline-flex items-center justify-center gap-1.5 px-3.5 py-2.5 min-h-[42px] rounded-lg text-xs font-medium text-rose-300 hover:bg-rose-500/10 border border-white/[0.08]"
           >
-            <Trash2 className="h-3.5 w-3.5" />
+            <Trash2 className="h-3.5 w-3.5 shrink-0" />
             Reset Local Projects
           </button>
 
           <button
             type="submit"
-            className="inline-flex items-center gap-2 px-5 py-2.5 rounded-lg text-xs font-semibold bg-amber-400 text-slate-950 hover:bg-amber-300"
+            className="w-full xs:w-auto inline-flex items-center justify-center gap-2 px-5 py-2.5 min-h-[42px] rounded-lg text-xs font-semibold bg-amber-400 text-slate-950 hover:bg-amber-300"
           >
-            {savedNotice && <Check className="h-3.5 w-3.5" />}
+            {savedNotice && <Check className="h-3.5 w-3.5 shrink-0" />}
             {savedNotice ? 'Settings Saved' : 'Save Settings'}
           </button>
         </div>

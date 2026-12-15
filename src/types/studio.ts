@@ -9,7 +9,9 @@ export type PageId =
   | 'youtube'
   | 'storage'
   | 'settings'
-  | 'help';
+  | 'help'
+  | 'privacy'
+  | 'terms';
 
 export type AspectFormat = 'landscape' | 'shorts' | 'square';
 
@@ -237,9 +239,13 @@ export interface YouTubeUploadHistoryItem {
   title: string;
   videoId: string;
   videoUrl: string;
+  channelTitle?: string | null;
+  channelId?: string | null;
   privacyStatus: 'private' | 'unlisted' | 'public';
   categoryId: string;
+  language?: string;
   madeForKids: boolean;
+  captionUploaded?: boolean;
   fileName: string;
   fileSize: number;
   uploadedAt: string;

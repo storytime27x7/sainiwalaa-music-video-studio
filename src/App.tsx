@@ -1,16 +1,19 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { AudioMixerPage } from './components/AudioMixerPage';
+import { BrandLogo } from './components/BrandLogo';
 import { DashboardPage } from './components/DashboardPage';
 import { ExportModal } from './components/ExportModal';
 import { HelpPage } from './components/HelpPage';
 import { MusicBundlePage } from './components/MusicBundlePage';
 import { MusicLibraryPage } from './components/MusicLibraryPage';
+import { PrivacyPolicyPage } from './components/PrivacyPolicyPage';
 import { ProjectsPage } from './components/ProjectsPage';
 import { SettingsPage } from './components/SettingsPage';
 import { Sidebar } from './components/Sidebar';
 import { StorageManagerPage } from './components/StorageManagerPage';
 import { StudioWorkflow } from './components/StudioWorkflow';
 import { TemplatesPage } from './components/TemplatesPage';
+import { TermsOfServicePage } from './components/TermsOfServicePage';
 import { TopBar } from './components/TopBar';
 import { YouTubeUploadPage } from './components/YouTubeUploadPage';
 import type {
@@ -33,6 +36,7 @@ import {
   saveProjectMedia,
   type MediaSlot,
 } from './utils/mediaStorage';
+import { getUrlPathForPage, resolvePageFromLocation } from './utils/navigation';
 import {
   createDefaultTracks,
   createNewProject,
@@ -61,10 +65,56 @@ export default function App() {
     projects.find((p) => p.id === activeId) ?? projects[0];
 
   const [librarySongs, setLibrarySongs] = useState<LibrarySong[]>(() => loadMusicLibrary());
-  const [activePage, setActivePage] = useState<PageId>('dashboard');
+  const [activePage, setActivePage] = useState<PageId>(() =>
+    typeof window !== 'undefined'
+      ? resolvePageFromLocation(
+          window.location.pathname,
+          window.location.hash,
+          window.location.search,
+        )
+      : 'dashboard',
+  );
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [exportModalOpen, setExportModalOpen] = useState(false);
   const [saveFeedback, setSaveFeedback] = useState<string | null>(null);
+
+  const navigateToPage = useCallback((nextPage: PageId) => {
+    setActivePage(nextPage);
+    if (typeof window !== 'undefined') {
+      const targetPath = getUrlPathForPage(nextPage);
+      if (
+        (nextPage === 'privacy' || nextPage === 'terms') &&
+        window.location.pathname !== targetPath
+      ) {
+        window.history.pushState({ page: nextPage }, '', targetPath);
+      } else if (
+        nextPage !== 'privacy' &&
+        nextPage !== 'terms' &&
+        (window.location.pathname === '/privacy' ||
+          window.location.pathname === '/privacy-policy' ||
+          window.location.pathname === '/terms' ||
+          window.location.pathname === '/terms-of-service')
+      ) {
+        window.history.pushState({ page: nextPage }, '', '/');
+      }
+      window.scrollTo({ top: 0, behavior: 'auto' });
+    }
+  }, []);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const onPopState = () => {
+      setActivePage(
+        resolvePageFromLocation(
+          window.location.pathname,
+          window.location.hash,
+          window.location.search,
+        ),
+      );
+    };
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, []);
 
   // Audio playback state
   const audioEngineRef = useRef<AudioStudioEngine | null>(null);
@@ -570,10 +620,10 @@ export default function App() {
   const timelineTimeSec = Math.max(0, currentAbsoluteTime - trimStart);
 
   return (
-    <div className="min-h-screen flex bg-[#070B14] text-slate-100">
+    <div className="min-h-screen min-h-[100dvh] flex bg-[#070B14] text-slate-100 overflow-x-clip">
       <Sidebar
         activePage={activePage}
-        onNavigate={setActivePage}
+        onNavigate={navigateToPage}
         mobileOpen={mobileNavOpen}
         onCloseMobile={() => setMobileNavOpen(false)}
         projectCount={projects.length}
@@ -586,6 +636,7 @@ export default function App() {
           activePage={activePage}
           activeProject={resolvedActiveProject}
           onOpenMobileNav={() => setMobileNavOpen(true)}
+          onGoDashboard={() => navigateToPage('dashboard')}
           onSaveProject={handleSaveManual}
           onNewProject={handleCreateProject}
           onOpenExport={() => setExportModalOpen(true)}
@@ -598,7 +649,7 @@ export default function App() {
               activeProject={resolvedActiveProject}
               projects={projects}
               hasAudioBuffer={hasAudioBuffer}
-              onNavigate={setActivePage}
+              onNavigate={navigateToPage}
               onOpenProject={handleOpenProject}
               onApplyTemplate={handleApplyTemplate}
               onCreateProject={handleCreateProject}
@@ -633,7 +684,7 @@ export default function App() {
               onExportComplete={handleExportCompleted}
               onSendToYouTube={(res) => {
                 handleExportCompleted(res);
-                setActivePage('youtube');
+                navigateToPage('youtube');
               }}
             />
           )}
@@ -711,7 +762,7 @@ export default function App() {
               lastExportedVideo={lastExportedVideo}
               authState={youtubeAuth}
               onChangeAuth={setYoutubeAuth}
-              onNavigate={setActivePage}
+              onNavigate={navigateToPage}
             />
           )}
 
@@ -738,7 +789,57 @@ export default function App() {
           )}
 
           {activePage === 'help' && <HelpPage />}
+
+          {activePage === 'privacy' && <PrivacyPolicyPage onNavigate={navigateToPage} />}
+
+          {activePage === 'terms' && <TermsOfServicePage onNavigate={navigateToPage} />}
         </main>
+
+        <footer className="border-t border-white/[0.08] bg-[#070B14] px-4 sm:px-8 pt-4 pb-[max(1rem,env(safe-area-inset-bottom))]">
+          <div className="max-w-[1320px] mx-auto flex flex-col sm:flex-row sm:flex-wrap items-start sm:items-center justify-between gap-3 text-xs text-slate-400">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <BrandLogo variant="footer" showGlow />
+              <p className="text-slate-400">
+                © {new Date().getFullYear()} SAINIWALAA Music Video Studio · Browser-First Studio
+              </p>
+            </div>
+            <nav aria-label="Legal and support links" className="flex flex-wrap items-center gap-x-4 gap-y-2">
+              <a
+                href="/privacy-policy"
+                onClick={(e) => {
+                  e.preventDefault();
+                  navigateToPage('privacy');
+                }}
+                className={`py-1 hover:text-amber-300 transition-colors ${
+                  activePage === 'privacy' ? 'text-amber-300 font-medium' : 'text-slate-300'
+                }`}
+              >
+                Privacy Policy
+              </a>
+              <a
+                href="/terms-of-service"
+                onClick={(e) => {
+                  e.preventDefault();
+                  navigateToPage('terms');
+                }}
+                className={`py-1 hover:text-amber-300 transition-colors ${
+                  activePage === 'terms' ? 'text-amber-300 font-medium' : 'text-slate-300'
+                }`}
+              >
+                Terms of Service
+              </a>
+              <button
+                type="button"
+                onClick={() => navigateToPage('help')}
+                className={`py-1 hover:text-amber-300 transition-colors ${
+                  activePage === 'help' ? 'text-amber-300 font-medium' : 'text-slate-400'
+                }`}
+              >
+                Help &amp; About
+              </button>
+            </nav>
+          </div>
+        </footer>
       </div>
 
       <ExportModal
@@ -752,7 +853,7 @@ export default function App() {
         onExportComplete={handleExportCompleted}
         onSendToYouTube={(res) => {
           handleExportCompleted(res);
-          setActivePage('youtube');
+          navigateToPage('youtube');
         }}
       />
     </div>

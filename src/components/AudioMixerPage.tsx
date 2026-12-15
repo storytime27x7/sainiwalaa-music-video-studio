@@ -286,19 +286,19 @@ export function AudioMixerPage({ onSendMixToStudio }: AudioMixerPageProps) {
   };
 
   return (
-    <div className="p-5 sm:p-8 max-w-[1320px] mx-auto space-y-6">
+    <div className="p-4 sm:p-8 max-w-[1320px] mx-auto space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-4">
-        <div>
-          <h1 className="font-display text-2xl font-bold text-white flex items-center gap-2.5">
-            <Sliders className="h-6 w-6 text-amber-400" />
-            Background Music & Original Mixing Studio
+        <div className="min-w-0">
+          <h1 className="font-display text-[clamp(1.25rem,2.6vw,1.5rem)] font-bold text-white flex items-center gap-2.5">
+            <Sliders className="h-6 w-6 text-amber-400 shrink-0" />
+            <span>Background Music & Original Mixing Studio</span>
           </h1>
           <p className="text-sm text-slate-400 mt-1">
             Combine your Main Song, Background Music, Instrumentals, Ambient Sound, Intro, Outro, and Voice-over in browser memory.
           </p>
         </div>
 
-        <label className="text-xs space-y-1 min-w-[220px]">
+        <label className="text-xs space-y-1 w-full sm:w-auto sm:min-w-[240px]">
           <span className="text-slate-400 block">Mixed Track Title</span>
           <input
             type="text"
@@ -487,7 +487,7 @@ export function AudioMixerPage({ onSendMixToStudio }: AudioMixerPageProps) {
                     </label>
                   </div>
 
-                  <div className="grid grid-cols-3 gap-2 items-end">
+                  <div className="grid grid-cols-2 xs:grid-cols-3 gap-2 items-end">
                     <label className="space-y-1">
                       <span className="text-slate-400 block">Fade In (s)</span>
                       <input
@@ -515,7 +515,7 @@ export function AudioMixerPage({ onSendMixToStudio }: AudioMixerPageProps) {
                     <button
                       type="button"
                       onClick={() => updateTrack(track.id, { loop: !track.loop })}
-                      className={`inline-flex items-center justify-center gap-1 py-1.5 px-2 rounded border ${
+                      className={`col-span-2 xs:col-span-1 min-h-[36px] inline-flex items-center justify-center gap-1 py-1.5 px-2 rounded border ${
                         track.loop
                           ? 'bg-amber-400/20 border-amber-400 text-amber-300 font-semibold'
                           : 'bg-[#080C17] border-white/[0.1] text-slate-400'
@@ -587,7 +587,7 @@ export function AudioMixerPage({ onSendMixToStudio }: AudioMixerPageProps) {
             type="button"
             disabled={mixing || loadedTracks.length === 0 || !rightsConfirmed}
             onClick={() => void handleMixAudio()}
-            className="inline-flex items-center gap-2 px-5 py-2.5 rounded-lg text-xs font-semibold bg-amber-400 text-slate-950 hover:bg-amber-300 disabled:opacity-40"
+            className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-5 py-2.5 min-h-[42px] rounded-lg text-xs font-semibold bg-amber-400 text-slate-950 hover:bg-amber-300 disabled:opacity-40"
           >
             {mixing ? <Loader2 className="h-4 w-4 animate-spin" /> : <Sliders className="h-4 w-4" />}
             {mixing ? mixProgressMsg || 'Mixing Tracks...' : 'Create Combined Audio Mix (WAV)'}
@@ -597,20 +597,20 @@ export function AudioMixerPage({ onSendMixToStudio }: AudioMixerPageProps) {
         {mixedResult && (
           <div className="p-4 rounded-xl bg-emerald-500/10 border border-emerald-500/30 space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-              <span className="font-semibold text-emerald-300">
+              <span className="font-semibold text-emerald-300 break-words">
                 Mix Ready: {mixedResult.fileName} ({formatBytes(mixedResult.blob.size)} · {formatTime(mixedResult.duration, true)})
               </span>
             </div>
 
             <audio src={mixedResult.url} controls className="w-full" />
 
-            <div className="flex flex-wrap gap-2.5">
+            <div className="flex flex-col sm:flex-row sm:flex-wrap gap-2.5">
               <a
                 href={mixedResult.url}
                 download={mixedResult.fileName}
-                className="inline-flex items-center gap-2 px-4 py-2 rounded-lg text-xs font-semibold bg-amber-400 text-slate-950 hover:bg-amber-300"
+                className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-4 py-2.5 min-h-[42px] rounded-lg text-xs font-semibold bg-amber-400 text-slate-950 hover:bg-amber-300"
               >
-                <Download className="h-4 w-4" />
+                <Download className="h-4 w-4 shrink-0" />
                 Download Mixed Audio (WAV)
               </a>
               <button
@@ -621,9 +621,9 @@ export function AudioMixerPage({ onSendMixToStudio }: AudioMixerPageProps) {
                   });
                   void onSendMixToStudio(file, mixTitle);
                 }}
-                className="inline-flex items-center gap-2 px-4 py-2 rounded-lg text-xs font-medium bg-white/[0.08] hover:bg-white/[0.15] text-white border border-white/[0.1]"
+                className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-4 py-2.5 min-h-[42px] rounded-lg text-xs font-medium bg-white/[0.08] hover:bg-white/[0.15] text-white border border-white/[0.1]"
               >
-                <Film className="h-4 w-4 text-amber-400" />
+                <Film className="h-4 w-4 text-amber-400 shrink-0" />
                 Make MP4 Video in Video Studio
               </button>
             </div>

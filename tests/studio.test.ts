@@ -1,19 +1,23 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  sanitizeHashtags,
   sanitizeMultilineText,
   sanitizeTags,
   sanitizeText,
   validateAudioFile,
   validateExportMp4File,
   validateImageFile,
+  validateSubtitleFile,
   isSafeMediaUrl,
 } from '../src/utils/security.ts';
 import {
   findActiveCaption,
   parseLrcOrTimedLyrics,
   parseSrtContent,
+  parseVttTimestamp,
   serializeToSrt,
+  validateSubtitleFormat,
 } from '../src/utils/srt.ts';
 import {
   computeDeterministicAudioFrame,
@@ -47,20 +51,31 @@ import {
 } from '../src/utils/videoExporter.ts';
 import { canUseStaticBackgroundCache } from '../src/utils/canvasRenderer.ts';
 import {
+  buildYouTubeDescriptionWithHashtags,
   formatGoogleOAuthError,
+  generateYouTubeMetadataSuggestions,
   getRemainingTokenSeconds,
+  hasCaptionsScope,
+  hasScope,
   isTokenExpired,
   parseYouTubeApiError,
   sanitizeYouTubeMetadata,
+  uploadCaptionTrackToYouTube,
+  uploadVideoResumableToYouTube,
   validateGoogleClientId,
+  YOUTUBE_CAPTIONS_SCOPE,
   YOUTUBE_UPLOAD_SCOPE,
 } from '../src/utils/youtubeUploader.ts';
 import {
   addSongToLibraryList,
+  appendYouTubeHistoryItem,
+  clearYouTubeHistory,
   LIBRARY_LIMIT_ERROR_MSG,
+  loadYouTubeHistory,
   removeSongFromLibraryList,
   updateSongInLibraryList,
 } from '../src/utils/libraryStorage.ts';
+import { getUrlPathForPage, resolvePageFromLocation } from '../src/utils/navigation.ts';
 import {
   MAX_LIBRARY_SONGS,
   SONG_CATEGORIES,
@@ -611,4 +626,265 @@ test('videoExporter: handles Blob creation, memory warning for long 1080p, cance
   } finally {
     (globalThis as unknown as { document: unknown }).document = origDoc;
   }
+});
+
+test('security & srt: sanitizes hashtags and validates SRT/VTT subtitle files strictly', () => {
+  assert.deepEqual(
+    sanitizeHashtags('#MusicVideo, musicvideo #Official_Audio <b>Hindi</b> #A@B'),
+    ['#MusicVideo', '#Official_Audio', '#Hindi', '#AB'],
+  );
+
+  assert.equal(validateSubtitleFile({ name: 'lyrics.srt', type: 'application/x-subrip', size: 1024 }).valid, true);
+  assert.equal(validateSubtitleFile({ name: 'lyrics.vtt', type: 'text/vtt', size: 1024 }).valid, true);
+  assert.equal(validateSubtitleFile({ name: 'lyrics.txt', type: 'text/plain', size: 1024 }).valid, false);
+  assert.equal(validateSubtitleFile({ name: 'empty.srt', type: 'text/plain', size: 0 }).valid, false);
+
+  assert.equal(parseVttTimestamp('01:02.500'), 62.5);
+  assert.equal(parseVttTimestamp('01:02:03.250'), 3723.25);
+  assert.equal(parseVttTimestamp('bad'), null);
+
+  const validSrt = '1\n00:00:00,500 --> 00:00:03,000\nLine one';
+  assert.equal(validateSubtitleFormat(validSrt, 'srt').valid, true);
+  assert.equal(validateSubtitleFormat(validSrt, 'srt').cueCount, 1);
+
+  const validVtt = 'WEBVTT\n\n00:00.500 --> 00:03.000\nHello studio';
+  assert.equal(validateSubtitleFormat(validVtt, 'vtt').valid, true);
+  assert.equal(validateSubtitleFormat(validVtt, 'vtt').cueCount, 1);
+
+  // Mismatched headers/formats must fail validation
+  assert.equal(validateSubtitleFormat(validVtt, 'srt').valid, false);
+  assert.equal(validateSubtitleFormat(validSrt, 'vtt').valid, false);
+  assert.equal(validateSubtitleFormat('   ', 'srt').valid, false);
+});
+
+test('youtubeUploader: generates editable metadata suggestions, keeps captions separate, and appends hashtags cleanly', () => {
+  const proj = createNewProject('Mera Bharat');
+  proj.format = 'shorts';
+  proj.textOverlay.title = 'Mera Bharat';
+  proj.textOverlay.artist = 'SAINIWALAA';
+  proj.textOverlay.album = 'Desh Bhakti Vol 1';
+  proj.captions = [
+    { id: 'c1', startTime: 1, endTime: 4, text: 'Vande Mataram' },
+    { id: 'c2', startTime: 5, endTime: 8, text: 'Desh mere' },
+  ];
+
+  const suggested = generateYouTubeMetadataSuggestions({
+    project: proj,
+    categoryId: '10',
+    language: 'hi',
+  });
+  assert.ok(suggested.title.includes('#Shorts'));
+  assert.ok(suggested.description.includes('Lyrics Preview:'));
+  assert.ok(suggested.description.includes('Vande Mataram'));
+  assert.equal(suggested.description.includes('00:00:01,000'), false);
+  assert.ok(suggested.tagsInput.includes('hindi song'));
+  assert.ok(suggested.hashtagsInput.includes('#Shorts'));
+
+  const withHashtags = buildYouTubeDescriptionWithHashtags('Base description #Shorts', ['#Shorts', '#MusicVideo']);
+  assert.ok(withHashtags.endsWith('#MusicVideo'));
+  assert.equal((withHashtags.match(/#Shorts/g) || []).length, 1);
+
+  const sanitized = sanitizeYouTubeMetadata({
+    title: 'Mera Bharat',
+    description: 'Studio video',
+    tagsInput: 'music, bhajan',
+    hashtagsInput: '#MeraBharat #Bhajan',
+    categoryId: '10',
+    defaultLanguage: 'hi',
+    privacyStatus: 'private',
+    madeForKids: false,
+  });
+  assert.equal(sanitized.defaultLanguage, 'hi');
+  assert.deepEqual(sanitized.hashtags, ['#MeraBharat', '#Bhajan']);
+  assert.ok(sanitized.description.includes('#MeraBharat #Bhajan'));
+
+  assert.equal(hasScope(YOUTUBE_UPLOAD_SCOPE, YOUTUBE_UPLOAD_SCOPE), true);
+  assert.equal(hasCaptionsScope(YOUTUBE_UPLOAD_SCOPE), false);
+  assert.equal(hasCaptionsScope(`${YOUTUBE_UPLOAD_SCOPE} ${YOUTUBE_CAPTIONS_SCOPE}`), true);
+});
+
+test('libraryStorage: persists YouTube upload history without storing OAuth tokens', () => {
+  const store = new Map<string, string>();
+  const origStorage = (globalThis as unknown as { localStorage?: Storage }).localStorage;
+  (globalThis as unknown as { localStorage: Storage }).localStorage = {
+    get length() {
+      return store.size;
+    },
+    clear: () => store.clear(),
+    key: (idx: number) => Array.from(store.keys())[idx] ?? null,
+    getItem: (k: string) => store.get(k) ?? null,
+    setItem: (k: string, v: string) => {
+      store.set(k, v);
+    },
+    removeItem: (k: string) => {
+      store.delete(k);
+    },
+  };
+
+  try {
+    clearYouTubeHistory();
+    const dirtyInput = {
+      id: 'yt_1',
+      title: '<b>Track One</b>',
+      videoId: 'abc123XYZ',
+      videoUrl: 'javascript:alert(1)',
+      channelTitle: 'SAINIWALAA Official',
+      channelId: 'UC123',
+      privacyStatus: 'private' as const,
+      categoryId: '10',
+      language: 'hi',
+      madeForKids: false,
+      captionUploaded: true,
+      fileName: 'track.mp4',
+      fileSize: 2048,
+      uploadedAt: '2026-12-15T00:00:00.000Z',
+      accessToken: 'ya29.should_never_persist',
+    };
+
+    const items = appendYouTubeHistoryItem(dirtyInput);
+    assert.equal(items.length, 1);
+    assert.equal(items[0].title, 'Track One');
+    assert.equal(items[0].videoUrl, 'https://youtu.be/abc123XYZ');
+    assert.equal(items[0].channelTitle, 'SAINIWALAA Official');
+    assert.equal(items[0].captionUploaded, true);
+    assert.equal('accessToken' in items[0], false);
+
+    const loaded = loadYouTubeHistory();
+    assert.equal(loaded.length, 1);
+    const rawStored = store.get('sainiwalaa_youtube_history_v1') || '';
+    assert.equal(rawStored.includes('ya29.should_never_persist'), false);
+  } finally {
+    (globalThis as unknown as { localStorage?: Storage }).localStorage = origStorage;
+  }
+});
+
+test('youtubeUploader: handles expired tokens, cancellation, and truthful caption scope checks', async () => {
+  const mp4Blob = new Blob([new Uint8Array([0, 0, 0, 24, 102, 116, 121, 112])], {
+    type: 'video/mp4',
+  });
+  const baseMeta = sanitizeYouTubeMetadata({
+    title: 'Test Upload',
+    description: 'Studio',
+    tagsInput: 'music',
+    categoryId: '10',
+    privacyStatus: 'private',
+  });
+
+  // Expired access token fails immediately with YouTubeApiError(isAuthExpired)
+  await assert.rejects(
+    () =>
+      uploadVideoResumableToYouTube({
+        accessToken: 'ya29.expired',
+        expiresAt: Date.now() - 10_000,
+        videoFile: mp4Blob,
+        metadata: baseMeta,
+        onProgress: () => undefined,
+      }),
+    (err: unknown) =>
+      typeof err === 'object' &&
+      err !== null &&
+      'isAuthExpired' in err &&
+      Boolean((err as { isAuthExpired: boolean }).isAuthExpired),
+  );
+
+  // Pre-aborted upload throws AbortError cleanly
+  const controller = new AbortController();
+  controller.abort();
+  await assert.rejects(
+    () =>
+      uploadVideoResumableToYouTube({
+        accessToken: 'ya29.valid',
+        expiresAt: Date.now() + 600_000,
+        videoFile: mp4Blob,
+        metadata: baseMeta,
+        signal: controller.signal,
+        onProgress: () => undefined,
+      }),
+    (err: unknown) => err instanceof DOMException && err.name === 'AbortError',
+  );
+
+  // Missing captions scope refuses fake success on caption upload helper
+  await assert.rejects(
+    () =>
+      uploadCaptionTrackToYouTube({
+        accessToken: 'ya29.valid',
+        grantedScope: YOUTUBE_UPLOAD_SCOPE,
+        videoId: 'vid123',
+        subtitle: { content: '1\n00:00:00,000 --> 00:00:02,000\nHi', format: 'srt', language: 'en' },
+      }),
+    (err: unknown) =>
+      typeof err === 'object' &&
+      err !== null &&
+      'isPermissionError' in err &&
+      Boolean((err as { isPermissionError: boolean }).isPermissionError),
+  );
+
+  // Video upload succeeds without faking caption upload when youtube.force-ssl is absent
+  const origFetch = globalThis.fetch;
+  const origXhr = (globalThis as unknown as { XMLHttpRequest?: unknown }).XMLHttpRequest;
+
+  globalThis.fetch = (async () =>
+    new Response(null, {
+      status: 200,
+      headers: { Location: 'https://www.googleapis.com/upload/youtube/v3/videos?upload_id=mock' },
+    })) as typeof fetch;
+
+  class MockXhr {
+    upload: { onprogress?: (ev: ProgressEvent) => void } = {};
+    onabort?: () => void;
+    onload?: () => void;
+    onerror?: () => void;
+    ontimeout?: () => void;
+    status = 200;
+    responseText = JSON.stringify({
+      id: 'ytVideo999',
+      snippet: { channelId: 'UC999', channelTitle: 'Test Channel' },
+    });
+    open() {}
+    setRequestHeader() {}
+    abort() {
+      this.onabort?.();
+    }
+    send(body: Blob) {
+      this.upload.onprogress?.({ lengthComputable: true, loaded: body.size } as ProgressEvent);
+      this.onload?.();
+    }
+  }
+  (globalThis as unknown as { XMLHttpRequest: unknown }).XMLHttpRequest = MockXhr;
+
+  try {
+    const res = await uploadVideoResumableToYouTube({
+      accessToken: 'ya29.valid',
+      expiresAt: Date.now() + 600_000,
+      grantedScope: YOUTUBE_UPLOAD_SCOPE,
+      videoFile: mp4Blob,
+      metadata: baseMeta,
+      subtitle: { content: '1\n00:00:00,000 --> 00:00:02,000\nHi', format: 'srt', language: 'en' },
+      onProgress: () => undefined,
+    });
+    assert.equal(res.videoId, 'ytVideo999');
+    assert.equal(res.channelTitle, 'Test Channel');
+    assert.equal(res.captionUploaded, false);
+    assert.equal(res.captionStatus, 'permission-required');
+  } finally {
+    globalThis.fetch = origFetch;
+    (globalThis as unknown as { XMLHttpRequest?: unknown }).XMLHttpRequest = origXhr;
+  }
+});
+
+test('navigation: resolves Privacy Policy and Terms of Service routes cleanly', () => {
+  assert.equal(resolvePageFromLocation('/privacy'), 'privacy');
+  assert.equal(resolvePageFromLocation('/privacy-policy/'), 'privacy');
+  assert.equal(resolvePageFromLocation('/', '#privacy'), 'privacy');
+  assert.equal(resolvePageFromLocation('/', '', '?page=privacy'), 'privacy');
+
+  assert.equal(resolvePageFromLocation('/terms'), 'terms');
+  assert.equal(resolvePageFromLocation('/terms-of-service'), 'terms');
+  assert.equal(resolvePageFromLocation('/', '#terms'), 'terms');
+  assert.equal(resolvePageFromLocation('/', '', '?page=terms'), 'terms');
+
+  assert.equal(resolvePageFromLocation('/'), 'dashboard');
+  assert.equal(getUrlPathForPage('privacy'), '/privacy-policy');
+  assert.equal(getUrlPathForPage('terms'), '/terms-of-service');
+  assert.equal(getUrlPathForPage('studio'), '/');
 });

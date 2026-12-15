@@ -210,22 +210,22 @@ export function PreviewStage({
   ];
 
   return (
-    <div className="p-4 rounded-xl bg-[#0D1322] border border-white/[0.08] space-y-3">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-2 min-w-0 flex-1">
+    <div className="p-3.5 sm:p-4 rounded-xl bg-[#0D1322] border border-white/[0.08] space-y-3">
+      <div className="flex flex-wrap items-center justify-between gap-2.5 sm:gap-3">
+        <div className="flex flex-wrap xs:flex-nowrap items-center gap-2 min-w-0 flex-1 w-full sm:w-auto">
           <input
             type="text"
             value={project.name}
             onChange={(e) => onRenameProject(e.target.value)}
             aria-label="Project name"
-            className="bg-transparent border border-transparent hover:border-white/10 focus:border-amber-500/60 focus:bg-[#070B14] rounded-md px-2 py-1 text-sm font-display font-semibold text-white focus:outline-none min-w-[160px] max-w-[280px] truncate"
+            className="bg-transparent border border-transparent hover:border-white/10 focus:border-amber-500/60 focus:bg-[#070B14] rounded-md px-2 py-1 text-sm font-display font-semibold text-white focus:outline-none min-w-0 w-full xs:w-auto xs:max-w-[240px] truncate"
           />
-          <span className="text-xs font-mono tabular-nums text-slate-400 whitespace-nowrap">
+          <span className="text-xs font-mono tabular-nums text-slate-400 whitespace-nowrap shrink-0">
             {formatTime(timelineTimeSec, true)} / {formatTime(totalDur)}
           </span>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2 shrink-0">
+        <div className="flex flex-wrap items-center gap-2 shrink-0 w-full sm:w-auto">
           <div className="flex items-center p-0.5 rounded-lg bg-[#070B14] border border-white/[0.08]">
             {(
               [
@@ -241,7 +241,7 @@ export function PreviewStage({
                   key={opt.id}
                   type="button"
                   onClick={() => onChangeFormat(opt.id)}
-                  className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium transition-colors whitespace-nowrap ${
+                  className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 sm:py-1 rounded-md text-xs font-medium transition-colors whitespace-nowrap ${
                     active
                       ? 'bg-amber-400 text-slate-950'
                       : 'text-slate-400 hover:text-white'
@@ -260,7 +260,7 @@ export function PreviewStage({
                 key={fpsVal}
                 type="button"
                 onClick={() => onChangeFps(fpsVal)}
-                className={`px-2.5 py-1 rounded-md text-xs font-mono tabular-nums transition-colors whitespace-nowrap ${
+                className={`px-2.5 py-1.5 sm:py-1 rounded-md text-xs font-mono tabular-nums transition-colors whitespace-nowrap ${
                   project.fps === fpsVal
                     ? 'bg-white/15 text-amber-300'
                     : 'text-slate-400 hover:text-white'
@@ -274,13 +274,15 @@ export function PreviewStage({
       </div>
 
       {/* Centered Aspect-Ratio Canvas Stage */}
-      <div className="rounded-lg bg-[#05080F] border border-white/[0.06] p-3 flex items-center justify-center min-h-[260px] sm:min-h-[340px]">
+      <div className="rounded-lg bg-[#05080F] border border-white/[0.06] p-2 sm:p-3 flex items-center justify-center min-h-[200px] sm:min-h-[300px] lg:min-h-[340px]">
         <canvas
           ref={canvasRef}
           style={{
             aspectRatio: `${spec.width} / ${spec.height}`,
-            maxHeight: project.format === 'shorts' ? '440px' : '400px',
+            maxHeight: project.format === 'shorts' ? 'min(52vh, 440px)' : 'min(48vh, 400px)',
             maxWidth: '100%',
+            width: 'auto',
+            height: 'auto',
           }}
           className="rounded-md shadow-2xl border border-white/[0.08] bg-black object-contain"
         />
@@ -288,14 +290,14 @@ export function PreviewStage({
 
       {/* Preview Transport + Sync Status */}
       {(onPlayPause || showVerificationBar) && (
-        <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+        <div className="flex flex-wrap items-center justify-between gap-2.5 sm:gap-3 pt-1">
           {onPlayPause && (
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <button
                 type="button"
                 disabled={!hasAudio}
                 onClick={onPlayPause}
-                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-semibold bg-amber-400 text-slate-950 hover:bg-amber-300 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
+                className="inline-flex items-center gap-1.5 px-4 py-2 min-h-[40px] rounded-lg text-xs font-semibold bg-amber-400 text-slate-950 hover:bg-amber-300 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
               >
                 {isPlaying ? <Pause className="h-3.5 w-3.5" /> : <Play className="h-3.5 w-3.5" />}
                 {isPlaying ? 'Pause Preview' : 'Play Preview'}
@@ -305,7 +307,7 @@ export function PreviewStage({
                   type="button"
                   disabled={!hasAudio}
                   onClick={onStop}
-                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-medium bg-white/[0.05] hover:bg-white/[0.09] text-slate-200 border border-white/[0.08] disabled:opacity-40"
+                  className="inline-flex items-center gap-1.5 px-3 py-2 min-h-[40px] rounded-lg text-xs font-medium bg-white/[0.05] hover:bg-white/[0.09] text-slate-200 border border-white/[0.08] disabled:opacity-40"
                 >
                   <Square className="h-3.5 w-3.5" />
                   Restart
@@ -314,9 +316,9 @@ export function PreviewStage({
             </div>
           )}
 
-          <div className="flex items-center gap-2 text-xs text-slate-300">
-            <CheckCircle2 className={`h-3.5 w-3.5 ${hasAudio ? 'text-emerald-400' : 'text-slate-500'}`} />
-            <span>
+          <div className="flex items-center gap-2 text-xs text-slate-300 min-w-0 max-w-full">
+            <CheckCircle2 className={`h-3.5 w-3.5 shrink-0 ${hasAudio ? 'text-emerald-400' : 'text-slate-500'}`} />
+            <span className="truncate">
               {hasAudio
                 ? `Audio synced (${project.audioMeta?.fileName})`
                 : 'Load a song in Step 1 to test audio playback'}
@@ -327,7 +329,7 @@ export function PreviewStage({
 
       {/* Step 3 Quick-Edit Cards for Each Visual Section */}
       {showVerificationBar && onJumpToEdit && (
-        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2 pt-2 border-t border-white/[0.06]">
+        <div className="grid grid-cols-1 xs:grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2 pt-2 border-t border-white/[0.06]">
           {editShortcuts.map((item) => (
             <div
               key={item.section}
@@ -340,7 +342,7 @@ export function PreviewStage({
               <button
                 type="button"
                 onClick={() => onJumpToEdit(item.section)}
-                className="inline-flex items-center gap-1 px-2 py-1 rounded text-[11px] font-medium text-amber-300 bg-amber-400/10 hover:bg-amber-400/20 shrink-0"
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 min-h-[32px] rounded text-[11px] font-medium text-amber-300 bg-amber-400/10 hover:bg-amber-400/20 shrink-0"
               >
                 <Pencil className="h-2.5 w-2.5" />
                 Edit

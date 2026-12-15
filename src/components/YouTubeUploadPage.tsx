@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
+  Captions,
   CheckCircle2,
   Clock,
   ExternalLink,
@@ -8,11 +9,14 @@ import {
   Image as ImageIcon,
   Loader2,
   LogOut,
+  RefreshCw,
   RotateCcw,
   ShieldCheck,
+  Sparkles,
   Trash2,
   Upload,
   UploadCloud,
+  X,
   XCircle,
 } from 'lucide-react';
 import type {
@@ -22,22 +26,38 @@ import type {
   YouTubeAuthState,
   YouTubeUploadHistoryItem,
 } from '../types/studio';
+import { BrandLogo } from './BrandLogo';
 import {
   appendYouTubeHistoryItem,
   clearYouTubeHistory,
   loadYouTubeHistory,
 } from '../utils/libraryStorage';
-import { formatBytes, validateExportMp4File, validateImageFile } from '../utils/security';
 import {
+  formatBytes,
+  validateExportMp4File,
+  validateImageFile,
+  validateSubtitleFile,
+} from '../utils/security';
+import { serializeToSrt, validateSubtitleFormat } from '../utils/srt';
+import {
+  AUTHORIZED_LOCAL_ORIGIN,
   AUTHORIZED_PRODUCTION_ORIGIN,
   connectYouTubeChannel,
   disconnectYouTubeChannel,
+  generateYouTubeMetadataSuggestions,
   getRemainingTokenSeconds,
+  hasCaptionsScope,
   isTokenExpired,
   sanitizeYouTubeMetadata,
+  uploadCaptionTrackToYouTube,
   uploadVideoResumableToYouTube,
+  YOUTUBE_CAPTIONS_SCOPE,
+  YOUTUBE_CATEGORIES,
+  YOUTUBE_LANGUAGES,
   YOUTUBE_UPLOAD_SCOPE,
   YouTubeApiError,
+  type YouTubeSubtitlePayload,
+  type YouTubeUploadProgressInfo,
   type YouTubeUploadResult,
 } from '../utils/youtubeUploader';
 
@@ -50,15 +70,14 @@ interface YouTubeUploadPageProps {
   onNavigate: (page: PageId) => void;
 }
 
-const YOUTUBE_CATEGORIES = [
-  { id: '10', label: 'Music' },
-  { id: '24', label: 'Entertainment' },
-  { id: '22', label: 'People & Blogs' },
-  { id: '1', label: 'Film & Animation' },
-  { id: '27', label: 'Education' },
-];
-
 type UploadLifecycle = 'idle' | 'uploading' | 'completed' | 'cancelled' | 'error';
+
+interface SelectedSubtitleState {
+  fileName: string;
+  format: 'srt' | 'vtt';
+  content: string;
+  cueCount: number;
+}
 
 export function YouTubeUploadPage({
   project,
@@ -77,18 +96,28 @@ export function YouTubeUploadPage({
     `${project.textOverlay.title || project.name}\nArtist: ${project.textOverlay.artist || 'Independent'}\nCreated with SAINIWALAA Music Video Studio.`,
   );
   const [tagsInput, setTagsInput] = useState('music video, visualizer, sainiwalaa studio');
+  const [hashtagsInput, setHashtagsInput] = useState('#MusicVideo #OfficialAudio #SAINIWALAA');
   const [categoryId, setCategoryId] = useState('10');
+  const [language, setLanguage] = useState('hi');
   const [privacyStatus, setPrivacyStatus] = useState<'private' | 'unlisted' | 'public'>('private');
   const [madeForKids, setMadeForKids] = useState(false);
+  const [suggestionNotice, setSuggestionNotice] = useState<string | null>(null);
+
   const [useExportedVideo, setUseExportedVideo] = useState(Boolean(lastExportedVideo));
   const [localMp4File, setLocalMp4File] = useState<File | null>(null);
   const [thumbnailFile, setThumbnailFile] = useState<File | null>(null);
+  const [subtitleTrack, setSubtitleTrack] = useState<SelectedSubtitleState | null>(null);
+  const [subtitleLanguage, setSubtitleLanguage] = useState('hi');
+  const [subtitleError, setSubtitleError] = useState<string | null>(null);
   const [confirmedRights, setConfirmedRights] = useState(false);
 
   const [connecting, setConnecting] = useState(false);
+  const [grantingCaptions, setGrantingCaptions] = useState(false);
+  const [retryingCaptions, setRetryingCaptions] = useState(false);
   const [lifecycle, setLifecycle] = useState<UploadLifecycle>('idle');
   const [uploadPct, setUploadPct] = useState(0);
   const [uploadStage, setUploadStage] = useState('');
+  const [uploadTelemetry, setUploadTelemetry] = useState<YouTubeUploadProgressInfo | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [sessionNotice, setSessionNotice] = useState<string | null>(null);
   const [uploadResult, setUploadResult] = useState<YouTubeUploadResult | null>(null);
@@ -101,6 +130,7 @@ export function YouTubeUploadPage({
   const resumableUrlRef = useRef<string | null>(null);
   const mp4InputRef = useRef<HTMLInputElement>(null);
   const thumbInputRef = useRef<HTMLInputElement>(null);
+  const subtitleInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     setTitle(
@@ -111,6 +141,7 @@ export function YouTubeUploadPage({
     setDescription(
       `${project.textOverlay.title || project.name}\nArtist: ${project.textOverlay.artist || 'Independent'}\nCreated with SAINIWALAA Music Video Studio.`,
     );
+    setSuggestionNotice(null);
   }, [project.id, project.name, project.textOverlay.title, project.textOverlay.artist]);
 
   useEffect(() => {
@@ -157,6 +188,7 @@ export function YouTubeUploadPage({
   const isConnected = Boolean(
     authState.accessToken && authState.expiresAt && !isTokenExpired(authState.expiresAt, 5_000),
   );
+  const captionsAuthorized = isConnected && hasCaptionsScope(authState.scope);
 
   const activeVideoBlob: Blob | null =
     useExportedVideo && lastExportedVideo ? lastExportedVideo.blob : localMp4File;
@@ -173,23 +205,61 @@ export function YouTubeUploadPage({
 
   const currentOrigin = typeof window !== 'undefined' ? window.location.origin : '';
   const isLocalhostOrigin =
-    currentOrigin.startsWith('http://localhost') || currentOrigin.startsWith('http://127.0.0.1');
+    currentOrigin === AUTHORIZED_LOCAL_ORIGIN ||
+    currentOrigin.startsWith('http://localhost:') ||
+    currentOrigin.startsWith('http://127.0.0.1:');
   const isAuthorizedOrigin =
     currentOrigin === AUTHORIZED_PRODUCTION_ORIGIN || isLocalhostOrigin;
 
   const uploading = lifecycle === 'uploading';
 
-  const handleConnect = async () => {
+  const handleConnect = async (includeCaptionsScope = false) => {
     setErrorMsg(null);
     setSessionNotice(null);
     try {
       setConnecting(true);
-      const next = await connectYouTubeChannel(googleClientId);
+      const next = await connectYouTubeChannel(googleClientId, {
+        prompt: 'select_account consent',
+        includeCaptionsScope,
+      });
       onChangeAuth(next);
+      if (includeCaptionsScope && !hasCaptionsScope(next.scope)) {
+        setSessionNotice(
+          'Connected for video upload, but YouTube Captions permission was not checked on the consent screen.',
+        );
+      }
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Failed to connect YouTube account.');
     } finally {
       setConnecting(false);
+    }
+  };
+
+  const handleGrantCaptionsPermission = async (): Promise<YouTubeAuthState | null> => {
+    setErrorMsg(null);
+    setSubtitleError(null);
+    try {
+      setGrantingCaptions(true);
+      const next = await connectYouTubeChannel(googleClientId, {
+        prompt: 'consent',
+        includeCaptionsScope: true,
+      });
+      onChangeAuth(next);
+      if (!hasCaptionsScope(next.scope)) {
+        setSubtitleError(
+          'Google returned without the youtube.force-ssl captions scope. Check the captions permission box to upload SRT/VTT tracks.',
+        );
+        return null;
+      }
+      setSessionNotice('Captions permission granted for this session.');
+      return next;
+    } catch (err) {
+      setSubtitleError(
+        err instanceof Error ? err.message : 'Failed to authorize YouTube captions permission.',
+      );
+      return null;
+    } finally {
+      setGrantingCaptions(false);
     }
   };
 
@@ -206,6 +276,7 @@ export function YouTubeUploadPage({
       authorizedAt: undefined,
     });
     setLifecycle('idle');
+    setUploadTelemetry(null);
     setErrorMsg(null);
     setSessionNotice('Signed out. OAuth access token revoked and removed from memory.');
   };
@@ -214,10 +285,69 @@ export function YouTubeUploadPage({
     uploadAbortRef.current?.abort();
   };
 
+  const handleSuggestMetadata = () => {
+    const suggested = generateYouTubeMetadataSuggestions({
+      project,
+      currentTitle: title,
+      categoryId,
+      language,
+    });
+    setTitle(suggested.title);
+    setDescription(suggested.description);
+    setTagsInput(suggested.tagsInput);
+    setHashtagsInput(suggested.hashtagsInput);
+    setSuggestionNotice(
+      'Metadata suggestions applied below. Review and edit freely before clicking Upload Video.',
+    );
+  };
+
+  const handleLoadStudioLyricsAsSrt = () => {
+    setSubtitleError(null);
+    if (!project.captions || project.captions.length === 0) {
+      setSubtitleError('No lyric cues found in the current Studio timeline.');
+      return;
+    }
+    const srtContent = serializeToSrt(project.captions);
+    const check = validateSubtitleFormat(srtContent, 'srt');
+    if (!check.valid) {
+      setSubtitleError(check.error || 'Studio lyrics could not be formatted as SRT.');
+      return;
+    }
+    setSubtitleTrack({
+      fileName: `${(project.name || 'studio_lyrics').replace(/[^a-zA-Z0-9_-]+/g, '_')}.srt`,
+      format: 'srt',
+      content: srtContent,
+      cueCount: check.cueCount,
+    });
+  };
+
+  const handleSelectSubtitleFile = async (file: File) => {
+    setSubtitleError(null);
+    const fileCheck = validateSubtitleFile(file);
+    if (!fileCheck.valid) {
+      setSubtitleError(fileCheck.error || 'Invalid subtitle file.');
+      return;
+    }
+    const ext = file.name.toLowerCase().endsWith('.vtt') ? 'vtt' : 'srt';
+    const text = await file.text();
+    const formatCheck = validateSubtitleFormat(text, ext);
+    if (!formatCheck.valid) {
+      setSubtitleError(formatCheck.error || `Invalid ${ext.toUpperCase()} subtitle format.`);
+      return;
+    }
+    setSubtitleTrack({
+      fileName: file.name,
+      format: ext,
+      content: text,
+      cueCount: formatCheck.cueCount,
+    });
+  };
+
   const handleUpload = async () => {
     setErrorMsg(null);
     setSessionNotice(null);
     setUploadResult(null);
+    setUploadTelemetry(null);
 
     if (!isConnected || !authState.accessToken) {
       setErrorMsg('Connect and authorize your YouTube channel first.');
@@ -231,6 +361,10 @@ export function YouTubeUploadPage({
       setErrorMsg('Please confirm ownership/distribution rights and explicit upload permission.');
       return;
     }
+    if (subtitleError) {
+      setErrorMsg('Resolve or clear the invalid subtitle file before uploading.');
+      return;
+    }
 
     const controller = new AbortController();
     uploadAbortRef.current = controller;
@@ -240,10 +374,21 @@ export function YouTubeUploadPage({
         title,
         description,
         tagsInput,
+        hashtagsInput,
         categoryId,
+        defaultLanguage: language || undefined,
         privacyStatus,
         madeForKids,
       });
+
+      const subtitlePayload: YouTubeSubtitlePayload | null = subtitleTrack
+        ? {
+            content: subtitleTrack.content,
+            format: subtitleTrack.format,
+            language: subtitleLanguage || 'en',
+            name: subtitleTrack.fileName.replace(/\.(srt|vtt)$/i, ''),
+          }
+        : null;
 
       setLifecycle('uploading');
       setUploadPct(1);
@@ -252,31 +397,47 @@ export function YouTubeUploadPage({
       const res = await uploadVideoResumableToYouTube({
         accessToken: authState.accessToken,
         expiresAt: authState.expiresAt,
+        grantedScope: authState.scope,
         videoFile: activeVideoBlob,
         metadata,
         thumbnailFile,
+        subtitle: subtitlePayload,
         signal: controller.signal,
         existingUploadUrl: resumableUrlRef.current,
         onSessionCreated: (url) => {
           resumableUrlRef.current = url;
         },
-        onProgress: (pct, stage) => {
+        onProgress: (pct, stage, info) => {
           setUploadPct(pct);
           setUploadStage(stage);
+          if (info) setUploadTelemetry(info);
         },
       });
 
       setLifecycle('completed');
       setUploadResult(res);
       resumableUrlRef.current = null;
+
+      if (res.channelTitle || res.channelId) {
+        onChangeAuth({
+          ...authState,
+          channelTitle: res.channelTitle || authState.channelTitle,
+          channelId: res.channelId ?? authState.channelId,
+        });
+      }
+
       const updatedHistory = appendYouTubeHistoryItem({
         id: `yt_${Date.now()}`,
         title: metadata.title,
         videoId: res.videoId,
         videoUrl: res.videoUrl,
+        channelTitle: res.channelTitle || authState.channelTitle || null,
+        channelId: res.channelId ?? authState.channelId ?? null,
         privacyStatus: metadata.privacyStatus,
         categoryId: metadata.categoryId,
+        language: metadata.defaultLanguage,
         madeForKids: metadata.madeForKids,
+        captionUploaded: res.captionUploaded,
         fileName: activeVideoName,
         fileSize: activeVideoBlob.size,
         uploadedAt: new Date().toISOString(),
@@ -285,7 +446,7 @@ export function YouTubeUploadPage({
     } catch (err) {
       if (err instanceof DOMException && err.name === 'AbortError') {
         setLifecycle('cancelled');
-        setUploadStage('Upload cancelled. You can click Retry Upload to resume or start again.');
+        setUploadStage('Upload cancelled. You can click Retry Upload to resume from the last byte.');
         setErrorMsg('Upload cancelled by user.');
       } else if (err instanceof YouTubeApiError && err.isAuthExpired) {
         onChangeAuth({
@@ -307,20 +468,71 @@ export function YouTubeUploadPage({
     }
   };
 
+  const handleRetrySubtitleOnUploadedVideo = async () => {
+    if (!uploadResult || !subtitleTrack) return;
+    setSubtitleError(null);
+    try {
+      setRetryingCaptions(true);
+      let activeAuth = authState;
+      if (!activeAuth.accessToken || !hasCaptionsScope(activeAuth.scope)) {
+        const granted = await handleGrantCaptionsPermission();
+        if (!granted || !granted.accessToken) return;
+        activeAuth = granted;
+      }
+
+      await uploadCaptionTrackToYouTube({
+        accessToken: activeAuth.accessToken!,
+        grantedScope: activeAuth.scope,
+        videoId: uploadResult.videoId,
+        subtitle: {
+          content: subtitleTrack.content,
+          format: subtitleTrack.format,
+          language: subtitleLanguage || 'en',
+          name: subtitleTrack.fileName.replace(/\.(srt|vtt)$/i, ''),
+        },
+      });
+
+      setUploadResult((prev) =>
+        prev
+          ? {
+              ...prev,
+              captionUploaded: true,
+              captionStatus: 'uploaded',
+              captionWarning: undefined,
+            }
+          : prev,
+      );
+      setSessionNotice('Subtitle track uploaded and confirmed by YouTube.');
+    } catch (err) {
+      setSubtitleError(
+        err instanceof Error ? err.message : 'Failed to upload subtitle track to YouTube.',
+      );
+    } finally {
+      setRetryingCaptions(false);
+    }
+  };
+
   const remainingMinutes = Math.floor(remainingSeconds / 60);
 
   return (
-    <div className="p-5 sm:p-8 max-w-[1160px] mx-auto space-y-6">
+    <div className="p-4 sm:p-8 max-w-[1160px] mx-auto space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-4">
-        <div>
-          <h1 className="font-display text-2xl font-bold text-white">YouTube Direct Upload</h1>
+        <div className="min-w-0">
+          <h1 className="font-display text-[clamp(1.25rem,2.6vw,1.5rem)] font-bold text-white">YouTube Direct Upload</h1>
           <p className="text-sm text-slate-400 mt-1">
             Official Google Identity Services OAuth 2.0 + YouTube Data API v3 resumable uploader (Default: Private).
           </p>
         </div>
-        <div className="text-xs font-mono text-slate-400 text-right">
-          <div>Scope: <span className="text-amber-300">youtube.upload</span> (Minimum)</div>
-          <div>Client: <span className="text-slate-300">SAINIWALAA Music Video Studio Web Client</span></div>
+        <div className="text-xs font-mono text-slate-400 text-left sm:text-right w-full sm:w-auto">
+          <div>
+            Scope:{' '}
+            <span className="text-amber-300">
+              {captionsAuthorized ? 'youtube.upload + captions' : 'youtube.upload (Minimum)'}
+            </span>
+          </div>
+          <div>
+            Client: <span className="text-slate-300">SAINIWALAA Music Video Studio Web Client</span>
+          </div>
         </div>
       </div>
 
@@ -352,49 +564,64 @@ export function YouTubeUploadPage({
         <div className="p-4 rounded-xl bg-amber-500/10 border border-amber-500/30 flex items-start gap-2.5 text-xs text-amber-100">
           <AlertTriangle className="h-4 w-4 text-amber-400 shrink-0 mt-0.5" />
           <span>
-            Current browser origin is <code className="font-mono text-amber-300">{currentOrigin}</code>. Production OAuth is configured for{' '}
-            <code className="font-mono text-amber-300">{AUTHORIZED_PRODUCTION_ORIGIN}</code>. If testing on another preview origin, add it under Authorized JavaScript Origins in Google Cloud Console (Project <code className="font-mono">624065254021</code>).
+            Current browser origin is <code className="font-mono text-amber-300">{currentOrigin}</code>. Authorized JavaScript Origins must include{' '}
+            <code className="font-mono text-amber-300">{AUTHORIZED_PRODUCTION_ORIGIN}</code> (production) and{' '}
+            <code className="font-mono text-amber-300">{AUTHORIZED_LOCAL_ORIGIN}</code> (local dev) in Google Cloud Console (Project <code className="font-mono">624065254021</code>).
           </span>
         </div>
       )}
 
-      {/* Channel Connection Card */}
-      <section className="p-5 rounded-xl bg-[#0D1322] border border-white/[0.08] flex flex-wrap items-center justify-between gap-4">
-        <div className="space-y-1">
-          <div className="flex flex-wrap items-center gap-2">
-            <p className="text-xs text-slate-400">Google OAuth 2.0 Session (In-Memory Only)</p>
-            {isConnected && (
-              <span className="inline-flex items-center gap-1 text-[11px] font-mono text-emerald-300">
-                <Clock className="h-3 w-3" />
-                {remainingMinutes > 0 ? `~${remainingMinutes}m left` : `${remainingSeconds}s left`}
-              </span>
-            )}
+      {/* Multi-User Channel Connection Card */}
+      <section className="p-4 sm:p-5 rounded-xl bg-[#0D1322] border border-white/[0.08] flex flex-wrap items-center justify-between gap-4">
+        <div className="flex items-start sm:items-center gap-3.5 sm:gap-4 min-w-0 flex-1">
+          <BrandLogo variant="login" active={isConnected} showSheen />
+          <div className="space-y-1 min-w-0 flex-1">
+            <div className="flex flex-wrap items-center gap-2">
+              <p className="text-xs text-slate-400">Google OAuth 2.0 Session (In-Memory Only)</p>
+              {isConnected && (
+                <span className="inline-flex items-center gap-1 text-[11px] font-mono text-emerald-300">
+                  <Clock className="h-3 w-3" />
+                  {remainingMinutes > 0 ? `~${remainingMinutes}m left` : `${remainingSeconds}s left`}
+                </span>
+              )}
+            </div>
+            <p className="font-display text-base font-semibold text-white truncate">
+              {isConnected ? authState.channelTitle || 'Authorized YouTube Account' : 'Not Connected'}
+            </p>
+            <p className="text-xs text-slate-400 break-words">
+              Default login requests only <code className="font-mono text-slate-300 break-all">{YOUTUBE_UPLOAD_SCOPE}</code> so every visitor connects their own YouTube account. No tokens are persisted to storage.
+            </p>
           </div>
-          <p className="font-display text-base font-semibold text-white">
-            {isConnected ? authState.channelTitle || 'Authorized YouTube Account' : 'Not Connected'}
-          </p>
-          <p className="text-xs text-slate-400">
-            Requests only <code className="font-mono text-slate-300">{YOUTUBE_UPLOAD_SCOPE}</code>. No tokens are saved to localStorage or IndexedDB, and signing out revokes the session token.
-          </p>
         </div>
 
-        <div className="flex items-center gap-2.5 shrink-0">
+        <div className="flex flex-wrap items-center gap-2.5 shrink-0 w-full sm:w-auto">
           {isConnected ? (
-            <button
-              type="button"
-              disabled={uploading}
-              onClick={handleDisconnect}
-              className="inline-flex items-center gap-2 px-4 py-2 rounded-lg text-xs font-medium bg-white/[0.06] hover:bg-rose-500/15 text-slate-200 hover:text-rose-200 border border-white/[0.08] disabled:opacity-40"
-            >
-              <LogOut className="h-3.5 w-3.5" />
-              Sign Out &amp; Revoke
-            </button>
+            <>
+              <button
+                type="button"
+                disabled={uploading || connecting}
+                onClick={() => void handleConnect(false)}
+                className="flex-1 xs:flex-none inline-flex items-center justify-center gap-1.5 px-3.5 py-2 min-h-[40px] rounded-lg text-xs font-medium bg-white/[0.06] hover:bg-white/[0.12] text-slate-200 border border-white/[0.08] disabled:opacity-40"
+              >
+                <RefreshCw className="h-3.5 w-3.5 text-amber-400 shrink-0" />
+                Switch Account
+              </button>
+              <button
+                type="button"
+                disabled={uploading}
+                onClick={handleDisconnect}
+                className="flex-1 xs:flex-none inline-flex items-center justify-center gap-2 px-4 py-2 min-h-[40px] rounded-lg text-xs font-medium bg-white/[0.06] hover:bg-rose-500/15 text-slate-200 hover:text-rose-200 border border-white/[0.08] disabled:opacity-40"
+              >
+                <LogOut className="h-3.5 w-3.5 shrink-0" />
+                Sign Out &amp; Revoke
+              </button>
+            </>
           ) : (
             <button
               type="button"
               disabled={!googleClientId.trim() || connecting}
-              onClick={() => void handleConnect()}
-              className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg text-xs font-semibold bg-amber-400 text-slate-950 hover:bg-amber-300 disabled:opacity-40 disabled:cursor-not-allowed"
+              onClick={() => void handleConnect(false)}
+              className="w-full xs:w-auto inline-flex items-center justify-center gap-2 px-4 py-2.5 min-h-[42px] rounded-lg text-xs font-semibold bg-amber-400 text-slate-950 hover:bg-amber-300 disabled:opacity-40 disabled:cursor-not-allowed"
             >
               {connecting ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <UploadCloud className="h-3.5 w-3.5" />}
               {connecting ? 'Authorizing...' : 'Connect YouTube Channel'}
@@ -430,33 +657,72 @@ export function YouTubeUploadPage({
       )}
 
       {uploadResult && (
-        <div className="p-5 rounded-xl bg-emerald-500/10 border border-emerald-500/30 space-y-2.5">
-          <div className="flex items-center gap-2 text-emerald-300 font-semibold text-sm">
-            <CheckCircle2 className="h-4 w-4" />
-            Video Uploaded to YouTube ({privacyStatus})
+        <div className="p-5 rounded-xl bg-emerald-500/10 border border-emerald-500/30 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2 text-emerald-300 font-semibold text-sm">
+              <CheckCircle2 className="h-4 w-4" />
+              Video Confirmed on YouTube ({privacyStatus})
+              {uploadResult.channelTitle && (
+                <span className="text-xs font-normal text-emerald-200">
+                  · Channel: {uploadResult.channelTitle}
+                </span>
+              )}
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <a
+                href={uploadResult.videoUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-semibold bg-amber-400 text-slate-950 hover:bg-amber-300"
+              >
+                Open Video on YouTube
+                <ExternalLink className="h-3.5 w-3.5" />
+              </a>
+              <a
+                href={`https://studio.youtube.com/video/${encodeURIComponent(uploadResult.videoId)}/edit`}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-white/[0.08] text-emerald-200 hover:bg-white/[0.14]"
+              >
+                YouTube Studio
+                <ExternalLink className="h-3 w-3" />
+              </a>
+            </div>
           </div>
-          <div className="flex flex-wrap items-center gap-4">
-            <a
-              href={uploadResult.videoUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="inline-flex items-center gap-1.5 text-sm font-mono text-amber-300 hover:underline"
-            >
-              {uploadResult.videoUrl}
-              <ExternalLink className="h-3.5 w-3.5" />
-            </a>
-            <a
-              href={`https://studio.youtube.com/video/${encodeURIComponent(uploadResult.videoId)}/edit`}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="inline-flex items-center gap-1.5 text-xs font-medium text-emerald-200 hover:underline"
-            >
-              Open in YouTube Studio
-              <ExternalLink className="h-3 w-3" />
-            </a>
-          </div>
+
+          <p className="text-xs font-mono text-amber-300 break-all">{uploadResult.videoUrl}</p>
+
           {uploadResult.thumbnailWarning && (
             <p className="text-xs text-amber-200">{uploadResult.thumbnailWarning}</p>
+          )}
+
+          {uploadResult.captionStatus === 'uploaded' && (
+            <p className="text-xs text-emerald-200 flex items-center gap-1.5">
+              <CheckCircle2 className="h-3.5 w-3.5" />
+              Subtitle / caption track confirmed uploaded to YouTube ({subtitleLanguage.toUpperCase()}).
+            </p>
+          )}
+
+          {(uploadResult.captionStatus === 'failed' ||
+            uploadResult.captionStatus === 'permission-required') && (
+            <div className="p-3 rounded-lg bg-amber-500/15 border border-amber-400/40 flex flex-wrap items-center justify-between gap-3 text-xs text-amber-100">
+              <span>{uploadResult.captionWarning}</span>
+              {subtitleTrack && (
+                <button
+                  type="button"
+                  disabled={retryingCaptions || grantingCaptions}
+                  onClick={() => void handleRetrySubtitleOnUploadedVideo()}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-400 text-slate-950 font-semibold shrink-0 disabled:opacity-50"
+                >
+                  {retryingCaptions || grantingCaptions ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <Captions className="h-3.5 w-3.5" />
+                  )}
+                  {captionsAuthorized ? 'Retry Subtitle Upload' : 'Authorize & Upload Subtitles'}
+                </button>
+              )}
+            </div>
           )}
         </div>
       )}
@@ -464,7 +730,32 @@ export function YouTubeUploadPage({
       {/* Upload Form */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
         <div className="lg:col-span-7 p-5 rounded-xl bg-[#0D1322] border border-white/[0.08] space-y-4">
-          <h2 className="font-display text-base font-semibold text-white">Video Metadata</h2>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 className="font-display text-base font-semibold text-white">Video Metadata</h2>
+            <button
+              type="button"
+              disabled={uploading}
+              onClick={handleSuggestMetadata}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-amber-400/15 hover:bg-amber-400/25 text-amber-300 border border-amber-400/30 disabled:opacity-40"
+            >
+              <Sparkles className="h-3.5 w-3.5" />
+              Suggest Metadata
+            </button>
+          </div>
+
+          {suggestionNotice && (
+            <div className="p-2.5 rounded-lg bg-amber-400/10 border border-amber-400/25 text-[11px] text-amber-200 flex items-center justify-between gap-2">
+              <span>{suggestionNotice}</span>
+              <button
+                type="button"
+                aria-label="Dismiss suggestion notice"
+                onClick={() => setSuggestionNotice(null)}
+                className="text-amber-300 hover:text-white"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          )}
 
           <label className="block space-y-1 text-xs">
             <span className="text-slate-400">Video Title (max 100 chars)</span>
@@ -478,7 +769,9 @@ export function YouTubeUploadPage({
           </label>
 
           <label className="block space-y-1 text-xs">
-            <span className="text-slate-400">Description</span>
+            <span className="text-slate-400">
+              Description (kept separate from SRT/VTT caption tracks)
+            </span>
             <textarea
               rows={4}
               maxLength={5000}
@@ -488,17 +781,31 @@ export function YouTubeUploadPage({
             />
           </label>
 
-          <label className="block space-y-1 text-xs">
-            <span className="text-slate-400">Tags (comma-separated)</span>
-            <input
-              type="text"
-              value={tagsInput}
-              onChange={(e) => setTagsInput(e.target.value)}
-              className="w-full px-3 py-2 rounded-lg bg-[#080C17] border border-white/[0.1] text-slate-100 focus:border-amber-400 focus:outline-none"
-            />
-          </label>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <label className="block space-y-1 text-xs">
+              <span className="text-slate-400">Tags / Keywords (comma-separated)</span>
+              <input
+                type="text"
+                value={tagsInput}
+                onChange={(e) => setTagsInput(e.target.value)}
+                placeholder="music video, visualizer, hindi song"
+                className="w-full px-3 py-2 rounded-lg bg-[#080C17] border border-white/[0.1] text-slate-100 focus:border-amber-400 focus:outline-none"
+              />
+            </label>
 
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
+            <label className="block space-y-1 text-xs">
+              <span className="text-slate-400">Hashtags (space or comma separated)</span>
+              <input
+                type="text"
+                value={hashtagsInput}
+                onChange={(e) => setHashtagsInput(e.target.value)}
+                placeholder="#MusicVideo #OfficialAudio #SAINIWALAA"
+                className="w-full px-3 py-2 rounded-lg bg-[#080C17] border border-white/[0.1] text-slate-100 focus:border-amber-400 focus:outline-none"
+              />
+            </label>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
             <label className="space-y-1">
               <span className="text-slate-400 block">Category</span>
               <select
@@ -509,6 +816,24 @@ export function YouTubeUploadPage({
                 {YOUTUBE_CATEGORIES.map((cat) => (
                   <option key={cat.id} value={cat.id}>
                     {cat.label}
+                  </option>
+                ))}
+              </select>
+            </label>
+
+            <label className="space-y-1">
+              <span className="text-slate-400 block">Video Language</span>
+              <select
+                value={language}
+                onChange={(e) => {
+                  setLanguage(e.target.value);
+                  if (e.target.value) setSubtitleLanguage(e.target.value);
+                }}
+                className="w-full px-3 py-2 rounded-lg bg-[#080C17] border border-white/[0.1] text-slate-100"
+              >
+                {YOUTUBE_LANGUAGES.map((lang) => (
+                  <option key={lang.code || 'none'} value={lang.code}>
+                    {lang.label}
                   </option>
                 ))}
               </select>
@@ -530,7 +855,7 @@ export function YouTubeUploadPage({
             </label>
 
             <label className="space-y-1">
-              <span className="text-slate-400 block">Audience (Made for Kids)</span>
+              <span className="text-slate-400 block">Made for Kids</span>
               <select
                 value={madeForKids ? 'yes' : 'no'}
                 onChange={(e) => setMadeForKids(e.target.value === 'yes')}
@@ -545,7 +870,9 @@ export function YouTubeUploadPage({
 
         <div className="lg:col-span-5 p-5 rounded-xl bg-[#0D1322] border border-white/[0.08] space-y-4 flex flex-col justify-between">
           <div className="space-y-4">
-            <h2 className="font-display text-base font-semibold text-white">MP4 &amp; Thumbnail Source</h2>
+            <h2 className="font-display text-base font-semibold text-white">
+              MP4, Thumbnail &amp; Subtitles
+            </h2>
 
             {lastExportedVideo && (
               <button
@@ -600,7 +927,8 @@ export function YouTubeUploadPage({
               )}
             </div>
 
-            <div className="pt-2 border-t border-white/[0.08]">
+            {/* Thumbnail Upload */}
+            <div className="pt-2 border-t border-white/[0.08] space-y-2">
               <input
                 ref={thumbInputRef}
                 type="file"
@@ -619,15 +947,140 @@ export function YouTubeUploadPage({
                   setThumbnailFile(file);
                 }}
               />
-              <button
-                type="button"
-                disabled={uploading}
-                onClick={() => thumbInputRef.current?.click()}
-                className="w-full inline-flex items-center justify-center gap-2 py-2 px-3 rounded-lg text-xs font-medium bg-[#080C17] hover:bg-white/[0.06] text-slate-200 border border-white/[0.08] disabled:opacity-40"
-              >
-                <ImageIcon className="h-3.5 w-3.5 text-amber-400" />
-                {thumbnailFile ? `Thumbnail: ${thumbnailFile.name}` : 'Optional Custom Thumbnail (PNG/JPG)'}
-              </button>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  disabled={uploading}
+                  onClick={() => thumbInputRef.current?.click()}
+                  className="flex-1 inline-flex items-center justify-center gap-2 py-2 px-3 rounded-lg text-xs font-medium bg-[#080C17] hover:bg-white/[0.06] text-slate-200 border border-white/[0.08] disabled:opacity-40 truncate"
+                >
+                  <ImageIcon className="h-3.5 w-3.5 text-amber-400 shrink-0" />
+                  <span className="truncate">
+                    {thumbnailFile ? `Thumbnail: ${thumbnailFile.name}` : 'Optional Custom Thumbnail (PNG/JPG)'}
+                  </span>
+                </button>
+                {thumbnailFile && (
+                  <button
+                    type="button"
+                    disabled={uploading}
+                    aria-label="Remove thumbnail"
+                    onClick={() => setThumbnailFile(null)}
+                    className="p-2 rounded-lg bg-[#080C17] border border-white/[0.08] text-slate-400 hover:text-rose-300"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {/* Subtitles / Captions (SRT / VTT) */}
+            <div className="pt-2 border-t border-white/[0.08] space-y-2">
+              <div className="flex items-center justify-between text-xs">
+                <span className="text-slate-300 font-medium flex items-center gap-1.5">
+                  <Captions className="h-3.5 w-3.5 text-amber-400" />
+                  Subtitles / Captions (SRT / VTT)
+                </span>
+                {project.captions.length > 0 && (
+                  <button
+                    type="button"
+                    disabled={uploading}
+                    onClick={handleLoadStudioLyricsAsSrt}
+                    className="text-[11px] text-amber-300 hover:underline disabled:opacity-40"
+                  >
+                    Use Studio Lyrics ({project.captions.length})
+                  </button>
+                )}
+              </div>
+
+              <input
+                ref={subtitleInputRef}
+                type="file"
+                accept=".srt,.vtt,text/vtt,text/plain,application/x-subrip"
+                className="hidden"
+                onChange={(e) => {
+                  const file = e.target.files?.[0];
+                  e.target.value = '';
+                  if (file) void handleSelectSubtitleFile(file);
+                }}
+              />
+
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  disabled={uploading}
+                  onClick={() => subtitleInputRef.current?.click()}
+                  className="flex-1 inline-flex items-center justify-center gap-2 py-2 px-3 rounded-lg text-xs font-medium bg-[#080C17] hover:bg-white/[0.06] text-slate-200 border border-white/[0.08] disabled:opacity-40 truncate"
+                >
+                  <Captions className="h-3.5 w-3.5 text-amber-400 shrink-0" />
+                  <span className="truncate">
+                    {subtitleTrack
+                      ? `${subtitleTrack.fileName} (${subtitleTrack.cueCount} cues)`
+                      : 'Attach .SRT or .VTT Subtitles'}
+                  </span>
+                </button>
+                {subtitleTrack && (
+                  <button
+                    type="button"
+                    disabled={uploading}
+                    aria-label="Remove subtitle file"
+                    onClick={() => {
+                      setSubtitleTrack(null);
+                      setSubtitleError(null);
+                    }}
+                    className="p-2 rounded-lg bg-[#080C17] border border-white/[0.08] text-slate-400 hover:text-rose-300"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                )}
+              </div>
+
+              {subtitleTrack && (
+                <div className="space-y-2">
+                  <label className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-300">
+                    <span>Subtitle Language</span>
+                    <select
+                      value={subtitleLanguage}
+                      disabled={uploading}
+                      onChange={(e) => setSubtitleLanguage(e.target.value)}
+                      className="w-full xs:w-auto px-2.5 py-1.5 rounded-md bg-[#080C17] border border-white/[0.1] text-slate-100"
+                    >
+                      {YOUTUBE_LANGUAGES.filter((l) => l.code).map((lang) => (
+                        <option key={lang.code} value={lang.code}>
+                          {lang.label}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+
+                  {!captionsAuthorized && (
+                    <div className="p-2.5 rounded-lg bg-amber-500/10 border border-amber-500/30 text-[11px] text-amber-100 space-y-1.5">
+                      <p>
+                        YouTube caption uploads require additional permission (<code className="font-mono text-amber-300">{YOUTUBE_CAPTIONS_SCOPE}</code>). Your video will still upload without it, or authorize captions now:
+                      </p>
+                      <button
+                        type="button"
+                        disabled={!isConnected || grantingCaptions || uploading}
+                        onClick={() => void handleGrantCaptionsPermission()}
+                        className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-amber-400 text-slate-950 font-semibold disabled:opacity-40"
+                      >
+                        {grantingCaptions ? (
+                          <Loader2 className="h-3 w-3 animate-spin" />
+                        ) : (
+                          <Captions className="h-3 w-3" />
+                        )}
+                        Authorize Captions Permission
+                      </button>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {subtitleError && (
+                <p className="text-[11px] text-rose-300 flex items-start gap-1.5">
+                  <AlertTriangle className="h-3.5 w-3.5 shrink-0 mt-0.5" />
+                  <span>{subtitleError}</span>
+                </p>
+              )}
             </div>
 
             <label className="flex items-start gap-2.5 p-3 rounded-lg bg-[#080C17] border border-white/[0.08] text-xs text-slate-300 cursor-pointer">
@@ -646,9 +1099,11 @@ export function YouTubeUploadPage({
           <div className="space-y-3 pt-2">
             {(uploading || lifecycle === 'cancelled') && (
               <div className="space-y-1.5">
-                <div className="flex justify-between text-xs">
+                <div className="flex justify-between gap-2 text-xs">
                   <span className="text-slate-300 truncate">{uploadStage}</span>
-                  <span className="font-mono tabular-nums text-amber-400">{uploadPct}%</span>
+                  <span className="font-mono tabular-nums text-amber-400 shrink-0">
+                    {uploadPct}%
+                  </span>
                 </div>
                 <div className="h-2 rounded-full bg-white/[0.06] overflow-hidden">
                   <div
@@ -658,6 +1113,20 @@ export function YouTubeUploadPage({
                     }`}
                   />
                 </div>
+                {uploadTelemetry && uploadTelemetry.totalBytes ? (
+                  <div className="flex flex-wrap justify-between gap-2 text-[11px] font-mono tabular-nums text-slate-400">
+                    <span>
+                      {formatBytes(uploadTelemetry.bytesUploaded ?? 0)} /{' '}
+                      {formatBytes(uploadTelemetry.totalBytes)}
+                    </span>
+                    <span>
+                      {uploadTelemetry.speedBytesPerSec && uploadTelemetry.speedBytesPerSec > 0
+                        ? `${formatBytes(uploadTelemetry.speedBytesPerSec)}/s`
+                        : 'Connecting...'}
+                      {uploadTelemetry.etaSeconds != null ? ` · ETA ~${uploadTelemetry.etaSeconds}s` : ''}
+                    </span>
+                  </div>
+                ) : null}
               </div>
             )}
 
@@ -674,7 +1143,7 @@ export function YouTubeUploadPage({
               ) : (
                 <button
                   type="button"
-                  disabled={!isConnected || !activeVideoBlob || !confirmedRights}
+                  disabled={!isConnected || !activeVideoBlob || !confirmedRights || Boolean(subtitleError)}
                   onClick={() => void handleUpload()}
                   className="w-full inline-flex items-center justify-center gap-2 py-2.5 px-4 rounded-lg text-xs font-semibold bg-amber-400 text-slate-950 hover:bg-amber-300 disabled:opacity-40 disabled:cursor-not-allowed"
                 >
@@ -724,21 +1193,25 @@ export function YouTubeUploadPage({
                 key={item.id}
                 className="py-3 flex flex-wrap items-center justify-between gap-3 text-xs"
               >
-                <div className="min-w-0">
+                <div className="min-w-0 flex-1">
                   <p className="font-medium text-white truncate">{item.title}</p>
-                  <p className="text-[11px] font-mono text-slate-400 mt-0.5">
-                    {item.fileName} · {formatBytes(item.fileSize)} · {item.privacyStatus} · {item.madeForKids ? 'Made for Kids' : 'General Audience'} · {new Date(item.uploadedAt).toLocaleString()}
+                  <p className="text-[11px] font-mono text-slate-400 mt-0.5 break-words">
+                    {item.channelTitle ? `${item.channelTitle} · ` : ''}
+                    {item.privacyStatus} · {new Date(item.uploadedAt).toLocaleString()} · {item.fileName} ({formatBytes(item.fileSize)})
+                    {item.captionUploaded ? ' · Subtitles uploaded' : ''}
                   </p>
                 </div>
-                <a
-                  href={item.videoUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex items-center gap-1 font-mono text-amber-300 hover:underline shrink-0"
-                >
-                  {item.videoUrl}
-                  <ExternalLink className="h-3.5 w-3.5" />
-                </a>
+                <div className="flex items-center gap-2 shrink-0 w-full xs:w-auto">
+                  <a
+                    href={item.videoUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="w-full xs:w-auto inline-flex items-center justify-center gap-1.5 px-3 py-2 min-h-[36px] rounded-lg text-xs font-semibold bg-amber-400 text-slate-950 hover:bg-amber-300"
+                  >
+                    Open on YouTube
+                    <ExternalLink className="h-3.5 w-3.5" />
+                  </a>
+                </div>
               </div>
             ))}
           </div>

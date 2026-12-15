@@ -133,6 +133,46 @@ export function validateExportMp4File(file: { name: string; type: string; size: 
   return { valid: true };
 }
 
+export function sanitizeHashtags(raw: string, maxHashtags = 15): string[] {
+  if (typeof raw !== 'string') return [];
+  const seen = new Set<string>();
+  const hashtags: string[] = [];
+  for (const token of raw.split(/[\s,]+/)) {
+    const cleaned = sanitizeText(token, 40)
+      .replace(/^#+/, '')
+      .replace(/[^a-zA-Z0-9_\u0900-\u097F]/g, '');
+    if (cleaned) {
+      const key = cleaned.toLowerCase();
+      if (!seen.has(key)) {
+        seen.add(key);
+        hashtags.push(`#${cleaned}`);
+        if (hashtags.length >= maxHashtags) break;
+      }
+    }
+  }
+  return hashtags;
+}
+
+export function validateSubtitleFile(file: { name: string; type: string; size: number }): FileValidationResult {
+  const ext = file.name.toLowerCase().split('.').pop() ?? '';
+  const allowedExt = ['srt', 'vtt'];
+  const mime = file.type.toLowerCase();
+  const allowedMime = ['text/vtt', 'text/plain', 'application/x-subrip', 'text/srt', ''];
+  if (!allowedExt.includes(ext) && (!mime || !allowedMime.includes(mime))) {
+    return { valid: false, error: 'Unsupported subtitle file. Please upload a .srt or .vtt file.' };
+  }
+  if (!allowedExt.includes(ext)) {
+    return { valid: false, error: 'Subtitle file must have a .srt or .vtt extension.' };
+  }
+  if (file.size <= 0) {
+    return { valid: false, error: 'The selected subtitle file is empty.' };
+  }
+  if (file.size > FILE_LIMITS.SRT_MAX_BYTES) {
+    return { valid: false, error: 'Subtitle file exceeds the 2 MB limit.' };
+  }
+  return { valid: true };
+}
+
 export function formatBytes(bytes: number): string {
   if (!Number.isFinite(bytes) || bytes <= 0) return '0 B';
   const units = ['B', 'KB', 'MB', 'GB'];

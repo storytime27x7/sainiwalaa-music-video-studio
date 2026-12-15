@@ -238,10 +238,10 @@ export function MusicLibraryPage({
   };
 
   return (
-    <div className="p-5 sm:p-8 max-w-[1280px] mx-auto space-y-6">
+    <div className="p-4 sm:p-8 max-w-[1280px] mx-auto space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
-          <h1 className="font-display text-2xl font-bold text-white flex items-center gap-2.5">
+          <h1 className="font-display text-[clamp(1.25rem,2.6vw,1.5rem)] font-bold text-white flex items-center gap-2.5">
             <Library className="h-6 w-6 text-amber-400" />
             Music Library
           </h1>
@@ -344,7 +344,7 @@ export function MusicLibraryPage({
               }
               fileInputRef.current?.click();
             }}
-            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg text-xs font-semibold bg-amber-400 text-slate-950 hover:bg-amber-300 disabled:opacity-50"
+            className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-4 py-2.5 min-h-[42px] rounded-lg text-xs font-semibold bg-amber-400 text-slate-950 hover:bg-amber-300 disabled:opacity-50"
           >
             {uploading ? <Loader2 className="h-4 w-4 animate-spin" /> : <Upload className="h-4 w-4" />}
             {uploading ? 'Saving to IndexedDB...' : 'Upload MP3 / WAV to Library'}
@@ -501,7 +501,7 @@ export function MusicLibraryPage({
                   <button
                     type="button"
                     onClick={() => void handlePlayPreview(song)}
-                    className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold border transition-colors ${
+                    className={`inline-flex items-center gap-1.5 px-3 py-2 min-h-[38px] rounded-lg text-xs font-semibold border transition-colors ${
                       isPlayingThis
                         ? 'bg-amber-400 text-slate-950 border-amber-400'
                         : 'bg-white/[0.05] hover:bg-white/[0.1] text-slate-100 border-white/[0.08]'
@@ -514,7 +514,7 @@ export function MusicLibraryPage({
                   <button
                     type="button"
                     onClick={() => void handleSendToStudio(song)}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-amber-400 text-slate-950 hover:bg-amber-300"
+                    className="inline-flex items-center gap-1.5 px-3 py-2 min-h-[38px] rounded-lg text-xs font-semibold bg-amber-400 text-slate-950 hover:bg-amber-300"
                   >
                     <Film className="h-3.5 w-3.5" />
                     Use in Video Studio
@@ -528,7 +528,7 @@ export function MusicLibraryPage({
                       setEditSinger(song.singer);
                       setEditCategory(song.category);
                     }}
-                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs bg-white/[0.05] hover:bg-white/[0.1] text-slate-200 border border-white/[0.08]"
+                    className="inline-flex items-center gap-1 px-2.5 py-2 min-h-[38px] rounded-lg text-xs bg-white/[0.05] hover:bg-white/[0.1] text-slate-200 border border-white/[0.08]"
                   >
                     <Edit3 className="h-3.5 w-3.5" />
                     Edit
@@ -538,26 +538,26 @@ export function MusicLibraryPage({
                     type="button"
                     onClick={() => void handleRemoveFromLibrary(song)}
                     title="Remove from Music Library list (keeps unlinked media in Temporary Storage)"
-                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs bg-white/[0.05] hover:bg-amber-500/15 text-amber-200 border border-white/[0.08]"
+                    className="inline-flex items-center gap-1 px-2.5 py-2 min-h-[38px] rounded-lg text-xs bg-white/[0.05] hover:bg-amber-500/15 text-amber-200 border border-white/[0.08]"
                   >
                     <RotateCcw className="h-3.5 w-3.5" />
                     Remove
                   </button>
 
                   {isConfirmingDelete ? (
-                    <div className="flex items-center gap-1.5 px-2 py-1 rounded-lg bg-rose-500/20 border border-rose-500/40">
+                    <div className="flex flex-wrap items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-rose-500/20 border border-rose-500/40">
                       <span className="text-[11px] text-rose-200">Confirm permanent delete?</span>
                       <button
                         type="button"
                         onClick={() => void handleConfirmDelete(song)}
-                        className="px-2 py-0.5 rounded bg-rose-500 text-white text-[11px] font-semibold"
+                        className="px-2.5 py-1 rounded bg-rose-500 text-white text-[11px] font-semibold"
                       >
                         Yes, Delete
                       </button>
                       <button
                         type="button"
                         onClick={() => setConfirmDeleteId(null)}
-                        className="px-1.5 py-0.5 text-[11px] text-slate-300"
+                        className="px-2 py-1 text-[11px] text-slate-300"
                       >
                         Cancel
                       </button>
@@ -567,7 +567,7 @@ export function MusicLibraryPage({
                       type="button"
                       onClick={() => setConfirmDeleteId(song.id)}
                       title="Permanently delete song and its saved media from IndexedDB"
-                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs text-rose-300 hover:bg-rose-500/10 border border-white/[0.08]"
+                      className="inline-flex items-center gap-1 px-2.5 py-2 min-h-[38px] rounded-lg text-xs text-rose-300 hover:bg-rose-500/10 border border-white/[0.08]"
                     >
                       <Trash2 className="h-3.5 w-3.5" />
                       Delete

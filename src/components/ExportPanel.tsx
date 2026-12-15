@@ -259,7 +259,7 @@ export function ExportPanel({
               {plan.width}×{plan.height}
             </span>
           </div>
-          <div className="grid grid-cols-3 gap-1.5">
+          <div className="grid grid-cols-1 xs:grid-cols-3 gap-1.5">
             {(
               [
                 { id: '480p', label: '480p', sub: `${spec.sdWidth}×${spec.sdHeight}` },
@@ -289,13 +289,13 @@ export function ExportPanel({
 
         {/* 3 Quality Presets: Small Size / Balanced / High Quality */}
         <div className={`${compact ? '' : 'lg:col-span-5'} p-3.5 rounded-xl bg-[#080C17] border border-white/[0.08] space-y-2`}>
-          <div className="flex items-center justify-between">
+          <div className="flex flex-wrap items-center justify-between gap-1.5">
             <span className="text-xs font-medium text-slate-300">Bitrate & Quality Preset</span>
             <span className="text-[11px] font-mono text-slate-400">
               AAC {plan.audioKbps}k · CRF {plan.crfValue}
             </span>
           </div>
-          <div className="grid grid-cols-3 gap-1.5">
+          <div className="grid grid-cols-1 xs:grid-cols-3 gap-1.5">
             {(
               [
                 { id: 'small', label: 'Small Size', sub: 'कम MB · Clean audio' },
@@ -308,7 +308,7 @@ export function ExportPanel({
                 type="button"
                 disabled={isRunning}
                 onClick={() => setQuality(q.id)}
-                className={`py-2 px-2 rounded-lg text-left border transition-colors ${
+                className={`py-2 px-2 rounded-lg text-left border transition-colors min-w-0 ${
                   normalizedQuality === q.id
                     ? 'bg-amber-400 text-slate-950 border-amber-400 font-semibold'
                     : 'bg-[#0D1322] text-slate-300 border-white/[0.08] hover:border-white/20'
@@ -389,13 +389,13 @@ export function ExportPanel({
         <button
           type="button"
           onClick={() => setShowAdvanced((v) => !v)}
-          className="w-full flex items-center justify-between px-4 py-2.5 text-xs font-medium text-slate-300 hover:text-white hover:bg-white/[0.02]"
+          className="w-full flex items-center justify-between gap-2 px-4 py-2.5 text-xs text-left font-medium text-slate-300 hover:text-white hover:bg-white/[0.02]"
         >
-          <span className="flex items-center gap-2">
-            <SlidersHorizontal className="h-3.5 w-3.5 text-amber-400" />
-            Advanced Settings (Aspect Ratio, Low-Memory Preset, RAM Estimate)
+          <span className="flex items-center gap-2 min-w-0">
+            <SlidersHorizontal className="h-3.5 w-3.5 text-amber-400 shrink-0" />
+            <span className="truncate">Advanced Settings (Aspect Ratio, Low-Memory Preset, RAM Estimate)</span>
           </span>
-          {showAdvanced ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
+          {showAdvanced ? <ChevronUp className="h-4 w-4 shrink-0" /> : <ChevronDown className="h-4 w-4 shrink-0" />}
         </button>
 
         {showAdvanced && (
@@ -488,12 +488,12 @@ export function ExportPanel({
 
       {/* Primary Action Bar */}
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           {onBackToPreview && !isRunning && (
             <button
               type="button"
               onClick={onBackToPreview}
-              className="px-4 py-2.5 rounded-lg text-xs font-medium bg-white/[0.05] hover:bg-white/[0.09] text-slate-200 border border-white/[0.08]"
+              className="px-4 py-2.5 min-h-[42px] rounded-lg text-xs font-medium bg-white/[0.05] hover:bg-white/[0.09] text-slate-200 border border-white/[0.08]"
             >
               Back to Preview
             </button>
@@ -502,19 +502,19 @@ export function ExportPanel({
             <button
               type="button"
               onClick={onCloseModal}
-              className="px-4 py-2.5 rounded-lg text-xs font-medium text-slate-300 hover:text-white"
+              className="px-4 py-2.5 min-h-[42px] rounded-lg text-xs font-medium text-slate-300 hover:text-white"
             >
               Close
             </button>
           )}
         </div>
 
-        <div className="flex items-center gap-2.5 ml-auto">
+        <div className="flex items-center gap-2.5 w-full xs:w-auto xs:ml-auto">
           {isRunning ? (
             <button
               type="button"
               onClick={handleCancel}
-              className="inline-flex items-center gap-2 px-5 py-2.5 rounded-lg text-xs font-semibold bg-rose-500/20 text-rose-200 border border-rose-500/40 hover:bg-rose-500/30"
+              className="w-full xs:w-auto inline-flex items-center justify-center gap-2 px-5 py-2.5 min-h-[42px] rounded-lg text-xs font-semibold bg-rose-500/20 text-rose-200 border border-rose-500/40 hover:bg-rose-500/30"
             >
               <XCircle className="h-4 w-4" />
               Cancel Export
@@ -524,7 +524,7 @@ export function ExportPanel({
               type="button"
               disabled={!audioBuffer}
               onClick={() => void handleStartExport()}
-              className="inline-flex items-center gap-2 px-6 py-2.5 rounded-lg text-sm font-semibold bg-amber-400 text-slate-950 hover:bg-amber-300 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
+              className="w-full xs:w-auto inline-flex items-center justify-center gap-2 px-6 py-2.5 min-h-[42px] rounded-lg text-sm font-semibold bg-amber-400 text-slate-950 hover:bg-amber-300 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
             >
               {progress.phase === 'error' || progress.phase === 'cancelled' ? (
                 <>
@@ -657,14 +657,16 @@ export function ExportPanel({
             className="w-full max-h-60 rounded-lg bg-black border border-white/10"
           />
 
-          <div className="flex flex-wrap gap-2.5">
+          <div className="flex flex-col sm:flex-row sm:flex-wrap gap-2.5">
             <button
               type="button"
               onClick={handleDownload}
-              className="flex-1 min-w-[180px] inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg text-xs font-semibold bg-amber-400 text-slate-950 hover:bg-amber-300"
+              className="w-full sm:flex-1 sm:min-w-[180px] inline-flex items-center justify-center gap-2 px-4 py-2.5 min-h-[42px] rounded-lg text-xs font-semibold bg-amber-400 text-slate-950 hover:bg-amber-300"
             >
-              <Download className="h-4 w-4" />
-              {downloadState === 'idle' ? 'Download MP4' : 'Re-download MP4'} ({formatBytes(result.sizeBytes)})
+              <Download className="h-4 w-4 shrink-0" />
+              <span className="truncate">
+                {downloadState === 'idle' ? 'Download MP4' : 'Re-download MP4'} ({formatBytes(result.sizeBytes)})
+              </span>
             </button>
             <button
               type="button"
@@ -672,9 +674,9 @@ export function ExportPanel({
                 onSendToYouTube(result);
                 onCloseModal?.();
               }}
-              className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg text-xs font-medium bg-white/[0.08] hover:bg-white/[0.14] text-white border border-white/[0.1]"
+              className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-4 py-2.5 min-h-[42px] rounded-lg text-xs font-medium bg-white/[0.08] hover:bg-white/[0.14] text-white border border-white/[0.1]"
             >
-              <UploadCloud className="h-4 w-4 text-amber-400" />
+              <UploadCloud className="h-4 w-4 text-amber-400 shrink-0" />
               Send to YouTube Upload
             </button>
           </div>

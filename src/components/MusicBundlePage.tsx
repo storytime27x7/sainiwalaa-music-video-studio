@@ -271,19 +271,19 @@ export function MusicBundlePage({ onSendBundleToStudio }: MusicBundlePageProps) 
   );
 
   return (
-    <div className="p-5 sm:p-8 max-w-[1320px] mx-auto space-y-6">
+    <div className="p-4 sm:p-8 max-w-[1320px] mx-auto space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-4">
-        <div>
-          <h1 className="font-display text-2xl font-bold text-white flex items-center gap-2.5">
-            <Layers className="h-6 w-6 text-amber-400" />
-            10 Songs — Music Bundle Maker
+        <div className="min-w-0">
+          <h1 className="font-display text-[clamp(1.25rem,2.6vw,1.5rem)] font-bold text-white flex items-center gap-2.5">
+            <Layers className="h-6 w-6 text-amber-400 shrink-0" />
+            <span>10 Songs — Music Bundle Maker</span>
           </h1>
           <p className="text-sm text-slate-400 mt-1">
             Combine up to <strong>{MAX_BUNDLE_SONGS} songs</strong> sequentially with Drag & Drop ordering, trimming, Crossfade or Gapless playback, Intro/Outro, and Background Instrumental — without using your 5-song Music Library slots.
           </p>
         </div>
 
-        <div className="flex items-center gap-3 text-xs font-mono tabular-nums">
+        <div className="flex flex-wrap items-center gap-2.5 sm:gap-3 text-xs font-mono tabular-nums w-full sm:w-auto">
           <span className="px-3.5 py-2 rounded-lg bg-[#0D1322] border border-white/[0.08]">
             Bundle Tracks: <strong className="text-amber-300">{tracks.length} / {MAX_BUNDLE_SONGS}</strong>
           </span>
@@ -294,7 +294,7 @@ export function MusicBundlePage({ onSendBundleToStudio }: MusicBundlePageProps) 
       </div>
 
       {/* Bundle Metadata & Cover */}
-      <section className="p-5 rounded-xl bg-[#0D1322] border border-white/[0.08] grid grid-cols-1 lg:grid-cols-12 gap-5">
+      <section className="p-4 sm:p-5 rounded-xl bg-[#0D1322] border border-white/[0.08] grid grid-cols-1 lg:grid-cols-12 gap-5">
         <div className="lg:col-span-8 space-y-3">
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
             <label className="space-y-1">
@@ -334,7 +334,7 @@ export function MusicBundlePage({ onSendBundleToStudio }: MusicBundlePageProps) 
 
           {/* Transition & Optional Intro / Outro / BG Instrumental */}
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 pt-1 text-xs">
-            <label className="space-y-1">
+            <label className="space-y-1 min-w-0 block">
               <span className="text-slate-400 block">
                 Transition ({config.crossfadeSeconds === 0 ? 'Gapless 0s' : `Crossfade ${config.crossfadeSeconds}s`})
               </span>
@@ -349,10 +349,10 @@ export function MusicBundlePage({ onSendBundleToStudio }: MusicBundlePageProps) 
               />
             </label>
 
-            <label className="space-y-1">
+            <div className="space-y-1 min-w-0">
               <span className="text-slate-400 block">Intro Track (Optional)</span>
-              <div className="flex items-center gap-1.5">
-                <label className="flex-1 px-2.5 py-1.5 rounded bg-[#080C17] border border-white/[0.1] text-slate-200 cursor-pointer truncate">
+              <div className="flex items-center gap-1.5 min-w-0">
+                <label className="flex-1 min-w-0 px-2.5 py-2 rounded bg-[#080C17] border border-white/[0.1] text-slate-200 cursor-pointer truncate block">
                   {introFile ? introFile.name : 'Choose Intro'}
                   <input
                     type="file"
@@ -362,17 +362,22 @@ export function MusicBundlePage({ onSendBundleToStudio }: MusicBundlePageProps) 
                   />
                 </label>
                 {introFile && (
-                  <button type="button" onClick={() => setIntroFile(null)} className="text-rose-300 text-[11px]">
+                  <button
+                    type="button"
+                    aria-label="Clear intro track"
+                    onClick={() => setIntroFile(null)}
+                    className="min-h-[34px] min-w-[28px] flex items-center justify-center text-rose-300 text-xs shrink-0"
+                  >
                     ×
                   </button>
                 )}
               </div>
-            </label>
+            </div>
 
-            <label className="space-y-1">
+            <div className="space-y-1 min-w-0">
               <span className="text-slate-400 block">Outro Track (Optional)</span>
-              <div className="flex items-center gap-1.5">
-                <label className="flex-1 px-2.5 py-1.5 rounded bg-[#080C17] border border-white/[0.1] text-slate-200 cursor-pointer truncate">
+              <div className="flex items-center gap-1.5 min-w-0">
+                <label className="flex-1 min-w-0 px-2.5 py-2 rounded bg-[#080C17] border border-white/[0.1] text-slate-200 cursor-pointer truncate block">
                   {outroFile ? outroFile.name : 'Choose Outro'}
                   <input
                     type="file"
@@ -382,17 +387,22 @@ export function MusicBundlePage({ onSendBundleToStudio }: MusicBundlePageProps) 
                   />
                 </label>
                 {outroFile && (
-                  <button type="button" onClick={() => setOutroFile(null)} className="text-rose-300 text-[11px]">
+                  <button
+                    type="button"
+                    aria-label="Clear outro track"
+                    onClick={() => setOutroFile(null)}
+                    className="min-h-[34px] min-w-[28px] flex items-center justify-center text-rose-300 text-xs shrink-0"
+                  >
                     ×
                   </button>
                 )}
               </div>
-            </label>
+            </div>
 
-            <label className="space-y-1">
+            <div className="space-y-1 min-w-0">
               <span className="text-slate-400 block">BG Instrumental ({Math.round(config.bgInstrumentalVolume * 100)}%)</span>
-              <div className="flex items-center gap-1.5">
-                <label className="flex-1 px-2.5 py-1.5 rounded bg-[#080C17] border border-white/[0.1] text-slate-200 cursor-pointer truncate">
+              <div className="flex items-center gap-1.5 min-w-0">
+                <label className="flex-1 min-w-0 px-2.5 py-2 rounded bg-[#080C17] border border-white/[0.1] text-slate-200 cursor-pointer truncate block">
                   {bgInstrumentalFile ? bgInstrumentalFile.name : 'Choose BG Audio'}
                   <input
                     type="file"
@@ -402,7 +412,12 @@ export function MusicBundlePage({ onSendBundleToStudio }: MusicBundlePageProps) 
                   />
                 </label>
                 {bgInstrumentalFile && (
-                  <button type="button" onClick={() => setBgInstrumentalFile(null)} className="text-rose-300 text-[11px]">
+                  <button
+                    type="button"
+                    aria-label="Clear background instrumental"
+                    onClick={() => setBgInstrumentalFile(null)}
+                    className="min-h-[34px] min-w-[28px] flex items-center justify-center text-rose-300 text-xs shrink-0"
+                  >
                     ×
                   </button>
                 )}
@@ -420,7 +435,7 @@ export function MusicBundlePage({ onSendBundleToStudio }: MusicBundlePageProps) 
                   className="studio-range w-full"
                 />
               )}
-            </label>
+            </div>
           </div>
         </div>
 
@@ -633,7 +648,7 @@ export function MusicBundlePage({ onSendBundleToStudio }: MusicBundlePageProps) 
                     <button
                       type="button"
                       onClick={() => void handlePreviewTrack(tr)}
-                      className={`p-1.5 rounded border ${
+                      className={`min-h-[36px] min-w-[36px] flex items-center justify-center p-1.5 rounded border ${
                         isPlaying
                           ? 'bg-amber-400 text-slate-950 border-amber-400'
                           : 'bg-[#0D1322] text-slate-200 border-white/[0.08]'
@@ -646,7 +661,7 @@ export function MusicBundlePage({ onSendBundleToStudio }: MusicBundlePageProps) 
                       type="button"
                       disabled={idx === 0}
                       onClick={() => moveTrack(idx, idx - 1)}
-                      className="p-1.5 rounded bg-[#0D1322] border border-white/[0.08] text-slate-300 disabled:opacity-30"
+                      className="min-h-[36px] min-w-[36px] flex items-center justify-center p-1.5 rounded bg-[#0D1322] border border-white/[0.08] text-slate-300 disabled:opacity-30"
                       title="Move up"
                     >
                       <ArrowUp className="h-3.5 w-3.5" />
@@ -655,7 +670,7 @@ export function MusicBundlePage({ onSendBundleToStudio }: MusicBundlePageProps) 
                       type="button"
                       disabled={idx === tracks.length - 1}
                       onClick={() => moveTrack(idx, idx + 1)}
-                      className="p-1.5 rounded bg-[#0D1322] border border-white/[0.08] text-slate-300 disabled:opacity-30"
+                      className="min-h-[36px] min-w-[36px] flex items-center justify-center p-1.5 rounded bg-[#0D1322] border border-white/[0.08] text-slate-300 disabled:opacity-30"
                       title="Move down"
                     >
                       <ArrowDown className="h-3.5 w-3.5" />
@@ -666,7 +681,7 @@ export function MusicBundlePage({ onSendBundleToStudio }: MusicBundlePageProps) 
                         if (previewId === tr.id) stopPreview();
                         setTracks((prev) => prev.filter((item) => item.id !== tr.id));
                       }}
-                      className="p-1.5 rounded text-rose-300 hover:bg-rose-500/10 border border-white/[0.08]"
+                      className="min-h-[36px] min-w-[36px] flex items-center justify-center p-1.5 rounded text-rose-300 hover:bg-rose-500/10 border border-white/[0.08]"
                       title="Remove from bundle"
                     >
                       <Trash2 className="h-3.5 w-3.5" />
@@ -683,17 +698,17 @@ export function MusicBundlePage({ onSendBundleToStudio }: MusicBundlePageProps) 
             type="button"
             disabled={tracks.length === 0 || processing}
             onClick={() => void handleBuildBundle()}
-            className="inline-flex items-center gap-2 px-5 py-2.5 rounded-lg text-xs font-semibold bg-amber-400 text-slate-950 hover:bg-amber-300 disabled:opacity-40"
+            className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-5 py-2.5 min-h-[42px] rounded-lg text-xs font-semibold bg-amber-400 text-slate-950 hover:bg-amber-300 disabled:opacity-40"
           >
             {processing ? <Loader2 className="h-4 w-4 animate-spin" /> : <Disc className="h-4 w-4" />}
             {processing ? 'Building Combined Bundle...' : `Generate Combined Bundle Audio (${tracks.length} Songs)`}
           </button>
 
           {processing && (
-            <div className="flex-1 min-w-[240px] space-y-1 text-xs">
-              <div className="flex justify-between">
+            <div className="w-full sm:w-auto sm:flex-1 sm:min-w-[240px] min-w-0 space-y-1 text-xs">
+              <div className="flex justify-between gap-2">
                 <span className="text-slate-300 truncate">{progressLabel}</span>
-                <span className="font-mono text-amber-300">{progressPct}%</span>
+                <span className="font-mono text-amber-300 shrink-0">{progressPct}%</span>
               </div>
               <div className="h-2 rounded-full bg-white/[0.06] overflow-hidden">
                 <div style={{ width: `${progressPct}%` }} className="h-full bg-amber-400" />
@@ -704,17 +719,17 @@ export function MusicBundlePage({ onSendBundleToStudio }: MusicBundlePageProps) 
 
         {bundleOutput && (
           <div className="p-4 rounded-xl bg-emerald-500/10 border border-emerald-500/30 space-y-3">
-            <p className="text-xs font-semibold text-emerald-300">
+            <p className="text-xs font-semibold text-emerald-300 break-words">
               Bundle Combined Audio Ready: {bundleOutput.fileName} ({formatBytes(bundleOutput.blob.size)} · {formatTime(bundleOutput.duration, true)})
             </p>
             <audio src={bundleOutput.url} controls className="w-full" />
-            <div className="flex flex-wrap gap-2.5">
+            <div className="flex flex-col sm:flex-row sm:flex-wrap gap-2.5">
               <a
                 href={bundleOutput.url}
                 download={bundleOutput.fileName}
-                className="inline-flex items-center gap-2 px-4 py-2 rounded-lg text-xs font-semibold bg-amber-400 text-slate-950 hover:bg-amber-300"
+                className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-4 py-2.5 min-h-[42px] rounded-lg text-xs font-semibold bg-amber-400 text-slate-950 hover:bg-amber-300"
               >
-                <Download className="h-4 w-4" />
+                <Download className="h-4 w-4 shrink-0" />
                 Download Combined Audio (WAV)
               </a>
               <button
@@ -731,9 +746,9 @@ export function MusicBundlePage({ onSendBundleToStudio }: MusicBundlePageProps) 
                     coverImageFile: coverFile,
                   });
                 }}
-                className="inline-flex items-center gap-2 px-4 py-2 rounded-lg text-xs font-medium bg-white/[0.08] hover:bg-white/[0.15] text-white border border-white/[0.1]"
+                className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-4 py-2.5 min-h-[42px] rounded-lg text-xs font-medium bg-white/[0.08] hover:bg-white/[0.15] text-white border border-white/[0.1]"
               >
-                <Film className="h-4 w-4 text-amber-400" />
+                <Film className="h-4 w-4 text-amber-400 shrink-0" />
                 Create MP4 Video from Bundle
               </button>
             </div>

@@ -73,16 +73,18 @@ export function ProjectsPage({
   };
 
   return (
-    <div className="p-5 sm:p-8 max-w-[1280px] mx-auto space-y-6">
+    <div className="p-4 sm:p-8 max-w-[1280px] mx-auto space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-4">
-        <div>
-          <h1 className="font-display text-2xl font-bold text-white">My Projects</h1>
+        <div className="min-w-0">
+          <h1 className="font-display text-[clamp(1.25rem,2.6vw,1.5rem)] font-bold text-white">
+            My Projects
+          </h1>
           <p className="text-sm text-slate-400 mt-1">
             Projects store your visualizer, lyrics, timeline, and typography locally in your browser.
           </p>
         </div>
 
-        <div className="flex items-center gap-2.5">
+        <div className="flex flex-wrap items-center gap-2.5 w-full sm:w-auto">
           <input
             ref={importRef}
             type="file"
@@ -96,17 +98,17 @@ export function ProjectsPage({
           <button
             type="button"
             onClick={() => importRef.current?.click()}
-            className="inline-flex items-center gap-2 px-3.5 py-2 rounded-lg text-xs font-medium bg-white/[0.05] hover:bg-white/[0.09] text-slate-100 border border-white/[0.08] whitespace-nowrap"
+            className="flex-1 sm:flex-none inline-flex items-center justify-center gap-2 px-3.5 py-2 min-h-[40px] rounded-lg text-xs font-medium bg-white/[0.05] hover:bg-white/[0.09] text-slate-100 border border-white/[0.08] whitespace-nowrap"
           >
-            <Upload className="h-3.5 w-3.5 text-amber-400" />
+            <Upload className="h-3.5 w-3.5 text-amber-400 shrink-0" />
             Import JSON
           </button>
           <button
             type="button"
             onClick={onCreateProject}
-            className="inline-flex items-center gap-2 px-4 py-2 rounded-lg text-xs font-semibold bg-amber-400 text-slate-950 hover:bg-amber-300 whitespace-nowrap"
+            className="flex-1 sm:flex-none inline-flex items-center justify-center gap-2 px-4 py-2 min-h-[40px] rounded-lg text-xs font-semibold bg-amber-400 text-slate-950 hover:bg-amber-300 whitespace-nowrap"
           >
-            <Plus className="h-3.5 w-3.5" />
+            <Plus className="h-3.5 w-3.5 shrink-0" />
             New Project
           </button>
         </div>
@@ -143,54 +145,54 @@ export function ProjectsPage({
                       if (clean) onRenameProject(proj.id, clean);
                       setEditingId(null);
                     }}
-                    className="flex items-center gap-2"
+                    className="flex flex-wrap items-center gap-2"
                   >
                     <input
                       type="text"
                       value={draftName}
                       onChange={(e) => setDraftName(e.target.value)}
                       autoFocus
-                      className="px-2.5 py-1 rounded bg-[#070B14] border border-amber-400 text-sm text-white focus:outline-none"
+                      className="w-full sm:w-auto sm:flex-1 min-w-0 px-2.5 py-1.5 rounded bg-[#070B14] border border-amber-400 text-sm text-white focus:outline-none"
                     />
                     <button
                       type="submit"
-                      className="px-2.5 py-1 rounded text-xs font-semibold bg-amber-400 text-slate-950"
+                      className="px-3 py-1.5 min-h-[36px] rounded text-xs font-semibold bg-amber-400 text-slate-950"
                     >
                       Save
                     </button>
                     <button
                       type="button"
                       onClick={() => setEditingId(null)}
-                      className="px-2 py-1 text-xs text-slate-400"
+                      className="px-2.5 py-1.5 min-h-[36px] text-xs text-slate-400"
                     >
                       Cancel
                     </button>
                   </form>
                 ) : (
-                  <div className="flex items-center gap-2">
+                  <div className="flex items-center gap-2 min-w-0">
                     <h2 className="font-display text-base font-semibold text-white truncate">
                       {proj.name}
                     </h2>
                     {isCurrent && (
-                      <span className="text-xs font-medium text-amber-400 whitespace-nowrap">
+                      <span className="text-xs font-medium text-amber-400 whitespace-nowrap shrink-0">
                         · Active
                       </span>
                     )}
                   </div>
                 )}
 
-                <p className="text-xs text-slate-400 font-mono tabular-nums mt-1">
+                <p className="text-xs text-slate-400 font-mono tabular-nums mt-1 break-words">
                   {spec.width}×{spec.height} · {proj.fps} FPS · {proj.visualizer.type} · {proj.captions.length} captions · Updated {new Date(proj.updatedAt).toLocaleString()}
                 </p>
               </div>
 
-              <div className="flex flex-wrap items-center gap-2 shrink-0">
+              <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
                 <button
                   type="button"
                   onClick={() => onOpenProject(proj.id)}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-amber-400 text-slate-950 hover:bg-amber-300 whitespace-nowrap"
+                  className="inline-flex items-center justify-center gap-1.5 px-3 py-2 min-h-[38px] rounded-lg text-xs font-semibold bg-amber-400 text-slate-950 hover:bg-amber-300 whitespace-nowrap"
                 >
-                  <FolderOpen className="h-3.5 w-3.5" />
+                  <FolderOpen className="h-3.5 w-3.5 shrink-0" />
                   Open in Studio
                 </button>
                 <button
@@ -200,18 +202,18 @@ export function ProjectsPage({
                     setDraftName(proj.name);
                   }}
                   title="Rename project"
-                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium bg-white/[0.05] hover:bg-white/[0.1] text-slate-200 border border-white/[0.08] whitespace-nowrap"
+                  className="inline-flex items-center justify-center gap-1.5 px-2.5 py-2 min-h-[38px] rounded-lg text-xs font-medium bg-white/[0.05] hover:bg-white/[0.1] text-slate-200 border border-white/[0.08] whitespace-nowrap"
                 >
-                  <Edit3 className="h-3.5 w-3.5" />
+                  <Edit3 className="h-3.5 w-3.5 shrink-0" />
                   Rename
                 </button>
                 <button
                   type="button"
                   onClick={() => handleDownloadJson(proj)}
                   title="Export settings as JSON"
-                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium bg-white/[0.05] hover:bg-white/[0.1] text-slate-200 border border-white/[0.08] whitespace-nowrap"
+                  className="inline-flex items-center justify-center gap-1.5 px-2.5 py-2 min-h-[38px] rounded-lg text-xs font-medium bg-white/[0.05] hover:bg-white/[0.1] text-slate-200 border border-white/[0.08] whitespace-nowrap"
                 >
-                  <Download className="h-3.5 w-3.5" />
+                  <Download className="h-3.5 w-3.5 shrink-0" />
                   Export JSON
                 </button>
                 {projects.length > 1 && (
@@ -219,9 +221,9 @@ export function ProjectsPage({
                     type="button"
                     onClick={() => onDeleteProject(proj.id)}
                     title="Delete project"
-                    className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium text-rose-300 hover:bg-rose-500/10 border border-white/[0.08] whitespace-nowrap"
+                    className="inline-flex items-center justify-center gap-1.5 px-2.5 py-2 min-h-[38px] rounded-lg text-xs font-medium text-rose-300 hover:bg-rose-500/10 border border-white/[0.08] whitespace-nowrap"
                   >
-                    <Trash2 className="h-3.5 w-3.5" />
+                    <Trash2 className="h-3.5 w-3.5 shrink-0" />
                     Delete
                   </button>
                 )}
@@ -233,9 +235,9 @@ export function ProjectsPage({
 
       {/* Browser Storage & Recovery Info */}
       <div className="p-4 rounded-xl bg-[#080C17] border border-white/[0.08] flex flex-wrap items-start justify-between gap-4 text-xs text-slate-400">
-        <div className="flex items-start gap-2.5 max-w-2xl">
+        <div className="flex items-start gap-2.5 max-w-2xl min-w-0">
           <Database className="h-4 w-4 text-amber-400 shrink-0 mt-0.5" />
-          <div className="space-y-1">
+          <div className="space-y-1 min-w-0">
             <p className="font-medium text-slate-200">Browser-Local Storage & Limitations</p>
             <p className="leading-relaxed">
               Project settings stay in <code className="text-slate-300">localStorage</code> while large uploaded MP3/WAV audio, logos, and background media are cached in <code className="text-slate-300">IndexedDB</code> on this device so projects can recover after page refresh. Private/incognito sessions or clearing browser site data will erase cached media, and JSON exports store settings only (re-upload audio if moving between devices).
@@ -243,7 +245,7 @@ export function ProjectsPage({
           </div>
         </div>
         {storageInfo && storageInfo.quotaBytes > 0 && (
-          <div className="font-mono tabular-nums text-[11px] text-slate-300 shrink-0">
+          <div className="font-mono tabular-nums text-[11px] text-slate-300 break-words">
             Browser Quota Used: {formatBytes(storageInfo.usageBytes)} / {formatBytes(storageInfo.quotaBytes)}
           </div>
         )}

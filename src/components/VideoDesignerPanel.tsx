@@ -303,23 +303,23 @@ export function VideoDesignerPanel({
   return (
     <div className="rounded-xl bg-[#0D1322] border border-white/[0.08] flex flex-col">
       {/* Quick-Pick Templates Strip */}
-      <div className="px-4 py-3 border-b border-white/[0.08] bg-[#090E1B] rounded-t-xl space-y-2.5">
-        <div className="flex items-center justify-between gap-2">
+      <div className="px-3.5 sm:px-4 py-3 border-b border-white/[0.08] bg-[#090E1B] rounded-t-xl space-y-2.5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
-            <LayoutTemplate className="h-3.5 w-3.5 text-amber-400" />
+            <LayoutTemplate className="h-3.5 w-3.5 text-amber-400 shrink-0" />
             <span className="text-xs font-semibold text-white">Ready-Made Looks</span>
           </div>
           <button
             type="button"
             onClick={() => setShowTemplatesDrawer((v) => !v)}
-            className="text-[11px] font-medium text-amber-400 hover:text-amber-300"
+            className="text-[11px] font-medium text-amber-400 hover:text-amber-300 py-1"
           >
             {showTemplatesDrawer ? 'Hide All Templates' : `Choose Template (${STUDIO_TEMPLATES.length})`}
           </button>
         </div>
 
         {showTemplatesDrawer && (
-          <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 pt-1">
+          <div className="grid grid-cols-1 xs:grid-cols-2 sm:grid-cols-3 gap-2 pt-1">
             {STUDIO_TEMPLATES.map((tpl) => {
               const active = project.activeTemplateId === tpl.id;
               return (
@@ -355,7 +355,7 @@ export function VideoDesignerPanel({
       </div>
 
       {/* A-E Navigation Pills */}
-      <div className="grid grid-cols-5 border-b border-white/[0.08] p-1.5 gap-1 bg-[#090E1B]">
+      <div className="flex sm:grid sm:grid-cols-5 overflow-x-auto border-b border-white/[0.08] p-1.5 gap-1.5 sm:gap-1 bg-[#090E1B]">
         {sections.map((item) => {
           const Icon = item.icon;
           const active = section === item.id;
@@ -364,21 +364,21 @@ export function VideoDesignerPanel({
               key={item.id}
               type="button"
               onClick={() => setSection(item.id)}
-              className={`flex flex-col sm:flex-row items-center justify-center gap-1 py-2 px-1.5 rounded-lg text-[11px] font-medium transition-colors ${
+              className={`shrink-0 sm:shrink flex items-center justify-center gap-1.5 py-2 px-3 sm:px-1.5 min-h-[38px] rounded-lg text-[11px] font-medium transition-colors whitespace-nowrap ${
                 active
                   ? 'bg-amber-400/15 text-amber-300 border border-amber-500/30'
                   : 'text-slate-400 hover:text-white border border-transparent'
               }`}
             >
               <Icon className="h-3.5 w-3.5 shrink-0" />
-              <span className="truncate">{item.code}. {item.label}</span>
+              <span className="sm:truncate">{item.code}. {item.label}</span>
             </button>
           );
         })}
       </div>
 
       {/* Section Body */}
-      <div className="p-4 sm:p-5 space-y-4 overflow-y-auto max-h-[640px]">
+      <div className="p-3.5 sm:p-5 space-y-4 xl:overflow-y-auto xl:max-h-[640px]">
         {mediaError && (
           <div className="px-3 py-2 rounded-lg bg-rose-500/10 border border-rose-500/30 text-xs text-rose-200">
             {mediaError}
@@ -395,7 +395,7 @@ export function VideoDesignerPanel({
               </p>
             </div>
 
-            <div className="grid grid-cols-4 gap-1.5">
+            <div className="grid grid-cols-2 xs:grid-cols-4 gap-1.5">
               {(['image', 'gradient', 'solid', 'video'] as BackgroundMode[]).map((mode) => (
                 <button
                   key={mode}
@@ -406,7 +406,7 @@ export function VideoDesignerPanel({
                       background: { ...p.background, mode },
                     }))
                   }
-                  className={`py-2 px-2 rounded-lg text-xs font-medium capitalize border ${
+                  className={`py-2 px-2 min-h-[38px] rounded-lg text-xs font-medium capitalize border ${
                     project.background.mode === mode
                       ? 'bg-amber-400 text-slate-950 border-amber-400 font-semibold'
                       : 'bg-[#080C17] text-slate-300 border-white/[0.08]'
@@ -537,13 +537,13 @@ export function VideoDesignerPanel({
                 <button
                   type="button"
                   onClick={() => setShowBgAdvanced((v) => !v)}
-                  className="w-full flex items-center justify-between px-3 py-2 text-xs text-slate-300 hover:text-white"
+                  className="w-full flex items-center justify-between gap-2 px-3 py-2.5 text-xs text-left text-slate-300 hover:text-white"
                 >
-                  <span className="flex items-center gap-1.5">
-                    <SlidersHorizontal className="h-3.5 w-3.5 text-amber-400" />
-                    Advanced Settings (Image Fit & Crop)
+                  <span className="flex items-center gap-1.5 min-w-0">
+                    <SlidersHorizontal className="h-3.5 w-3.5 text-amber-400 shrink-0" />
+                    <span className="truncate">Advanced Settings (Image Fit & Crop)</span>
                   </span>
-                  {showBgAdvanced ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
+                  {showBgAdvanced ? <ChevronUp className="h-3.5 w-3.5 shrink-0" /> : <ChevronDown className="h-3.5 w-3.5 shrink-0" />}
                 </button>
                 {showBgAdvanced && (
                   <div className="p-3 pt-1 border-t border-white/[0.06] space-y-2.5">
@@ -657,7 +657,7 @@ export function VideoDesignerPanel({
 
             <div className="space-y-1.5">
               <span className="text-xs text-slate-400 block">Logo Position</span>
-              <div className="grid grid-cols-3 gap-1.5">
+              <div className="grid grid-cols-2 xs:grid-cols-3 gap-1.5">
                 {(
                   [
                     { id: 'top-left', label: 'Top Left' },
@@ -676,7 +676,7 @@ export function VideoDesignerPanel({
                         logo: { ...p.logo, placement: pos.id },
                       }))
                     }
-                    className={`py-2 px-2 rounded-lg text-[11px] font-medium border ${
+                    className={`py-2 px-2 min-h-[36px] rounded-lg text-[11px] font-medium border ${
                       project.logo.placement === pos.id
                         ? 'bg-amber-400 text-slate-950 border-amber-400 font-semibold'
                         : 'bg-[#080C17] text-slate-300 border-white/[0.08]'
@@ -815,13 +815,13 @@ export function VideoDesignerPanel({
               <button
                 type="button"
                 onClick={() => setShowVisAdvanced((v) => !v)}
-                className="w-full flex items-center justify-between px-3 py-2 text-xs text-slate-300 hover:text-white"
+                className="w-full flex items-center justify-between gap-2 px-3 py-2.5 text-xs text-left text-slate-300 hover:text-white"
               >
-                <span className="flex items-center gap-1.5">
-                  <SlidersHorizontal className="h-3.5 w-3.5 text-amber-400" />
-                  Advanced Settings (Sensitivity, Position, Scale)
+                <span className="flex items-center gap-1.5 min-w-0">
+                  <SlidersHorizontal className="h-3.5 w-3.5 text-amber-400 shrink-0" />
+                  <span className="truncate">Advanced Settings (Sensitivity, Position, Scale)</span>
                 </span>
-                {showVisAdvanced ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
+                {showVisAdvanced ? <ChevronUp className="h-3.5 w-3.5 shrink-0" /> : <ChevronDown className="h-3.5 w-3.5 shrink-0" />}
               </button>
               {showVisAdvanced && (
                 <div className="p-3 pt-2 border-t border-white/[0.06] space-y-3">
@@ -993,7 +993,7 @@ export function VideoDesignerPanel({
 
               {srtStatus && <p className="text-xs text-amber-300">{srtStatus}</p>}
 
-              <div className="flex gap-2">
+              <div className="flex flex-wrap xs:flex-nowrap gap-2">
                 <input
                   type="text"
                   value={newLyricText}
@@ -1002,19 +1002,19 @@ export function VideoDesignerPanel({
                     if (e.key === 'Enter') handleAddCaption();
                   }}
                   placeholder={`Type lyric line at ${formatTime(currentTimelineTime, true)}...`}
-                  className="flex-1 px-3 py-2 rounded-lg bg-[#080C17] border border-white/[0.1] text-xs text-slate-100 focus:border-amber-400 focus:outline-none"
+                  className="flex-1 min-w-0 px-3 py-2 rounded-lg bg-[#080C17] border border-white/[0.1] text-xs text-slate-100 focus:border-amber-400 focus:outline-none"
                 />
                 <button
                   type="button"
                   onClick={handleAddCaption}
-                  className="inline-flex items-center gap-1 px-3 py-2 rounded-lg text-xs font-medium bg-white/[0.08] hover:bg-white/[0.14] text-white whitespace-nowrap"
+                  className="w-full xs:w-auto inline-flex items-center justify-center gap-1 px-3 py-2 min-h-[38px] rounded-lg text-xs font-medium bg-white/[0.08] hover:bg-white/[0.14] text-white whitespace-nowrap"
                 >
                   <Plus className="h-3.5 w-3.5 text-amber-400" />
                   Add Line
                 </button>
               </div>
 
-              <div className="space-y-2 max-h-[210px] overflow-y-auto pr-1">
+              <div className="space-y-2 max-h-[240px] overflow-y-auto pr-1">
                 {project.captions.length === 0 ? (
                   <p className="text-xs text-slate-400 py-4 text-center">
                     No lyric lines added yet. Upload an .srt/.lrc file or type a line above.
@@ -1025,7 +1025,7 @@ export function VideoDesignerPanel({
                       key={cue.id}
                       className="p-2.5 rounded-lg bg-[#080C17] border border-white/[0.08] space-y-2"
                     >
-                      <div className="flex items-center justify-between gap-2 text-[11px] font-mono tabular-nums">
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono tabular-nums">
                         <div className="flex items-center gap-1.5">
                           <input
                             type="number"
@@ -1130,13 +1130,13 @@ export function VideoDesignerPanel({
               <button
                 type="button"
                 onClick={() => setShowLyricsAdvanced((v) => !v)}
-                className="w-full flex items-center justify-between px-3 py-2 text-xs text-slate-300 hover:text-white"
+                className="w-full flex items-center justify-between gap-2 px-3 py-2.5 text-xs text-left text-slate-300 hover:text-white"
               >
-                <span className="flex items-center gap-1.5">
-                  <SlidersHorizontal className="h-3.5 w-3.5 text-amber-400" />
-                  Advanced Settings (Album, Subtitle, Font & Animation)
+                <span className="flex items-center gap-1.5 min-w-0">
+                  <SlidersHorizontal className="h-3.5 w-3.5 text-amber-400 shrink-0" />
+                  <span className="truncate">Advanced Settings (Album, Subtitle, Font &amp; Animation)</span>
                 </span>
-                {showLyricsAdvanced ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
+                {showLyricsAdvanced ? <ChevronUp className="h-3.5 w-3.5 shrink-0" /> : <ChevronDown className="h-3.5 w-3.5 shrink-0" />}
               </button>
               {showLyricsAdvanced && (
                 <div className="p-3 pt-2 border-t border-white/[0.06] space-y-3">
@@ -1304,7 +1304,7 @@ export function VideoDesignerPanel({
               </p>
             </div>
 
-            <div className="grid grid-cols-3 gap-2">
+            <div className="grid grid-cols-1 xs:grid-cols-3 gap-2">
               {(
                 [
                   { id: 'minimal', label: 'Minimal', sub: 'Fastest render' },
@@ -1352,13 +1352,13 @@ export function VideoDesignerPanel({
               <button
                 type="button"
                 onClick={() => setShowEffectsAdvanced((v) => !v)}
-                className="w-full flex items-center justify-between px-3 py-2 text-xs text-slate-300 hover:text-white"
+                className="w-full flex items-center justify-between gap-2 px-3 py-2.5 text-xs text-left text-slate-300 hover:text-white"
               >
-                <span className="flex items-center gap-1.5">
-                  <SlidersHorizontal className="h-3.5 w-3.5 text-amber-400" />
-                  Advanced Settings (Individual Motion Effects)
+                <span className="flex items-center gap-1.5 min-w-0">
+                  <SlidersHorizontal className="h-3.5 w-3.5 text-amber-400 shrink-0" />
+                  <span className="truncate">Advanced Settings (Individual Motion Effects)</span>
                 </span>
-                {showEffectsAdvanced ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
+                {showEffectsAdvanced ? <ChevronUp className="h-3.5 w-3.5 shrink-0" /> : <ChevronDown className="h-3.5 w-3.5 shrink-0" />}
               </button>
               {showEffectsAdvanced && (
                 <div className="p-3 pt-2 border-t border-white/[0.06] grid grid-cols-2 gap-2">

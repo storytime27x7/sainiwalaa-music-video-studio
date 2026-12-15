@@ -110,13 +110,53 @@ export function removeSongFromLibraryList(
   };
 }
 
+function sanitizeHistoryItem(raw: YouTubeUploadHistoryItem): YouTubeUploadHistoryItem {
+  const safeVideoId = sanitizeText(raw.videoId, 64).replace(/[^a-zA-Z0-9_-]/g, '');
+  const rawUrl = sanitizeText(raw.videoUrl, 200);
+  let safeVideoUrl = safeVideoId ? `https://youtu.be/${safeVideoId}` : 'https://www.youtube.com';
+  try {
+    const parsed = new URL(rawUrl);
+    if (
+      parsed.protocol === 'https:' &&
+      (parsed.hostname === 'youtu.be' || parsed.hostname.endsWith('.youtube.com') || parsed.hostname === 'youtube.com')
+    ) {
+      safeVideoUrl = parsed.toString();
+    }
+  } catch {
+    // fallback to safe https://youtu.be/<id>
+  }
+
+  return {
+    id: sanitizeText(raw.id, 80) || `yt_${Date.now()}`,
+    title: sanitizeText(raw.title, 120) || 'Untitled Video',
+    videoId: safeVideoId,
+    videoUrl: safeVideoUrl,
+    channelTitle: raw.channelTitle ? sanitizeText(raw.channelTitle, 120) : null,
+    channelId: raw.channelId ? sanitizeText(raw.channelId, 80) : null,
+    privacyStatus:
+      raw.privacyStatus === 'public' || raw.privacyStatus === 'unlisted'
+        ? raw.privacyStatus
+        : 'private',
+    categoryId: /^\d+$/.test(String(raw.categoryId)) ? String(raw.categoryId) : '10',
+    language: raw.language ? sanitizeText(raw.language, 16) : undefined,
+    madeForKids: Boolean(raw.madeForKids),
+    captionUploaded: Boolean(raw.captionUploaded),
+    fileName: sanitizeText(raw.fileName, 160) || 'video.mp4',
+    fileSize: Number.isFinite(raw.fileSize) && raw.fileSize >= 0 ? raw.fileSize : 0,
+    uploadedAt: sanitizeText(raw.uploadedAt, 64) || new Date().toISOString(),
+  };
+}
+
 export function loadYouTubeHistory(): YouTubeUploadHistoryItem[] {
   try {
     if (typeof localStorage === 'undefined') return [];
     const raw = localStorage.getItem(YOUTUBE_HISTORY_KEY);
     if (!raw) return [];
     const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed : [];
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .filter((x) => x && typeof x.videoId === 'string' && typeof x.videoUrl === 'string')
+      .map((x) => sanitizeHistoryItem(x as YouTubeUploadHistoryItem));
   } catch {
     return [];
   }
@@ -125,8 +165,9 @@ export function loadYouTubeHistory(): YouTubeUploadHistoryItem[] {
 export function appendYouTubeHistoryItem(
   item: YouTubeUploadHistoryItem,
 ): YouTubeUploadHistoryItem[] {
+  const safeItem = sanitizeHistoryItem(item);
   const existing = loadYouTubeHistory();
-  const next = [item, ...existing].slice(0, 30);
+  const next = [safeItem, ...existing].slice(0, 30);
   try {
     if (typeof localStorage !== 'undefined') {
       localStorage.setItem(YOUTUBE_HISTORY_KEY, JSON.stringify(next));

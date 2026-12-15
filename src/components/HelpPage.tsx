@@ -2,9 +2,9 @@ import { BookOpen, Cpu, Lock, Youtube } from 'lucide-react';
 
 export function HelpPage() {
   return (
-    <div className="p-5 sm:p-8 max-w-[960px] mx-auto space-y-6">
+    <div className="p-4 sm:p-8 max-w-[960px] mx-auto space-y-6">
       <div>
-        <h1 className="font-display text-2xl font-bold text-white">
+        <h1 className="font-display text-[clamp(1.25rem,2.6vw,1.5rem)] font-bold text-white">
           About SAINIWALAA Music Video Studio
         </h1>
         <p className="text-sm text-slate-400 mt-1">
@@ -40,15 +40,15 @@ export function HelpPage() {
         </section>
       </div>
 
-      <section className="p-5 rounded-xl bg-[#0D1322] border border-white/[0.08] space-y-3">
+      <section className="p-4 sm:p-5 rounded-xl bg-[#0D1322] border border-white/[0.08] space-y-3">
         <div className="flex items-center gap-2 text-amber-400 font-display font-semibold text-base">
-          <Youtube className="h-4 w-4" />
-          YouTube Data API v3 OAuth Setup Instructions
+          <Youtube className="h-4 w-4 shrink-0" />
+          <span>YouTube Data API v3 OAuth Setup Instructions</span>
         </div>
         <ol className="text-xs text-slate-300 space-y-2 list-decimal pl-4 leading-relaxed">
-          <li>Open Google Cloud Project <code className="font-mono text-amber-300">sainiwalaa-music-video-studio</code> (<code className="font-mono">624065254021</code>) and confirm <strong>YouTube Data API v3</strong> is enabled.</li>
-          <li>Configure the OAuth consent screen with the minimum scope <code className="font-mono text-amber-300">https://www.googleapis.com/auth/youtube.upload</code>, and add your uploader Google accounts under <strong>Test users</strong> while in Testing mode.</li>
-          <li>In OAuth 2.0 Client ID <strong>SAINIWALAA Music Video Studio Web Client</strong> (Web application), verify <strong>Authorized JavaScript origins</strong> includes <code className="font-mono text-amber-300">https://sainiwalaa-music-video-studio.web.app</code> (and <code className="font-mono">http://localhost:3000</code> for local dev).</li>
+          <li>Open Google Cloud Project <code className="font-mono text-amber-300 break-words">sainiwalaa-music-video-studio</code> (<code className="font-mono">624065254021</code>) and confirm <strong>YouTube Data API v3</strong> is enabled.</li>
+          <li>Configure the OAuth consent screen with the minimum default scope <code className="font-mono text-amber-300 break-all">https://www.googleapis.com/auth/youtube.upload</code> (optional <code className="font-mono text-amber-300">youtube.force-ssl</code> is requested only when uploading SRT/VTT subtitles), and add your uploader Google accounts under <strong>Test users</strong> while in Testing mode.</li>
+          <li>In OAuth 2.0 Client ID <strong>SAINIWALAA Music Video Studio Web Client</strong> (Web application), verify <strong>Authorized JavaScript origins</strong> includes <code className="font-mono text-amber-300 break-all">https://sainiwalaa-music-video-studio.web.app</code> (and <code className="font-mono break-all">http://localhost:3000</code> for local dev).</li>
           <li>Set only the public <strong>Web Client ID</strong> in <code className="font-mono text-amber-300">VITE_GOOGLE_CLIENT_ID</code> (build/GitHub variable or <code className="font-mono">.env</code>) or paste it on the Settings page. Never place <code className="font-mono">GOOGLE_CLIENT_SECRET</code> in frontend code.</li>
         </ol>
       </section>

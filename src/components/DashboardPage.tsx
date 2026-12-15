@@ -1,6 +1,5 @@
 import {
   ArrowRight,
-  Disc3,
   Film,
   FolderKanban,
   FolderOpen,
@@ -10,6 +9,7 @@ import {
 } from 'lucide-react';
 import { STUDIO_TEMPLATES } from '../data/templates';
 import { FORMAT_SPECS, type PageId, type StudioProject, type VideoTemplate } from '../types/studio';
+import { BrandLogo } from './BrandLogo';
 
 interface DashboardPageProps {
   activeProject: StudioProject;
@@ -76,21 +76,24 @@ export function DashboardPage({
   ];
 
   return (
-    <div className="p-5 sm:p-8 max-w-[1320px] mx-auto space-y-8">
+    <div className="p-4 sm:p-8 max-w-[1320px] mx-auto space-y-6 sm:space-y-8">
       {/* Clean SAINIWALAA Studio Hero */}
-      <section className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch rounded-xl bg-[#0D1322] border border-white/[0.08] overflow-hidden">
-        <div className="lg:col-span-7 p-6 sm:p-8 flex flex-col justify-between gap-6">
-          <div className="space-y-3">
-            <div className="flex items-center gap-2.5 text-amber-400">
-              <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-amber-500/15 border border-amber-500/30">
-                <Disc3 className="h-4 w-4" />
-              </span>
-              <span className="text-xs font-semibold tracking-wide uppercase">
-                SAINIWALAA Music Video Studio
-              </span>
+      <section className="grid grid-cols-1 lg:grid-cols-12 gap-5 lg:gap-6 items-stretch rounded-xl bg-[#0D1322] border border-white/[0.08] overflow-hidden">
+        <div className="lg:col-span-7 p-5 sm:p-8 flex flex-col justify-between gap-5 sm:gap-6">
+          <div className="space-y-4">
+            <div className="flex items-center gap-3.5 sm:gap-4">
+              <BrandLogo variant="hero" active showSheen showFloat />
+              <div className="min-w-0">
+                <p className="text-xs font-semibold tracking-wide uppercase text-amber-400">
+                  SAINIWALAA Music Video Studio
+                </p>
+                <p className="text-xs text-slate-400 mt-0.5">
+                  Official Browser Audio &amp; Video Production Suite
+                </p>
+              </div>
             </div>
 
-            <h1 className="font-display text-2xl sm:text-4xl font-bold tracking-tight text-white text-balance">
+            <h1 className="font-display text-[clamp(1.5rem,3.6vw,2.25rem)] leading-tight font-bold tracking-tight text-white text-balance">
               Create Music Videos Easily in Your Browser
             </h1>
             <p className="text-sm sm:text-base text-slate-300 max-w-xl leading-relaxed">
@@ -98,21 +101,21 @@ export function DashboardPage({
             </p>
           </div>
 
-          <div className="flex flex-wrap items-center gap-3">
+          <div className="flex flex-col xs:flex-row xs:flex-wrap items-stretch xs:items-center gap-2.5 sm:gap-3">
             <button
               type="button"
               onClick={() => onNavigate('studio')}
-              className="inline-flex items-center gap-2 px-5 py-2.5 rounded-lg text-sm font-semibold bg-amber-400 text-slate-950 hover:bg-amber-300 transition-colors whitespace-nowrap"
+              className="inline-flex items-center justify-center gap-2 px-4 sm:px-5 py-2.5 min-h-[44px] rounded-lg text-sm font-semibold bg-amber-400 text-slate-950 hover:bg-amber-300 transition-colors min-w-0 max-w-full"
             >
-              <Film className="h-4 w-4" />
-              Continue: {activeProject.name}
+              <Film className="h-4 w-4 shrink-0" />
+              <span className="truncate">Continue: {activeProject.name}</span>
             </button>
             <button
               type="button"
               onClick={onCreateProject}
-              className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg text-sm font-medium bg-white/[0.05] text-slate-100 hover:bg-white/[0.09] border border-white/[0.08] transition-colors whitespace-nowrap"
+              className="inline-flex items-center justify-center gap-2 px-4 py-2.5 min-h-[44px] rounded-lg text-sm font-medium bg-white/[0.05] text-slate-100 hover:bg-white/[0.09] border border-white/[0.08] transition-colors whitespace-nowrap"
             >
-              <Plus className="h-4 w-4 text-amber-400" />
+              <Plus className="h-4 w-4 text-amber-400 shrink-0" />
               Start Fresh Video
             </button>
           </div>
@@ -140,7 +143,7 @@ export function DashboardPage({
 
       {/* 4 Core Studio Destinations */}
       <section className="space-y-3">
-        <div className="flex items-baseline justify-between gap-2">
+        <div className="flex flex-wrap items-baseline justify-between gap-2">
           <h2 className="font-display text-lg font-semibold text-white">
             What Would You Like to Do?
           </h2>
@@ -199,8 +202,8 @@ export function DashboardPage({
       </section>
 
       {/* Secondary Section: Recent Saved Projects */}
-      <section className="rounded-xl bg-[#0D1322] border border-white/[0.08] p-5 sm:p-6 space-y-4">
-        <div className="flex items-center justify-between gap-4">
+      <section className="rounded-xl bg-[#0D1322] border border-white/[0.08] p-4 sm:p-6 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
             <h2 className="font-display text-base font-semibold text-white">
               Recent Saved Projects
@@ -259,7 +262,7 @@ export function DashboardPage({
 
       {/* Secondary Section: Quick-Start Video Templates */}
       <section className="space-y-4">
-        <div className="flex items-center justify-between gap-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
             <h2 className="font-display text-base font-semibold text-white">
               Ready-Made Video Templates

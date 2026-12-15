@@ -96,11 +96,11 @@ export function StudioWorkflow({
   };
 
   return (
-    <div className="p-4 sm:p-6 max-w-[1440px] mx-auto space-y-5">
+    <div className="p-3.5 sm:p-6 max-w-[1440px] mx-auto space-y-4 sm:space-y-5">
       {/* Guided 4-Step Stepper */}
       <nav
         aria-label="Music video creation steps"
-        className="grid grid-cols-2 lg:grid-cols-4 gap-2.5"
+        className="grid grid-cols-1 xs:grid-cols-2 lg:grid-cols-4 gap-2.5"
       >
         {STEPS.map((s) => {
           const Icon = s.icon;
@@ -115,7 +115,7 @@ export function StudioWorkflow({
               type="button"
               onClick={() => setStep(s.id)}
               aria-current={isActive ? 'step' : undefined}
-              className={`p-3 rounded-xl border text-left transition-colors flex items-center gap-3 ${
+              className={`p-3 min-h-[52px] rounded-xl border text-left transition-colors flex items-center gap-3 ${
                 isActive
                   ? 'bg-amber-400/15 border-amber-400 text-white'
                   : 'bg-[#0D1322] border-white/[0.08] text-slate-300 hover:border-white/20'
@@ -201,11 +201,11 @@ export function StudioWorkflow({
             </div>
           </div>
 
-          <div className="flex items-center justify-between gap-3 pt-1">
+          <div className="flex flex-wrap items-center justify-between gap-2.5 sm:gap-3 pt-1">
             <button
               type="button"
               onClick={() => setStep(1)}
-              className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg text-xs font-medium bg-white/[0.05] hover:bg-white/[0.09] text-slate-200 border border-white/[0.08]"
+              className="flex-1 xs:flex-none inline-flex items-center justify-center gap-2 px-4 py-2.5 min-h-[42px] rounded-lg text-xs font-medium bg-white/[0.05] hover:bg-white/[0.09] text-slate-200 border border-white/[0.08]"
             >
               <ArrowLeft className="h-3.5 w-3.5" />
               Back: Add Song
@@ -213,7 +213,7 @@ export function StudioWorkflow({
             <button
               type="button"
               onClick={() => setStep(3)}
-              className="inline-flex items-center gap-2 px-5 py-2.5 rounded-lg text-xs font-semibold bg-amber-400 text-slate-950 hover:bg-amber-300 transition-colors"
+              className="flex-1 xs:flex-none inline-flex items-center justify-center gap-2 px-5 py-2.5 min-h-[42px] rounded-lg text-xs font-semibold bg-amber-400 text-slate-950 hover:bg-amber-300 transition-colors"
             >
               Next: Preview Video
               <ArrowRight className="h-3.5 w-3.5" />
@@ -275,11 +275,11 @@ export function StudioWorkflow({
             }
           />
 
-          <div className="flex items-center justify-between gap-3 pt-1">
+          <div className="flex flex-wrap items-center justify-between gap-2.5 sm:gap-3 pt-1">
             <button
               type="button"
               onClick={() => setStep(2)}
-              className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg text-xs font-medium bg-white/[0.05] hover:bg-white/[0.09] text-slate-200 border border-white/[0.08]"
+              className="flex-1 xs:flex-none inline-flex items-center justify-center gap-2 px-4 py-2.5 min-h-[42px] rounded-lg text-xs font-medium bg-white/[0.05] hover:bg-white/[0.09] text-slate-200 border border-white/[0.08]"
             >
               <ArrowLeft className="h-3.5 w-3.5" />
               Back: Video Design
@@ -287,7 +287,7 @@ export function StudioWorkflow({
             <button
               type="button"
               onClick={() => setStep(4)}
-              className="inline-flex items-center gap-2 px-5 py-2.5 rounded-lg text-xs font-semibold bg-amber-400 text-slate-950 hover:bg-amber-300 transition-colors"
+              className="flex-1 xs:flex-none inline-flex items-center justify-center gap-2 px-5 py-2.5 min-h-[42px] rounded-lg text-xs font-semibold bg-amber-400 text-slate-950 hover:bg-amber-300 transition-colors"
             >
               Next: Export MP4
               <ArrowRight className="h-3.5 w-3.5" />
@@ -298,7 +298,7 @@ export function StudioWorkflow({
 
       {/* STEP 4 — EXPORT MP4 */}
       {step === 4 && (
-        <div className="p-5 sm:p-6 rounded-xl bg-[#0D1322] border border-white/[0.08] space-y-5">
+        <div className="p-4 sm:p-6 rounded-xl bg-[#0D1322] border border-white/[0.08] space-y-5">
           <div>
             <h2 className="font-display text-base font-semibold text-white">
               Step 4 — Export MP4 Video

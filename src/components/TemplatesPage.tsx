@@ -93,16 +93,16 @@ export function TemplatesPage({ activeTemplateId, onApplyTemplate }: TemplatesPa
   }, [previewTemplate]);
 
   return (
-    <div className="p-5 sm:p-8 max-w-[1360px] mx-auto space-y-6">
+    <div className="p-4 sm:p-8 max-w-[1360px] mx-auto space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-4">
-        <div>
-          <h1 className="font-display text-2xl font-bold text-white">Video Templates</h1>
+        <div className="min-w-0">
+          <h1 className="font-display text-[clamp(1.25rem,2.6vw,1.5rem)] font-bold text-white">Video Templates</h1>
           <p className="text-sm text-slate-400 mt-1">
             Choose between clean Static artwork templates or Audio-Reactive Animated templates.
           </p>
         </div>
 
-        <div className="flex items-center p-1 rounded-lg bg-[#0D1322] border border-white/[0.08]">
+        <div className="flex flex-wrap sm:inline-flex items-center p-1 gap-1 rounded-lg bg-[#0D1322] border border-white/[0.08] w-full sm:w-auto">
           {(
             [
               { id: 'ALL', label: 'All Templates' },
@@ -114,7 +114,7 @@ export function TemplatesPage({ activeTemplateId, onApplyTemplate }: TemplatesPa
               key={tab.id}
               type="button"
               onClick={() => setFilter(tab.id)}
-              className={`px-3.5 py-1.5 rounded-md text-xs font-medium transition-colors whitespace-nowrap ${
+              className={`flex-1 sm:flex-none px-3 sm:px-3.5 py-2 sm:py-1.5 rounded-md text-xs font-medium transition-colors whitespace-nowrap ${
                 filter === tab.id
                   ? 'bg-amber-400 text-slate-950 font-semibold'
                   : 'text-slate-300 hover:text-white'
@@ -189,27 +189,28 @@ export function TemplatesPage({ activeTemplateId, onApplyTemplate }: TemplatesPa
 
       {/* Live Canvas Template Preview Modal */}
       {previewTemplate && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm">
-          <div className="w-full max-w-3xl rounded-xl bg-[#0D1322] border border-white/[0.1] overflow-hidden shadow-2xl">
-            <div className="flex items-center justify-between px-5 py-3.5 border-b border-white/[0.08]">
-              <div>
-                <p className="text-[11px] font-medium text-amber-400">
+        <div className="fixed inset-0 z-50 flex items-start sm:items-center justify-center p-2.5 sm:p-4 bg-black/80 backdrop-blur-sm overflow-y-auto">
+          <div className="w-full max-w-3xl max-h-[92dvh] flex flex-col rounded-xl bg-[#0D1322] border border-white/[0.1] overflow-hidden shadow-2xl my-auto">
+            <div className="flex items-center justify-between gap-2 px-4 sm:px-5 py-3.5 border-b border-white/[0.08] shrink-0">
+              <div className="min-w-0">
+                <p className="text-[11px] font-medium text-amber-400 truncate">
                   {previewTemplate.category === 'STATIC' ? 'Static Video' : 'Animated Video'} · Live Canvas Preview
                 </p>
-                <h3 className="font-display text-base font-semibold text-white">
+                <h3 className="font-display text-base font-semibold text-white truncate">
                   {previewTemplate.name}
                 </h3>
               </div>
               <button
                 type="button"
+                aria-label="Close template preview"
                 onClick={() => setPreviewTemplate(null)}
-                className="p-1.5 rounded-lg text-slate-400 hover:text-white"
+                className="min-h-[36px] min-w-[36px] flex items-center justify-center p-1.5 rounded-lg text-slate-400 hover:text-white shrink-0"
               >
                 <X className="h-4 w-4" />
               </button>
             </div>
 
-            <div className="p-4 bg-[#05080F]">
+            <div className="p-3 sm:p-4 bg-[#05080F] overflow-y-auto overscroll-contain">
               <canvas
                 ref={previewCanvasRef}
                 width={960}
@@ -218,15 +219,15 @@ export function TemplatesPage({ activeTemplateId, onApplyTemplate }: TemplatesPa
               />
             </div>
 
-            <div className="flex items-center justify-between px-5 py-3.5 border-t border-white/[0.08]">
-              <p className="text-xs text-slate-400">{previewTemplate.description}</p>
+            <div className="flex flex-wrap items-center justify-between gap-3 px-4 sm:px-5 py-3.5 border-t border-white/[0.08] shrink-0">
+              <p className="text-xs text-slate-400 flex-1 min-w-[200px]">{previewTemplate.description}</p>
               <button
                 type="button"
                 onClick={() => {
                   onApplyTemplate(previewTemplate);
                   setPreviewTemplate(null);
                 }}
-                className="px-4 py-2 rounded-lg text-xs font-semibold bg-amber-400 text-slate-950 hover:bg-amber-300 whitespace-nowrap shrink-0"
+                className="w-full sm:w-auto px-4 py-2.5 min-h-[40px] rounded-lg text-xs font-semibold bg-amber-400 text-slate-950 hover:bg-amber-300 whitespace-nowrap shrink-0"
               >
                 Apply to Studio
               </button>

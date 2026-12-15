@@ -80,12 +80,12 @@ export function StorageManagerPage({
   };
 
   return (
-    <div className="p-5 sm:p-8 max-w-[1200px] mx-auto space-y-6">
+    <div className="p-4 sm:p-8 max-w-[1200px] mx-auto space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-4">
-        <div>
-          <h1 className="font-display text-2xl font-bold text-white flex items-center gap-2.5">
-            <HardDrive className="h-6 w-6 text-amber-400" />
-            Storage Manager & Cleanup
+        <div className="min-w-0">
+          <h1 className="font-display text-[clamp(1.25rem,2.6vw,1.5rem)] font-bold text-white flex items-center gap-2.5">
+            <HardDrive className="h-5 w-5 sm:h-6 sm:w-6 text-amber-400 shrink-0" />
+            <span>Storage Manager &amp; Cleanup</span>
           </h1>
           <p className="text-sm text-slate-400 mt-1">
             Inspect browser IndexedDB usage across Music Library, Video Projects, Audio Mixer, Exported Videos, and Temporary files.
@@ -95,9 +95,9 @@ export function StorageManagerPage({
         <button
           type="button"
           onClick={() => void refresh()}
-          className="inline-flex items-center gap-2 px-3.5 py-2 rounded-lg text-xs font-medium bg-white/[0.05] hover:bg-white/[0.09] text-slate-100 border border-white/[0.08]"
+          className="inline-flex items-center justify-center gap-2 px-3.5 py-2 min-h-[40px] rounded-lg text-xs font-medium bg-white/[0.05] hover:bg-white/[0.09] text-slate-100 border border-white/[0.08] w-full xs:w-auto"
         >
-          <RefreshCw className="h-3.5 w-3.5 text-amber-400" />
+          <RefreshCw className="h-3.5 w-3.5 text-amber-400 shrink-0" />
           Refresh Stats
         </button>
       </div>
@@ -160,13 +160,13 @@ export function StorageManagerPage({
         ].map((card) => (
           <div
             key={card.label}
-            className="p-5 rounded-xl bg-[#0D1322] border border-white/[0.08] space-y-1.5"
+            className="p-4 sm:p-5 rounded-xl bg-[#0D1322] border border-white/[0.08] space-y-1.5 min-w-0"
           >
             <p className="text-xs text-slate-400">{card.label}</p>
-            <p className="font-display text-2xl font-bold text-white tabular-nums">
+            <p className="font-display text-xl sm:text-2xl font-bold text-white tabular-nums break-words">
               {formatBytes(card.bytes)}
             </p>
-            <p className="text-[11px] font-mono text-slate-400">{card.meta}</p>
+            <p className="text-[11px] font-mono text-slate-400 break-words">{card.meta}</p>
           </div>
         ))}
       </div>
@@ -174,7 +174,7 @@ export function StorageManagerPage({
       {/* Confirmation Banner */}
       {confirmAction && (
         <div className="p-4 rounded-xl bg-rose-500/15 border border-rose-500/40 flex flex-wrap items-center justify-between gap-3 text-xs">
-          <span className="text-rose-100">
+          <span className="text-rose-100 leading-relaxed">
             Confirm permanent cleanup for{' '}
             <strong>
               {confirmAction === 'temp'
@@ -187,18 +187,18 @@ export function StorageManagerPage({
             </strong>
             ? Saved projects and Music Library songs will remain untouched.
           </span>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
             <button
               type="button"
               onClick={() => void handleConfirmCleanup()}
-              className="px-3.5 py-1.5 rounded-lg bg-rose-500 text-white font-semibold"
+              className="flex-1 sm:flex-none px-3.5 py-2 min-h-[38px] rounded-lg bg-rose-500 text-white font-semibold"
             >
               Confirm Cleanup
             </button>
             <button
               type="button"
               onClick={() => setConfirmAction(null)}
-              className="px-3 py-1.5 rounded-lg bg-white/[0.08] text-slate-200"
+              className="flex-1 sm:flex-none px-3 py-2 min-h-[38px] rounded-lg bg-white/[0.08] text-slate-200"
             >
               Cancel
             </button>
@@ -305,13 +305,13 @@ export function StorageManagerPage({
                 key={item.key}
                 className="py-3 flex flex-wrap items-center justify-between gap-3 text-xs"
               >
-                <div className="min-w-0">
+                <div className="min-w-0 flex-1">
                   <p className="font-medium text-white truncate">{item.fileName}</p>
-                  <p className="text-[11px] font-mono text-slate-400">
+                  <p className="text-[11px] font-mono text-slate-400 break-words">
                     {formatBytes(item.sizeBytes)} · Exported {new Date(item.updatedAt).toLocaleString()}
                   </p>
                 </div>
-                <div className="flex items-center gap-2">
+                <div className="flex items-center gap-2 shrink-0">
                   <button
                     type="button"
                     onClick={() => {
@@ -322,9 +322,9 @@ export function StorageManagerPage({
                       a.click();
                       setTimeout(() => URL.revokeObjectURL(url), 1500);
                     }}
-                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded bg-amber-400 text-slate-950 font-semibold"
+                    className="inline-flex items-center gap-1.5 px-3 py-2 min-h-[38px] rounded-lg bg-amber-400 text-slate-950 font-semibold"
                   >
-                    <Download className="h-3.5 w-3.5" />
+                    <Download className="h-3.5 w-3.5 shrink-0" />
                     Download
                   </button>
                   <button
@@ -332,7 +332,7 @@ export function StorageManagerPage({
                     onClick={() => {
                       void deleteCategorizedMedia(item.key).then(refresh);
                     }}
-                    className="p-1.5 rounded text-rose-300 hover:bg-rose-500/10 border border-white/[0.08]"
+                    className="p-2 min-h-[38px] min-w-[38px] inline-flex items-center justify-center rounded-lg text-rose-300 hover:bg-rose-500/10 border border-white/[0.08]"
                     aria-label={`Delete ${item.fileName}`}
                   >
                     <Trash2 className="h-3.5 w-3.5" />

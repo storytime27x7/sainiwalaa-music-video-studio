@@ -145,10 +145,11 @@ export function AudioEditorPanel({
     ctx.stroke();
   }, [audioMeta, currentAbsoluteTime]);
 
-  const handleWaveformClick = (e: React.MouseEvent<HTMLCanvasElement>) => {
+  const seekWaveformFromClientX = (canvas: HTMLCanvasElement, clientX: number) => {
     if (!audioMeta || audioMeta.duration <= 0) return;
-    const rect = e.currentTarget.getBoundingClientRect();
-    const ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+    const rect = canvas.getBoundingClientRect();
+    if (rect.width <= 0) return;
+    const ratio = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
     const targetSec = ratio * audioMeta.duration;
     const clamped = Math.max(audioMeta.trimStart, Math.min(audioMeta.trimEnd, targetSec));
     onSeek(clamped);
@@ -158,10 +159,10 @@ export function AudioEditorPanel({
   const relCurrent = audioMeta ? Math.max(0, currentAbsoluteTime - audioMeta.trimStart) : 0;
 
   return (
-    <div className="p-5 sm:p-6 rounded-xl bg-[#0D1322] border border-white/[0.08] space-y-5">
+    <div className="p-4 sm:p-6 rounded-xl bg-[#0D1322] border border-white/[0.08] space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="space-y-1 min-w-0">
-          <div className="flex items-center gap-2.5">
+          <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
             <Music2 className="h-4 w-4 text-amber-400 shrink-0" />
             <h2 className="font-display text-base font-semibold text-white">
               Step 1 — Add Your Song
@@ -231,7 +232,7 @@ export function AudioEditorPanel({
           onKeyDown={(e) => {
             if (e.key === 'Enter' || e.key === ' ') fileInputRef.current?.click();
           }}
-          className={`rounded-xl border border-dashed p-10 text-center cursor-pointer transition-colors space-y-2 ${
+          className={`rounded-xl border border-dashed p-6 sm:p-10 text-center cursor-pointer transition-colors space-y-2 ${
             dragActive
               ? 'border-amber-400 bg-amber-500/10'
               : 'border-white/15 bg-[#080C17] hover:border-amber-500/40'
@@ -249,7 +250,7 @@ export function AudioEditorPanel({
       ) : (
         <div className="space-y-4">
           {/* Clear Audio File Summary */}
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 p-3.5 rounded-xl bg-[#080C17] border border-white/[0.08] text-xs">
+          <div className="grid grid-cols-1 xs:grid-cols-2 sm:grid-cols-4 gap-3 p-3.5 rounded-xl bg-[#080C17] border border-white/[0.08] text-xs">
             <div className="min-w-0">
               <span className="text-slate-400 block">File Name</span>
               <span className="font-medium text-white truncate block mt-0.5" title={audioMeta.fileName}>
@@ -281,22 +282,30 @@ export function AudioEditorPanel({
           <div className="rounded-xl bg-[#070B14] border border-white/[0.08] p-3 space-y-1.5">
             <canvas
               ref={waveformCanvasRef}
-              onClick={handleWaveformClick}
-              className="w-full h-24 cursor-crosshair block"
+              onPointerDown={(e) => {
+                e.currentTarget.setPointerCapture(e.pointerId);
+                seekWaveformFromClientX(e.currentTarget, e.clientX);
+              }}
+              onPointerMove={(e) => {
+                if (e.buttons === 1 || e.pointerType === 'touch') {
+                  seekWaveformFromClientX(e.currentTarget, e.clientX);
+                }
+              }}
+              className="w-full h-24 cursor-crosshair block touch-none"
               aria-label="Audio waveform visualizer and scrub bar"
             />
             <p className="text-[11px] text-slate-400">
-              Click anywhere on the waveform to jump to that moment.
+              Tap or drag anywhere on the waveform to jump to that moment.
             </p>
           </div>
 
           {/* Transport + Volume + Timecode */}
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <button
                 type="button"
                 onClick={onPlayPause}
-                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-semibold bg-amber-400 text-slate-950 hover:bg-amber-300 transition-colors whitespace-nowrap"
+                className="inline-flex items-center gap-1.5 px-4 py-2 min-h-[40px] rounded-lg text-xs font-semibold bg-amber-400 text-slate-950 hover:bg-amber-300 transition-colors whitespace-nowrap"
               >
                 {isPlaying ? <Pause className="h-3.5 w-3.5" /> : <Play className="h-3.5 w-3.5" />}
                 {isPlaying ? 'Pause' : 'Play'}
@@ -304,7 +313,7 @@ export function AudioEditorPanel({
               <button
                 type="button"
                 onClick={onStop}
-                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-medium bg-white/[0.05] hover:bg-white/[0.09] text-slate-200 border border-white/[0.08] whitespace-nowrap"
+                className="inline-flex items-center gap-1.5 px-3 py-2 min-h-[40px] rounded-lg text-xs font-medium bg-white/[0.05] hover:bg-white/[0.09] text-slate-200 border border-white/[0.08] whitespace-nowrap"
               >
                 <Square className="h-3.5 w-3.5" />
                 Stop
@@ -312,7 +321,7 @@ export function AudioEditorPanel({
               <button
                 type="button"
                 onClick={onPreviewTrim}
-                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-medium bg-white/[0.05] hover:bg-white/[0.09] text-amber-300 border border-white/[0.08] whitespace-nowrap"
+                className="inline-flex items-center gap-1.5 px-3 py-2 min-h-[40px] rounded-lg text-xs font-medium bg-white/[0.05] hover:bg-white/[0.09] text-amber-300 border border-white/[0.08] whitespace-nowrap"
               >
                 <Scissors className="h-3.5 w-3.5" />
                 Preview Selection
