@@ -26,7 +26,6 @@ import type {
   YouTubeAuthState,
   YouTubeUploadHistoryItem,
 } from '../types/studio';
-import { BrandLogo } from './BrandLogo';
 import {
   appendYouTubeHistoryItem,
   clearYouTubeHistory,
@@ -573,11 +572,16 @@ export function YouTubeUploadPage({
 
       {/* Multi-User Channel Connection Card */}
       <section className="p-4 sm:p-5 rounded-xl bg-[#0D1322] border border-white/[0.08] flex flex-wrap items-center justify-between gap-4">
-        <div className="group/brand flex items-start sm:items-center gap-3.5 sm:gap-4 min-w-0 flex-1">
-          <BrandLogo variant="login" active={isConnected} />
+        <div className="flex items-start sm:items-center gap-3.5 sm:gap-4 min-w-0 flex-1">
+          <span
+            aria-hidden="true"
+            className="h-11 w-11 rounded-xl bg-amber-400/12 border border-amber-400/30 flex items-center justify-center shrink-0"
+          >
+            <UploadCloud className={`h-5 w-5 ${isConnected ? 'text-emerald-400' : 'text-amber-400'}`} />
+          </span>
           <div className="space-y-1 min-w-0 flex-1">
             <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
-              <span className="sainiwalaa-brand-text font-display text-xs font-bold tracking-wider uppercase">
+              <span className="font-display text-xs font-bold tracking-wider uppercase text-white">
                 SAINIWALAA
               </span>
               <span className="text-[11px] font-medium text-amber-400/90">

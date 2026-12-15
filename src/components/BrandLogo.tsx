@@ -59,9 +59,7 @@ export function BrandLogo({
       )}
 
       <span
-        className={`relative z-[2] block w-full h-full rounded-[22%] overflow-hidden ${
-          showFloat ? 'sainiwalaa-logo-float-3d' : ''
-        } ${showSheen ? 'sainiwalaa-logo-sheen' : ''}`}
+        className={`sainiwalaa-logo-frame ${showSheen ? 'sainiwalaa-logo-sheen' : ''}`}
       >
         {!imgFailed ? (
           <picture className="block w-full h-full">
@@ -74,7 +72,9 @@ export function BrandLogo({
               decoding="async"
               referrerPolicy="no-referrer"
               onError={() => setImgFailed(true)}
-              className="w-full h-full object-contain block"
+              className={`w-full h-full object-contain block ${
+                showFloat ? 'sainiwalaa-logo-img' : ''
+              }`}
             />
           </picture>
         ) : (

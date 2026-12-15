@@ -13,7 +13,6 @@ import {
   X,
 } from 'lucide-react';
 import { MAX_LIBRARY_SONGS, type PageId } from '../types/studio';
-import { BrandLogo } from './BrandLogo';
 
 interface SidebarProps {
   activePage: PageId;
@@ -57,14 +56,11 @@ export function Sidebar({
             onNavigate('dashboard');
             onCloseMobile();
           }}
-          className="group/brand flex items-center gap-3 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500 rounded-md min-w-0"
+          className="group/brand flex items-center gap-2.5 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500 rounded-md min-w-0"
         >
-          <BrandLogo
-            variant="sidebar"
-            active={activePage === 'dashboard'}
-          />
+          <span aria-hidden="true" className="w-1 h-7 rounded-full bg-amber-400 shrink-0" />
           <span className="min-w-0">
-            <span className="sainiwalaa-brand-text block font-display text-sm font-bold tracking-wide whitespace-nowrap">
+            <span className="block font-display text-sm font-bold tracking-wider text-white group-hover/brand:text-amber-300 transition-colors whitespace-nowrap">
               SAINIWALAA
             </span>
             <span className="block text-[11px] font-medium text-amber-400/90 whitespace-nowrap">

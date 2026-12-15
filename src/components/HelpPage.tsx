@@ -1,30 +1,26 @@
 import { BookOpen, Cpu, Database, Lock, ShieldCheck, Youtube } from 'lucide-react';
-import { BrandLogo } from './BrandLogo';
 
 export function HelpPage() {
   return (
     <div className="p-4 sm:p-8 max-w-[960px] mx-auto space-y-6">
-      <div className="group/brand flex items-start sm:items-center gap-3.5 min-w-0">
-        <BrandLogo variant="sidebar" />
-        <div className="min-w-0">
-          <p className="flex flex-wrap items-baseline gap-x-1.5 text-xs tracking-wider uppercase">
-            <span className="sainiwalaa-brand-text font-display font-bold">
-              SAINIWALAA
-            </span>
-            <span className="font-semibold text-amber-400">
-              Music Video Studio
-            </span>
-          </p>
-          <h1 className="font-display text-[clamp(1.375rem,3.2vw,1.875rem)] font-bold text-white mt-0.5">
-            About &amp; Help Guide
-          </h1>
-          <p className="text-xs sm:text-sm text-slate-300 mt-1 leading-relaxed">
-            No studio-owned backend servers or databases are used for core media processing. Certain optional third-party services are used as described below.
-          </p>
-          <p className="text-xs text-slate-400 mt-1 font-mono break-words">
-            Updated: December 15, 2026 · App URL: https://sainiwalaa-music-video-studio.web.app
-          </p>
-        </div>
+      <div className="min-w-0">
+        <p className="flex flex-wrap items-baseline gap-x-1.5 text-xs tracking-wider uppercase">
+          <span className="font-display font-bold text-white">
+            SAINIWALAA
+          </span>
+          <span className="font-semibold text-amber-400">
+            Music Video Studio
+          </span>
+        </p>
+        <h1 className="font-display text-[clamp(1.375rem,3.2vw,1.875rem)] font-bold text-white mt-0.5">
+          About &amp; Help Guide
+        </h1>
+        <p className="text-xs sm:text-sm text-slate-300 mt-1 leading-relaxed">
+          No studio-owned backend servers or databases are used for core media processing. Certain optional third-party services are used as described below.
+        </p>
+        <p className="text-xs text-slate-400 mt-1 font-mono break-words">
+          Updated: December 15, 2026 · App URL: https://sainiwalaa-music-video-studio.web.app
+        </p>
       </div>
 
       <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
@@ -113,16 +109,11 @@ export function HelpPage() {
             <strong>Google Identity Services &amp; YouTube Data API v3</strong>: optional services triggered only when you click to connect your Google/YouTube account and perform direct resumable uploads, metadata updates, optional thumbnails, or optional caption uploads.
           </li>
         </ul>
-        <div className="pt-2 flex flex-wrap items-center gap-3 text-xs border-t border-white/[0.06]">
+        <div className="pt-2 flex flex-wrap items-center gap-2 text-xs text-slate-400 border-t border-white/[0.06]">
           <ShieldCheck className="h-3.5 w-3.5 text-amber-400 shrink-0" />
-          <span className="text-slate-400">Legal documents:</span>
-          <a href="/privacy-policy" className="text-amber-300 underline hover:text-amber-200">
-            Privacy Policy
-          </a>
-          <span className="text-slate-600">·</span>
-          <a href="/terms-of-service" className="text-amber-300 underline hover:text-amber-200">
-            Terms of Service
-          </a>
+          <span>
+            Privacy Policy and Terms of Service are available in the footer below.
+          </span>
         </div>
       </section>
     </div>

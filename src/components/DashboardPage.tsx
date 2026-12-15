@@ -81,7 +81,7 @@ export function DashboardPage({
       <section className="grid grid-cols-1 lg:grid-cols-12 gap-5 lg:gap-6 items-stretch rounded-xl bg-[#0D1322] border border-white/[0.08] overflow-hidden">
         <div className="lg:col-span-7 p-5 sm:p-8 flex flex-col justify-between gap-5">
           <div className="space-y-4">
-            <div className="group/brand flex items-center gap-5 sm:gap-6 pl-2 py-2">
+            <div className="group/brand flex items-center gap-5 sm:gap-7 pl-3 py-3">
               <BrandLogo variant="hero" active />
               <div className="min-w-0">
                 <span className="sainiwalaa-brand-text block font-display text-xl sm:text-2xl font-bold tracking-wider uppercase leading-tight">

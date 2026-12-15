@@ -1,6 +1,5 @@
 import { ArrowLeft, Database, FileText, Globe, Lock, ShieldCheck, Youtube } from 'lucide-react';
 import type { PageId } from '../types/studio';
-import { BrandLogo } from './BrandLogo';
 
 interface PrivacyPolicyPageProps {
   onNavigate: (page: PageId) => void;
@@ -10,24 +9,21 @@ export function PrivacyPolicyPage({ onNavigate }: PrivacyPolicyPageProps) {
   return (
     <div className="p-4 sm:p-8 max-w-[960px] mx-auto space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-4">
-        <div className="group/brand flex items-start sm:items-center gap-3.5 min-w-0">
-          <BrandLogo variant="sidebar" />
-          <div className="min-w-0">
-            <p className="flex flex-wrap items-baseline gap-x-1.5 text-xs tracking-wider uppercase">
-              <span className="sainiwalaa-brand-text font-display font-bold">
-                SAINIWALAA
-              </span>
-              <span className="font-semibold text-amber-400">
-                Music Video Studio
-              </span>
-            </p>
-            <h1 className="font-display text-[clamp(1.375rem,3.2vw,1.875rem)] font-bold text-white mt-0.5">
-              Privacy Policy
-            </h1>
-            <p className="text-xs text-slate-400 mt-1 font-mono break-words">
-              Effective Date: December 15, 2026 · App URL: https://sainiwalaa-music-video-studio.web.app
-            </p>
-          </div>
+        <div className="min-w-0">
+          <p className="flex flex-wrap items-baseline gap-x-1.5 text-xs tracking-wider uppercase">
+            <span className="font-display font-bold text-white">
+              SAINIWALAA
+            </span>
+            <span className="font-semibold text-amber-400">
+              Music Video Studio
+            </span>
+          </p>
+          <h1 className="font-display text-[clamp(1.375rem,3.2vw,1.875rem)] font-bold text-white mt-0.5">
+            Privacy Policy
+          </h1>
+          <p className="text-xs text-slate-400 mt-1 font-mono break-words">
+            Effective Date: December 15, 2026 · App URL: https://sainiwalaa-music-video-studio.web.app
+          </p>
         </div>
 
         <button

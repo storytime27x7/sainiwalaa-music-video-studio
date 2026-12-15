@@ -1,6 +1,5 @@
 import { Download, Menu, Plus, Save } from 'lucide-react';
 import { FORMAT_SPECS, type PageId, type StudioProject } from '../types/studio';
-import { BrandLogo } from './BrandLogo';
 
 interface TopBarProps {
   activePage: PageId;
@@ -33,7 +32,6 @@ export function TopBar({
   activePage,
   activeProject,
   onOpenMobileNav,
-  onGoDashboard,
   onSaveProject,
   onNewProject,
   onOpenExport,
@@ -52,19 +50,6 @@ export function TopBar({
         >
           <Menu className="h-5 w-5" />
         </button>
-
-        {onGoDashboard ? (
-          <button
-            type="button"
-            onClick={onGoDashboard}
-            aria-label="Go to SAINIWALAA Studio Dashboard"
-            className="group/brand lg:hidden shrink-0 rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500"
-          >
-            <BrandLogo variant="topbar" showOrbit={false} showFloat={false} />
-          </button>
-        ) : (
-          <BrandLogo variant="topbar" showOrbit={false} showFloat={false} className="lg:hidden" />
-        )}
 
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-1.5 sm:gap-2 text-xs text-slate-400 min-w-0">
