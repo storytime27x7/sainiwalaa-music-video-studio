@@ -58,7 +58,7 @@ export function TopBar({
             type="button"
             onClick={onGoDashboard}
             aria-label="Go to SAINIWALAA Studio Dashboard"
-            className="lg:hidden shrink-0 rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500"
+            className="group/brand lg:hidden shrink-0 rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500"
           >
             <BrandLogo variant="topbar" active={activePage === 'dashboard'} />
           </button>

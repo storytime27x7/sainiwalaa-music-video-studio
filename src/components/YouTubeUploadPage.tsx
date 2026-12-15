@@ -573,10 +573,19 @@ export function YouTubeUploadPage({
 
       {/* Multi-User Channel Connection Card */}
       <section className="p-4 sm:p-5 rounded-xl bg-[#0D1322] border border-white/[0.08] flex flex-wrap items-center justify-between gap-4">
-        <div className="flex items-start sm:items-center gap-3.5 sm:gap-4 min-w-0 flex-1">
-          <BrandLogo variant="login" active={isConnected} showSheen />
+        <div className="group/brand flex items-start sm:items-center gap-3.5 sm:gap-4 min-w-0 flex-1">
+          <BrandLogo variant="login" active={isConnected} />
           <div className="space-y-1 min-w-0 flex-1">
-            <div className="flex flex-wrap items-center gap-2">
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+              <span className="sainiwalaa-brand-text font-display text-xs font-bold tracking-wider uppercase">
+                SAINIWALAA
+              </span>
+              <span className="text-[11px] font-medium text-amber-400/90">
+                Music Video Studio
+              </span>
+              <span aria-hidden="true" className="text-slate-600">
+                ·
+              </span>
               <p className="text-xs text-slate-400">Google OAuth 2.0 Session (In-Memory Only)</p>
               {isConnected && (
                 <span className="inline-flex items-center gap-1 text-[11px] font-mono text-emerald-300">

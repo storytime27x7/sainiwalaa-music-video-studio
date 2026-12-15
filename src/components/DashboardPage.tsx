@@ -81,11 +81,16 @@ export function DashboardPage({
       <section className="grid grid-cols-1 lg:grid-cols-12 gap-5 lg:gap-6 items-stretch rounded-xl bg-[#0D1322] border border-white/[0.08] overflow-hidden">
         <div className="lg:col-span-7 p-5 sm:p-8 flex flex-col justify-between gap-5 sm:gap-6">
           <div className="space-y-4">
-            <div className="flex items-center gap-3.5 sm:gap-4">
-              <BrandLogo variant="hero" active showSheen showFloat />
+            <div className="group/brand flex items-center gap-3.5 sm:gap-4">
+              <BrandLogo variant="hero" active />
               <div className="min-w-0">
-                <p className="text-xs font-semibold tracking-wide uppercase text-amber-400">
-                  SAINIWALAA Music Video Studio
+                <p className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 tracking-wide uppercase">
+                  <span className="sainiwalaa-brand-text font-display text-sm sm:text-base font-bold">
+                    SAINIWALAA
+                  </span>
+                  <span className="text-xs font-semibold text-amber-400">
+                    Music Video Studio
+                  </span>
                 </p>
                 <p className="text-xs text-slate-400 mt-0.5">
                   Official Browser Audio &amp; Video Production Suite

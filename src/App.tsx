@@ -797,10 +797,14 @@ export default function App() {
 
         <footer className="border-t border-white/[0.08] bg-[#070B14] px-4 sm:px-8 pt-4 pb-[max(1rem,env(safe-area-inset-bottom))]">
           <div className="max-w-[1320px] mx-auto flex flex-col sm:flex-row sm:flex-wrap items-start sm:items-center justify-between gap-3 text-xs text-slate-400">
-            <div className="flex items-center gap-2.5 min-w-0">
-              <BrandLogo variant="footer" showGlow />
+            <div className="group/brand flex items-center gap-2.5 min-w-0">
+              <BrandLogo variant="footer" />
               <p className="text-slate-400">
-                © {new Date().getFullYear()} SAINIWALAA Music Video Studio · Browser-First Studio
+                © {new Date().getFullYear()}{' '}
+                <span className="sainiwalaa-brand-text font-display font-bold tracking-wide">
+                  SAINIWALAA
+                </span>{' '}
+                <span className="text-slate-300 font-medium">Music Video Studio</span> · Browser-First Studio
               </p>
             </div>
             <nav aria-label="Legal and support links" className="flex flex-wrap items-center gap-x-4 gap-y-2">
