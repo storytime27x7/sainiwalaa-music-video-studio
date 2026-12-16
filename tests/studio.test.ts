@@ -52,17 +52,21 @@ import {
 import { canUseStaticBackgroundCache } from '../src/utils/canvasRenderer.ts';
 import {
   buildYouTubeDescriptionWithHashtags,
+  DEFAULT_RESUMABLE_CHUNK_BYTES,
+  fetchAuthorizedChannelSummary,
   formatGoogleOAuthError,
   generateYouTubeMetadataSuggestions,
   getRemainingTokenSeconds,
   hasCaptionsScope,
   hasScope,
   isTokenExpired,
+  parseResumableRangeHeader,
   parseYouTubeApiError,
   sanitizeYouTubeMetadata,
   uploadCaptionTrackToYouTube,
   uploadVideoResumableToYouTube,
   validateGoogleClientId,
+  validateVideoBlobForYouTube,
   YOUTUBE_CAPTIONS_SCOPE,
   YOUTUBE_UPLOAD_SCOPE,
 } from '../src/utils/youtubeUploader.ts';
@@ -74,6 +78,7 @@ import {
   loadYouTubeHistory,
   removeSongFromLibraryList,
   updateSongInLibraryList,
+  updateYouTubeHistoryItemCaptionStatus,
 } from '../src/utils/libraryStorage.ts';
 import { getUrlPathForPage, resolvePageFromLocation } from '../src/utils/navigation.ts';
 import {
@@ -887,4 +892,303 @@ test('navigation: resolves Privacy Policy and Terms of Service routes cleanly', 
   assert.equal(getUrlPathForPage('privacy'), '/privacy-policy');
   assert.equal(getUrlPathForPage('terms'), '/terms-of-service');
   assert.equal(getUrlPathForPage('studio'), '/');
+});
+
+test('youtubeUploader: validates MP4 headers, Range headers, 480-char tag caps, and 404/410/415/429 errors', async () => {
+  assert.equal(DEFAULT_RESUMABLE_CHUNK_BYTES, 4 * 1024 * 1024);
+  assert.equal(parseResumableRangeHeader('bytes=0-0', 2048), 1);
+  assert.equal(parseResumableRangeHeader('bytes=0-262143', 1_000_000), 262_144);
+  assert.equal(parseResumableRangeHeader('bytes=0-9999', 500), 500);
+  assert.equal(parseResumableRangeHeader(null, 500), 0);
+
+  await assert.rejects(() => validateVideoBlobForYouTube(new Blob([], { type: 'video/mp4' })), {
+    status: 400,
+  });
+  await assert.rejects(
+    () => validateVideoBlobForYouTube(new Blob([new Uint8Array(16)], { type: 'video/webm' })),
+    { status: 415 },
+  );
+  await assert.rejects(
+    () =>
+      validateVideoBlobForYouTube(
+        new Blob([new Uint8Array([1, 2, 3, 4, 5, 6, 7, 8, 9, 10])], { type: 'video/mp4' }),
+      ),
+    { status: 415 },
+  );
+
+  const validBytes = new Uint8Array([0, 0, 0, 24, 102, 116, 121, 112, 105, 115, 111, 109]);
+  await validateVideoBlobForYouTube(new Blob([validBytes], { type: 'video/mp4' }));
+
+  const err404 = parseYouTubeApiError(
+    404,
+    JSON.stringify({ error: { errors: [{ reason: 'videoNotFound' }], message: 'ya29.leakCheck missing' } }),
+  );
+  assert.equal(err404.isNotFound, true);
+  assert.equal(err404.isSessionExpired, true);
+  assert.equal(err404.message.includes('ya29.leakCheck'), false);
+
+  const err410 = parseYouTubeApiError(410, 'Gone');
+  assert.equal(err410.isSessionExpired, true);
+
+  const err429 = parseYouTubeApiError(429, JSON.stringify({ error: { errors: [{ reason: 'tooManyRequests' }] } }));
+  assert.equal(err429.isQuotaError, true);
+
+  const errSignup = parseYouTubeApiError(
+    403,
+    JSON.stringify({ error: { errors: [{ reason: 'youtubeSignupRequired' }] } }),
+  );
+  assert.equal(errSignup.isPermissionError, true);
+
+  const manyTags = Array.from({ length: 30 }, (_, i) => `longkeywordtagnumber${i}_sainiwalaa`).join(', ');
+  const capped = sanitizeYouTubeMetadata({
+    title: 'Tag Budget Check',
+    description: 'Desc',
+    tagsInput: manyTags,
+    categoryId: '10',
+    privacyStatus: 'private',
+  });
+  assert.ok(capped.tags.join(',').length <= 480);
+});
+
+test('youtubeUploader: executes chunked 308 upload, resumes from Range offset, and uploads confirmed captions', async () => {
+  const bytes = new Uint8Array(2400);
+  bytes.set([0, 0, 0, 24, 102, 116, 121, 112, 105, 115, 111, 109], 0);
+  const mp4Blob = new Blob([bytes], { type: 'video/mp4' });
+  const meta = sanitizeYouTubeMetadata({
+    title: 'Chunked Studio Song',
+    description: 'Master export',
+    tagsInput: 'music, hindi',
+    hashtagsInput: '#MusicVideo',
+    categoryId: '10',
+    defaultLanguage: 'hi',
+    privacyStatus: 'unlisted',
+    madeForKids: false,
+  });
+
+  const origFetch = globalThis.fetch;
+  const origXhr = (globalThis as unknown as { XMLHttpRequest?: unknown }).XMLHttpRequest;
+  const putContentRanges: Array<string | null> = [];
+  let captionUploadCalled = false;
+  let initPayloadText = '';
+
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = typeof input === 'string' ? input : input.toString();
+    if (url.includes('/upload/youtube/v3/videos')) {
+      initPayloadText = typeof init?.body === 'string' ? init.body : '';
+      return new Response(null, {
+        status: 200,
+        headers: { Location: 'https://www.googleapis.com/upload/youtube/v3/videos?upload_id=chunkSession1' },
+      });
+    }
+    if (url.includes('/upload/youtube/v3/captions') && init?.method === 'POST') {
+      return new Response(null, {
+        status: 200,
+        headers: { Location: 'https://www.googleapis.com/upload/youtube/v3/captions?upload_id=capSession1' },
+      });
+    }
+    if (url.includes('capSession1') && init?.method === 'PUT') {
+      captionUploadCalled = true;
+      return new Response(JSON.stringify({ id: 'capTrack_777' }), { status: 200 });
+    }
+    if (url.includes('/youtube/v3/channels')) {
+      return new Response(
+        JSON.stringify({ items: [{ id: 'UC_SAINI', snippet: { title: 'SAINIWALAA Channel' } }] }),
+        { status: 200 },
+      );
+    }
+    return new Response('Not found', { status: 404 });
+  }) as typeof fetch;
+
+  let putCallCount = 0;
+  class ChunkedMockXhr {
+    upload: { onprogress?: (ev: ProgressEvent) => void } = {};
+    onload?: () => void;
+    onerror?: () => void;
+    onabort?: () => void;
+    ontimeout?: () => void;
+    status = 200;
+    responseText = '';
+    private headers = new Map<string, string>();
+    private respRange: string | null = null;
+    open() {}
+    setRequestHeader(k: string, v: string) {
+      this.headers.set(k, v);
+    }
+    getResponseHeader(name: string) {
+      return name.toLowerCase() === 'range' ? this.respRange : null;
+    }
+    abort() {
+      this.onabort?.();
+    }
+    send(body: Blob) {
+      putCallCount += 1;
+      putContentRanges.push(this.headers.get('Content-Range') ?? null);
+      this.upload.onprogress?.({ lengthComputable: true, loaded: body.size } as ProgressEvent);
+      if (putCallCount < 3) {
+        this.status = 308;
+        const endByte = putCallCount * 1024 - 1;
+        this.respRange = `bytes=0-${endByte}`;
+      } else {
+        this.status = 200;
+        this.responseText = JSON.stringify({
+          id: 'vid_chunked_88',
+          snippet: { channelId: 'UC_SAINI', channelTitle: 'SAINIWALAA Channel' },
+        });
+      }
+      this.onload?.();
+    }
+  }
+  (globalThis as unknown as { XMLHttpRequest: unknown }).XMLHttpRequest = ChunkedMockXhr;
+
+  try {
+    // 1. Minimum scope must not query channels.list; captions scope enables channel summary fetch
+    assert.equal(await fetchAuthorizedChannelSummary('ya29.ok', YOUTUBE_UPLOAD_SCOPE), null);
+    const ch = await fetchAuthorizedChannelSummary(
+      'ya29.ok',
+      `${YOUTUBE_UPLOAD_SCOPE} ${YOUTUBE_CAPTIONS_SCOPE}`,
+    );
+    assert.equal(ch?.channelTitle, 'SAINIWALAA Channel');
+
+    // 2. Chunked 3-part upload + caption upload
+    const sessions: Array<string | null> = [];
+    const progressPoints: number[] = [];
+    const res = await uploadVideoResumableToYouTube({
+      accessToken: 'ya29.ok',
+      expiresAt: Date.now() + 600_000,
+      grantedScope: `${YOUTUBE_UPLOAD_SCOPE} ${YOUTUBE_CAPTIONS_SCOPE}`,
+      videoFile: mp4Blob,
+      metadata: meta,
+      subtitle: {
+        content: '1\n00:00:00,500 --> 00:00:02,500\nNamaste Studio',
+        format: 'srt',
+        language: 'hi',
+        name: 'Official Hindi Lyrics',
+      },
+      chunkSizeBytes: 1024,
+      onSessionCreated: (url) => sessions.push(url),
+      onProgress: (pct) => progressPoints.push(pct),
+    });
+
+    assert.equal(putCallCount, 3);
+    assert.deepEqual(putContentRanges, [
+      'bytes 0-1023/2400',
+      'bytes 1024-2047/2400',
+      'bytes 2048-2399/2400',
+    ]);
+    assert.ok(initPayloadText.includes('"privacyStatus":"unlisted"'));
+    assert.ok(initPayloadText.includes('"selfDeclaredMadeForKids":false'));
+    assert.ok(sessions.includes('https://www.googleapis.com/upload/youtube/v3/videos?upload_id=chunkSession1'));
+    assert.equal(sessions[sessions.length - 1], null);
+    assert.equal(res.videoId, 'vid_chunked_88');
+    assert.equal(captionUploadCalled, true);
+    assert.equal(res.captionUploaded, true);
+    assert.equal(res.captionStatus, 'uploaded');
+    assert.equal(res.captionTrackId, 'capTrack_777');
+    assert.equal(res.captionTrackName, 'Official Hindi Lyrics');
+    assert.equal(progressPoints[progressPoints.length - 1], 100);
+  } finally {
+    globalThis.fetch = origFetch;
+    (globalThis as unknown as { XMLHttpRequest?: unknown }).XMLHttpRequest = origXhr;
+  }
+});
+
+test('youtubeUploader & libraryStorage: resumes from interrupted offset probe and updates caption status in history', async () => {
+  const bytes = new Uint8Array(2048);
+  bytes.set([0, 0, 0, 24, 102, 116, 121, 112, 105, 115, 111, 109], 0);
+  const mp4Blob = new Blob([bytes], { type: 'video/mp4' });
+  const meta = sanitizeYouTubeMetadata({
+    title: 'Resume Test',
+    description: 'Studio',
+    tagsInput: 'music',
+    categoryId: '10',
+    privacyStatus: 'private',
+  });
+
+  const origFetch = globalThis.fetch;
+  const origXhr = (globalThis as unknown as { XMLHttpRequest?: unknown }).XMLHttpRequest;
+  const origStorage = (globalThis as unknown as { localStorage?: Storage }).localStorage;
+  const rangesSent: Array<string | null> = [];
+
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = typeof input === 'string' ? input : input.toString();
+    const hdrs = (init?.headers || {}) as Record<string, string>;
+    if (url.includes('resume_id_42') && init?.method === 'PUT' && hdrs['Content-Range'] === 'bytes */2048') {
+      return new Response(null, {
+        status: 308,
+        headers: { Range: 'bytes=0-1023' },
+      });
+    }
+    return new Response('Unexpected', { status: 500 });
+  }) as typeof fetch;
+
+  class ResumeXhr {
+    upload: { onprogress?: (ev: ProgressEvent) => void } = {};
+    onload?: () => void;
+    status = 200;
+    responseText = JSON.stringify({ id: 'resumed_vid_42' });
+    private contentRange: string | null = null;
+    open() {}
+    setRequestHeader(k: string, v: string) {
+      if (k === 'Content-Range') this.contentRange = v;
+    }
+    send() {
+      rangesSent.push(this.contentRange);
+      this.onload?.();
+    }
+  }
+  (globalThis as unknown as { XMLHttpRequest: unknown }).XMLHttpRequest = ResumeXhr;
+
+  const store = new Map<string, string>();
+  (globalThis as unknown as { localStorage: Storage }).localStorage = {
+    get length() {
+      return store.size;
+    },
+    clear: () => store.clear(),
+    key: (idx: number) => Array.from(store.keys())[idx] ?? null,
+    getItem: (k: string) => store.get(k) ?? null,
+    setItem: (k: string, v: string) => {
+      store.set(k, v);
+    },
+    removeItem: (k: string) => {
+      store.delete(k);
+    },
+  };
+
+  try {
+    const res = await uploadVideoResumableToYouTube({
+      accessToken: 'ya29.ok',
+      expiresAt: Date.now() + 600_000,
+      grantedScope: YOUTUBE_UPLOAD_SCOPE,
+      videoFile: mp4Blob,
+      metadata: meta,
+      existingUploadUrl: 'https://www.googleapis.com/upload/youtube/v3/videos?upload_id=resume_id_42',
+      chunkSizeBytes: 1024,
+      onProgress: () => undefined,
+    });
+    assert.equal(res.videoId, 'resumed_vid_42');
+    assert.deepEqual(rangesSent, ['bytes 1024-2047/2048']);
+
+    clearYouTubeHistory();
+    appendYouTubeHistoryItem({
+      id: 'yt_hist_42',
+      title: 'Resume Test',
+      videoId: 'resumed_vid_42',
+      videoUrl: 'https://youtu.be/resumed_vid_42',
+      channelTitle: null,
+      channelId: null,
+      privacyStatus: 'private',
+      categoryId: '10',
+      madeForKids: false,
+      captionUploaded: false,
+      fileName: 'resume.mp4',
+      fileSize: 2048,
+      uploadedAt: '2026-12-15T01:00:00.000Z',
+    });
+    const afterRetry = updateYouTubeHistoryItemCaptionStatus('resumed_vid_42', true);
+    assert.equal(afterRetry[0].captionUploaded, true);
+  } finally {
+    globalThis.fetch = origFetch;
+    (globalThis as unknown as { XMLHttpRequest?: unknown }).XMLHttpRequest = origXhr;
+    (globalThis as unknown as { localStorage?: Storage }).localStorage = origStorage;
+  }
 });

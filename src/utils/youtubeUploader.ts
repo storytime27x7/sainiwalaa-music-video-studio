@@ -42,8 +42,14 @@ export interface YouTubeUploadResult {
   thumbnailWarning?: string;
   captionUploaded: boolean;
   captionStatus: 'none' | 'uploaded' | 'failed' | 'permission-required';
+  captionTrackId?: string;
+  captionTrackName?: string;
   captionWarning?: string;
 }
+
+/** 4 MiB chunk size (exact multiple of YouTube's required 256 KiB alignment). */
+export const DEFAULT_RESUMABLE_CHUNK_BYTES = 4 * 1024 * 1024;
+const YOUTUBE_MAX_UPLOAD_BYTES = 2 * 1024 * 1024 * 1024;
 
 /**
  * Minimum required OAuth 2.0 scope for uploading videos via YouTube Data API v3.
@@ -94,6 +100,8 @@ export class YouTubeApiError extends Error {
   isAuthExpired: boolean;
   isQuotaError: boolean;
   isPermissionError: boolean;
+  isNotFound: boolean;
+  isSessionExpired: boolean;
 
   constructor(
     message: string,
@@ -103,6 +111,8 @@ export class YouTubeApiError extends Error {
       isAuthExpired?: boolean;
       isQuotaError?: boolean;
       isPermissionError?: boolean;
+      isNotFound?: boolean;
+      isSessionExpired?: boolean;
     },
   ) {
     super(message);
@@ -112,6 +122,8 @@ export class YouTubeApiError extends Error {
     this.isAuthExpired = Boolean(opts?.isAuthExpired);
     this.isQuotaError = Boolean(opts?.isQuotaError);
     this.isPermissionError = Boolean(opts?.isPermissionError);
+    this.isNotFound = Boolean(opts?.isNotFound);
+    this.isSessionExpired = Boolean(opts?.isSessionExpired);
   }
 }
 
@@ -209,11 +221,14 @@ export function parseYouTubeApiError(status: number, bodyText: string): YouTubeA
         errors?: Array<{ reason?: string; message?: string }>;
       };
     };
-    reason = parsed.error?.errors?.[0]?.reason || '';
-    apiMessage = parsed.error?.message || parsed.error?.errors?.[0]?.message || '';
+    reason = sanitizeText(parsed.error?.errors?.[0]?.reason || '', 64);
+    apiMessage = sanitizeText(parsed.error?.message || parsed.error?.errors?.[0]?.message || '', 220);
   } catch {
-    apiMessage = bodyText.slice(0, 220);
+    apiMessage = sanitizeText(bodyText, 220);
   }
+
+  // Strip any accidental bearer/token strings from surfaced error text
+  apiMessage = apiMessage.replace(/ya29\.[a-zA-Z0-9_-]+/g, '[redacted]');
 
   const normalizedReason = reason.toLowerCase();
 
@@ -223,7 +238,7 @@ export function parseYouTubeApiError(status: number, bodyText: string): YouTubeA
     normalizedReason === 'invalidcredentials'
   ) {
     return new YouTubeApiError(
-      'Your Google OAuth session has expired or been revoked. Reconnect your YouTube channel and click Retry Upload.',
+      'Your Google OAuth session has expired or is invalid. Reconnect your YouTube channel and click Retry Upload.',
       { status, reason, isAuthExpired: true },
     );
   }
@@ -233,10 +248,11 @@ export function parseYouTubeApiError(status: number, bodyText: string): YouTubeA
     normalizedReason === 'quotaexceeded' ||
     normalizedReason === 'dailylimitexceeded' ||
     normalizedReason === 'ratelimitexceeded' ||
-    normalizedReason === 'uploadlimitexceeded'
+    normalizedReason === 'uploadlimitexceeded' ||
+    normalizedReason === 'toomanyrequests'
   ) {
     return new YouTubeApiError(
-      'YouTube Data API v3 quota or daily upload limit has been reached. Try again after the daily quota resets or check Quotas in Google Cloud Console.',
+      `YouTube Data API v3 rate or quota limit reached (${status}${reason ? `: ${reason}` : ''}). Wait briefly or check daily quota in Google Cloud Console before retrying.`,
       { status, reason, isQuotaError: true },
     );
   }
@@ -248,7 +264,10 @@ export function parseYouTubeApiError(status: number, bodyText: string): YouTubeA
     );
   }
 
-  if (status === 403 && normalizedReason === 'youtubesignuprequired') {
+  if (
+    status === 403 &&
+    (normalizedReason === 'youtubesignuprequired' || normalizedReason === 'youtubechannelnotfound')
+  ) {
     return new YouTubeApiError(
       'This Google account does not have an active YouTube channel yet. Create a YouTube channel on the signed-in account and reconnect.',
       { status, reason, isPermissionError: true },
@@ -274,15 +293,36 @@ export function parseYouTubeApiError(status: number, bodyText: string): YouTubeA
     );
   }
 
+  if (status === 404 || normalizedReason === 'notfound' || normalizedReason === 'videonotfound') {
+    return new YouTubeApiError(
+      `YouTube upload session or video resource was not found (404${reason ? `: ${reason}` : ''}). ${apiMessage || 'Click Retry Upload to initialize a fresh resumable upload session.'}`,
+      { status, reason, isNotFound: true, isSessionExpired: true },
+    );
+  }
+
+  if (status === 410) {
+    return new YouTubeApiError(
+      'The previous resumable upload session expired (410 Gone). Click Retry Upload to start a new session.',
+      { status, reason, isSessionExpired: true },
+    );
+  }
+
+  if (status === 415 || normalizedReason === 'unsupportedmediatype') {
+    return new YouTubeApiError(
+      `Unsupported media format (${status}${reason ? `: ${reason}` : ''}). Upload a standard H.264/AAC MP4 video or .srt/.vtt subtitle track.`,
+      { status, reason },
+    );
+  }
+
   if (status === 400 || status === 413) {
     return new YouTubeApiError(
-      `YouTube rejected the payload or metadata (${status}): ${apiMessage || 'Verify video title, language, category, subtitle format, and MP4 file.'}`,
+      `YouTube rejected the metadata or payload (${status}${reason ? `: ${reason}` : ''}): ${apiMessage || 'Verify video title, language, category, subtitle format, and MP4 file.'}`,
       { status, reason },
     );
   }
 
   return new YouTubeApiError(
-    `YouTube API error (${status}): ${apiMessage || 'Unexpected response from YouTube service.'}`,
+    `YouTube API error (${status}${reason ? `: ${reason}` : ''}): ${apiMessage || 'Unexpected response from YouTube service.'}`,
     { status, reason },
   );
 }
@@ -414,16 +454,54 @@ export async function connectYouTubeChannel(
 
   const now = Date.now();
   const captionsReady = hasCaptionsScope(tokenResp.scope);
+  const channelSummary = await fetchAuthorizedChannelSummary(tokenResp.access_token, tokenResp.scope);
   return {
     accessToken: tokenResp.access_token,
     expiresAt: now + tokenResp.expires_in * 1000,
-    channelTitle: captionsReady
-      ? 'Authorized YouTube Account (Upload + Captions)'
-      : 'Authorized YouTube Account (Upload Scope)',
-    channelId: null,
+    channelTitle:
+      channelSummary?.channelTitle ||
+      (captionsReady
+        ? 'Authorized YouTube Account (Upload + Captions)'
+        : 'Authorized YouTube Account (Upload Scope)'),
+    channelId: channelSummary?.channelId ?? null,
     scope: tokenResp.scope,
     authorizedAt: now,
   };
+}
+
+/**
+ * Fetches channel title & ID using channels.list?mine=true ONLY when youtube.force-ssl
+ * (captions scope) is already granted, keeping default login strictly minimum-scope (youtube.upload).
+ */
+export async function fetchAuthorizedChannelSummary(
+  accessToken: string,
+  grantedScope?: string,
+): Promise<{ channelId: string | null; channelTitle: string | null } | null> {
+  if (!accessToken || !hasCaptionsScope(grantedScope)) {
+    return null;
+  }
+  try {
+    const resp = await fetch(
+      'https://www.googleapis.com/youtube/v3/channels?part=snippet&mine=true',
+      {
+        headers: {
+          Authorization: `Bearer ${accessToken}`,
+        },
+      },
+    );
+    if (!resp.ok) return null;
+    const data = (await resp.json().catch(() => ({}))) as {
+      items?: Array<{ id?: string; snippet?: { title?: string } }>;
+    };
+    const first = data.items?.[0];
+    if (!first) return null;
+    return {
+      channelId: first.id ?? null,
+      channelTitle: first.snippet?.title ? sanitizeText(first.snippet.title, 120) : null,
+    };
+  } catch {
+    return null;
+  }
 }
 
 export function disconnectYouTubeChannel(accessToken: string | null): void {
@@ -470,7 +548,16 @@ export function sanitizeYouTubeMetadata(raw: {
   }
   const hashtags = sanitizeHashtags(raw.hashtagsInput ?? '', 15);
   const description = buildYouTubeDescriptionWithHashtags(raw.description, hashtags);
-  const tags = sanitizeTags(raw.tagsInput, 30);
+  const rawTags = sanitizeTags(raw.tagsInput, 30);
+  // YouTube Data API v3 rejects videos.insert if total combined tag length exceeds 500 characters
+  const tags: string[] = [];
+  let totalTagChars = 0;
+  for (const tag of rawTags) {
+    const addedLen = tag.length + (tags.length > 0 ? 1 : 0);
+    if (totalTagChars + addedLen > 480) break;
+    tags.push(tag);
+    totalTagChars += addedLen;
+  }
   const categoryId = /^\d+$/.test(raw.categoryId) ? raw.categoryId : '10'; // 10 = Music
   const defaultLanguage = raw.defaultLanguage
     ? sanitizeText(raw.defaultLanguage, 12).replace(/[^a-zA-Z-]/g, '')
@@ -605,9 +692,51 @@ function throwIfAborted(signal?: AbortSignal): void {
   }
 }
 
+export function parseResumableRangeHeader(
+  rangeHeader: string | null | undefined,
+  totalBytes: number,
+): number {
+  if (!rangeHeader || totalBytes <= 0) return 0;
+  const match = /bytes=0-(\d+)/i.exec(rangeHeader);
+  if (!match) return 0;
+  const parsedEnd = Number(match[1]);
+  if (!Number.isFinite(parsedEnd) || parsedEnd < 0) return 0;
+  return Math.min(totalBytes, Math.max(0, parsedEnd + 1));
+}
+
+export async function validateVideoBlobForYouTube(videoFile: Blob): Promise<void> {
+  if (!videoFile || videoFile.size <= 0) {
+    throw new YouTubeApiError('The selected MP4 video file is empty.', { status: 400 });
+  }
+  if (videoFile.size > YOUTUBE_MAX_UPLOAD_BYTES) {
+    throw new YouTubeApiError('Video file exceeds the 2 GB browser upload limit.', { status: 413 });
+  }
+  const mime = (videoFile.type || '').toLowerCase();
+  if (mime && mime !== 'video/mp4' && mime !== 'application/octet-stream') {
+    throw new YouTubeApiError(
+      `Unsupported video format (${mime}). Only standard MP4 (video/mp4) files are supported.`,
+      { status: 415 },
+    );
+  }
+  const headLen = Math.min(64, videoFile.size);
+  if (headLen >= 8) {
+    const bytes = new Uint8Array(await videoFile.slice(0, headLen).arrayBuffer());
+    const hasFtyp =
+      (bytes[4] === 0x66 && bytes[5] === 0x74 && bytes[6] === 0x79 && bytes[7] === 0x70) ||
+      String.fromCharCode(...bytes.slice(0, Math.min(32, bytes.length))).includes('ftyp');
+    if (!hasFtyp) {
+      throw new YouTubeApiError(
+        'Unsupported video format: the selected file does not contain a valid MP4 header (missing ftyp box). Export an MP4 from Video Studio or choose a valid .mp4 file.',
+        { status: 415 },
+      );
+    }
+  }
+}
+
 async function queryResumableByteOffset(
   uploadUrl: string,
   totalBytes: number,
+  accessToken: string,
   signal?: AbortSignal,
 ): Promise<
   | { status: 'resume'; offset: number }
@@ -619,15 +748,15 @@ async function queryResumableByteOffset(
     const resp = await fetch(uploadUrl, {
       method: 'PUT',
       headers: {
+        Authorization: `Bearer ${accessToken}`,
         'Content-Range': `bytes */${totalBytes}`,
       },
       signal,
     });
     if (resp.status === 308) {
       const range = resp.headers.get('Range');
-      const match = range ? /bytes=0-(\d+)/i.exec(range) : null;
-      const offset = match ? Number(match[1]) + 1 : 0;
-      return { status: 'resume', offset: Math.min(totalBytes, Math.max(0, offset)) };
+      const offset = parseResumableRangeHeader(range, totalBytes);
+      return { status: 'resume', offset };
     }
     if (resp.ok) {
       const json = (await resp.json().catch(() => ({}))) as {
@@ -740,6 +869,106 @@ export async function uploadCaptionTrackToYouTube(params: {
   return { id: json.id };
 }
 
+type VideoInsertResponse = {
+  id?: string;
+  snippet?: { channelId?: string; channelTitle?: string };
+};
+
+type ChunkPutResult =
+  | { kind: 'incomplete'; nextOffset: number }
+  | { kind: 'complete'; data: VideoInsertResponse };
+
+function uploadResumableChunkWithXhr(params: {
+  uploadUrl: string;
+  chunkBlob: Blob;
+  chunkStart: number;
+  chunkEnd: number;
+  totalBytes: number;
+  signal?: AbortSignal;
+  onChunkProgress: (loadedInChunk: number) => void;
+}): Promise<ChunkPutResult> {
+  const { uploadUrl, chunkBlob, chunkStart, chunkEnd, totalBytes, signal, onChunkProgress } = params;
+
+  return new Promise<ChunkPutResult>((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    const abortListener = () => xhr.abort();
+    if (signal) {
+      if (signal.aborted) {
+        reject(new DOMException('YouTube upload cancelled by user.', 'AbortError'));
+        return;
+      }
+      signal.addEventListener('abort', abortListener, { once: true });
+    }
+
+    const cleanup = () => {
+      if (signal) {
+        signal.removeEventListener('abort', abortListener);
+      }
+    };
+
+    xhr.open('PUT', uploadUrl, true);
+    xhr.setRequestHeader('Content-Type', 'video/mp4');
+    if (chunkStart > 0 || chunkEnd < totalBytes - 1) {
+      xhr.setRequestHeader('Content-Range', `bytes ${chunkStart}-${chunkEnd}/${totalBytes}`);
+    }
+
+    xhr.upload.onprogress = (ev) => {
+      if (ev.lengthComputable) {
+        onChunkProgress(Math.min(chunkBlob.size, Math.max(0, ev.loaded)));
+      }
+    };
+
+    xhr.onabort = () => {
+      cleanup();
+      reject(new DOMException('YouTube upload cancelled by user.', 'AbortError'));
+    };
+
+    xhr.onload = () => {
+      cleanup();
+      if (xhr.status === 308) {
+        const rangeHeader =
+          typeof xhr.getResponseHeader === 'function' ? xhr.getResponseHeader('Range') : null;
+        const parsedOffset = parseResumableRangeHeader(rangeHeader, totalBytes);
+        const nextOffset = parsedOffset > chunkStart ? parsedOffset : Math.min(totalBytes, chunkEnd + 1);
+        resolve({ kind: 'incomplete', nextOffset });
+        return;
+      }
+      if (xhr.status >= 200 && xhr.status < 300) {
+        try {
+          resolve({
+            kind: 'complete',
+            data: JSON.parse(xhr.responseText || '{}') as VideoInsertResponse,
+          });
+        } catch {
+          reject(new Error('Invalid JSON response after video upload.'));
+        }
+        return;
+      }
+      reject(parseYouTubeApiError(xhr.status, xhr.responseText || ''));
+    };
+
+    xhr.onerror = () => {
+      cleanup();
+      reject(
+        new Error(
+          'Network interruption during YouTube upload. Click Retry Upload to resume from the last uploaded byte.',
+        ),
+      );
+    };
+
+    xhr.ontimeout = () => {
+      cleanup();
+      reject(
+        new Error(
+          'YouTube upload request timed out. Click Retry Upload to resume from the last uploaded byte.',
+        ),
+      );
+    };
+
+    xhr.send(chunkBlob);
+  });
+}
+
 export async function uploadVideoResumableToYouTube(params: {
   accessToken: string;
   expiresAt?: number | null;
@@ -750,6 +979,7 @@ export async function uploadVideoResumableToYouTube(params: {
   subtitle?: YouTubeSubtitlePayload | null;
   signal?: AbortSignal;
   existingUploadUrl?: string | null;
+  chunkSizeBytes?: number;
   onSessionCreated?: (uploadUrl: string | null) => void;
   onProgress: (percent: number, stage: string, info?: YouTubeUploadProgressInfo) => void;
 }): Promise<YouTubeUploadResult> {
@@ -763,6 +993,7 @@ export async function uploadVideoResumableToYouTube(params: {
     subtitle,
     signal,
     existingUploadUrl,
+    chunkSizeBytes = DEFAULT_RESUMABLE_CHUNK_BYTES,
     onSessionCreated,
     onProgress,
   } = params;
@@ -775,6 +1006,14 @@ export async function uploadVideoResumableToYouTube(params: {
       { status: 401, isAuthExpired: true },
     );
   }
+
+  await validateVideoBlobForYouTube(videoFile);
+  throwIfAborted(signal);
+
+  const effectiveChunkSize =
+    chunkSizeBytes >= 262_144
+      ? Math.floor(chunkSizeBytes / 262_144) * 262_144
+      : Math.max(1024, chunkSizeBytes);
 
   let uploadUrl: string | null = null;
   let resumeOffset = 0;
@@ -789,7 +1028,7 @@ export async function uploadVideoResumableToYouTube(params: {
       bytesUploaded: 0,
       totalBytes: videoFile.size,
     });
-    const probe = await queryResumableByteOffset(existingUploadUrl, videoFile.size, signal);
+    const probe = await queryResumableByteOffset(existingUploadUrl, videoFile.size, accessToken, signal);
     if (probe.status === 'auth_expired') {
       throw new YouTubeApiError(
         'Your Google OAuth session expired during retry. Reconnect your account and click Retry Upload.',
@@ -804,6 +1043,8 @@ export async function uploadVideoResumableToYouTube(params: {
     } else if (probe.status === 'resume') {
       uploadUrl = existingUploadUrl;
       resumeOffset = probe.offset;
+    } else {
+      onSessionCreated?.(null);
     }
   }
 
@@ -864,126 +1105,117 @@ export async function uploadVideoResumableToYouTube(params: {
 
     throwIfAborted(signal);
 
-    const payload = resumeOffset > 0 ? videoFile.slice(resumeOffset) : videoFile;
-    const basePct = videoFile.size > 0 ? Math.round((resumeOffset / videoFile.size) * 85) : 0;
+    let offset = Math.min(videoFile.size, Math.max(0, resumeOffset));
+    const startPct = videoFile.size > 0 ? Math.min(90, 5 + Math.round((offset / videoFile.size) * 85)) : 5;
     const startStage =
-      resumeOffset > 0
-        ? `Resuming MP4 upload from ${Math.round((resumeOffset / videoFile.size) * 100)}%...`
+      offset > 0
+        ? `Resuming MP4 upload from ${Math.round((offset / videoFile.size) * 100)}%...`
         : 'Uploading MP4 stream to YouTube...';
-    onProgress(5 + basePct, startStage, {
-      percent: 5 + basePct,
+    onProgress(startPct, startStage, {
+      percent: startPct,
       stage: startStage,
-      bytesUploaded: resumeOffset,
+      bytesUploaded: offset,
       totalBytes: videoFile.size,
     });
 
-    type VideoInsertResponse = {
-      id?: string;
-      snippet?: { channelId?: string; channelTitle?: string };
-    };
+    let lastTickTime = Date.now();
+    let lastReportedBytes = offset;
+    let smoothedSpeed = 0;
+    let transientRetries = 0;
 
-    const uploadedData = await new Promise<VideoInsertResponse>((resolve, reject) => {
-      const xhr = new XMLHttpRequest();
-      const abortListener = () => xhr.abort();
-      if (signal) {
-        if (signal.aborted) {
-          reject(new DOMException('YouTube upload cancelled by user.', 'AbortError'));
-          return;
+    while (!uploadedId && offset < videoFile.size) {
+      throwIfAborted(signal);
+      const chunkEnd = Math.min(videoFile.size - 1, offset + effectiveChunkSize - 1);
+      const chunkBlob =
+        offset === 0 && chunkEnd === videoFile.size - 1
+          ? videoFile
+          : videoFile.slice(offset, chunkEnd + 1);
+
+      try {
+        const chunkRes = await uploadResumableChunkWithXhr({
+          uploadUrl,
+          chunkBlob,
+          chunkStart: offset,
+          chunkEnd,
+          totalBytes: videoFile.size,
+          signal,
+          onChunkProgress: (loadedInChunk) => {
+            if (videoFile.size <= 0) return;
+            const now = Date.now();
+            const totalLoaded = Math.min(videoFile.size, offset + loadedInChunk);
+            const dtSec = Math.max(0.05, (now - lastTickTime) / 1000);
+            const deltaBytes = Math.max(0, totalLoaded - lastReportedBytes);
+            const instantSpeed = deltaBytes / dtSec;
+            smoothedSpeed =
+              smoothedSpeed > 0 ? smoothedSpeed * 0.7 + instantSpeed * 0.3 : instantSpeed;
+            lastTickTime = now;
+            lastReportedBytes = totalLoaded;
+
+            const ratio = Math.min(1, totalLoaded / videoFile.size);
+            const pct = Math.min(90, 5 + Math.round(ratio * 85));
+            const remainingBytes = Math.max(0, videoFile.size - totalLoaded);
+            const etaSeconds =
+              smoothedSpeed > 1024 ? Math.max(1, Math.round(remainingBytes / smoothedSpeed)) : null;
+            const stageMsg = `Uploading video (${Math.round(ratio * 100)}%)...`;
+
+            onProgress(pct, stageMsg, {
+              percent: pct,
+              stage: stageMsg,
+              bytesUploaded: totalLoaded,
+              totalBytes: videoFile.size,
+              speedBytesPerSec: smoothedSpeed,
+              etaSeconds,
+            });
+          },
+        });
+
+        transientRetries = 0;
+
+        if (chunkRes.kind === 'complete') {
+          uploadedId = chunkRes.data.id;
+          confirmedChannelId = chunkRes.data.snippet?.channelId ?? null;
+          confirmedChannelTitle = chunkRes.data.snippet?.channelTitle ?? null;
+          break;
         }
-        signal.addEventListener('abort', abortListener, { once: true });
-      }
 
-      const cleanup = () => {
-        if (signal) {
-          signal.removeEventListener('abort', abortListener);
+        if (chunkRes.nextOffset <= offset) {
+          throw new Error('YouTube upload stalled with zero byte progression.');
         }
-      };
-
-      const startTime = Date.now();
-      let lastTickTime = startTime;
-      let lastLoadedBytes = 0;
-      let smoothedSpeed = 0;
-
-      xhr.open('PUT', uploadUrl!, true);
-      xhr.setRequestHeader('Content-Type', 'video/mp4');
-      if (resumeOffset > 0 && payload.size > 0) {
-        xhr.setRequestHeader(
-          'Content-Range',
-          `bytes ${resumeOffset}-${videoFile.size - 1}/${videoFile.size}`,
-        );
-      }
-
-      xhr.upload.onprogress = (ev) => {
-        if (ev.lengthComputable && videoFile.size > 0) {
-          const now = Date.now();
-          const dtSec = Math.max(0.05, (now - lastTickTime) / 1000);
-          const deltaBytes = Math.max(0, ev.loaded - lastLoadedBytes);
-          const instantSpeed = deltaBytes / dtSec;
-          smoothedSpeed = smoothedSpeed > 0 ? smoothedSpeed * 0.7 + instantSpeed * 0.3 : instantSpeed;
-          lastTickTime = now;
-          lastLoadedBytes = ev.loaded;
-
-          const totalLoaded = resumeOffset + ev.loaded;
-          const ratio = Math.min(1, totalLoaded / videoFile.size);
-          const pct = Math.min(90, 5 + Math.round(ratio * 85));
-          const remainingBytes = Math.max(0, videoFile.size - totalLoaded);
-          const etaSeconds =
-            smoothedSpeed > 1024 ? Math.max(1, Math.round(remainingBytes / smoothedSpeed)) : null;
-          const stageMsg = `Uploading video (${Math.round(ratio * 100)}%)...`;
-
-          onProgress(pct, stageMsg, {
-            percent: pct,
-            stage: stageMsg,
-            bytesUploaded: totalLoaded,
-            totalBytes: videoFile.size,
-            speedBytesPerSec: smoothedSpeed,
-            etaSeconds,
-          });
+        offset = chunkRes.nextOffset;
+        lastReportedBytes = Math.max(lastReportedBytes, offset);
+      } catch (err) {
+        if (err instanceof DOMException && err.name === 'AbortError') {
+          throw err;
         }
-      };
-
-      xhr.onabort = () => {
-        cleanup();
-        reject(new DOMException('YouTube upload cancelled by user.', 'AbortError'));
-      };
-
-      xhr.onload = () => {
-        cleanup();
-        if (xhr.status >= 200 && xhr.status < 300) {
-          try {
-            resolve(JSON.parse(xhr.responseText || '{}') as VideoInsertResponse);
-          } catch {
-            reject(new Error('Invalid JSON response after video upload.'));
+        if (err instanceof YouTubeApiError && (err.isSessionExpired || err.isNotFound)) {
+          onSessionCreated?.(null);
+          throw err;
+        }
+        const retryable5xx =
+          err instanceof YouTubeApiError && err.status != null && err.status >= 500 && err.status < 600;
+        if (retryable5xx && transientRetries < 1) {
+          transientRetries += 1;
+          const probe = await queryResumableByteOffset(uploadUrl, videoFile.size, accessToken, signal);
+          if (probe.status === 'complete' && probe.videoId) {
+            uploadedId = probe.videoId;
+            confirmedChannelId = probe.channelId ?? null;
+            confirmedChannelTitle = probe.channelTitle ?? null;
+            break;
           }
-        } else {
-          reject(parseYouTubeApiError(xhr.status, xhr.responseText || ''));
+          if (probe.status === 'resume') {
+            offset = probe.offset;
+            continue;
+          }
+          if (probe.status === 'auth_expired') {
+            throw new YouTubeApiError(
+              'Your Google OAuth session expired during upload. Reconnect your YouTube channel and retry.',
+              { status: 401, isAuthExpired: true },
+            );
+          }
         }
-      };
-
-      xhr.onerror = () => {
-        cleanup();
-        reject(
-          new Error(
-            'Network interruption during YouTube upload. Click Retry Upload to resume from the last uploaded byte.',
-          ),
-        );
-      };
-
-      xhr.ontimeout = () => {
-        cleanup();
-        reject(
-          new Error(
-            'YouTube upload request timed out. Click Retry Upload to resume from the last uploaded byte.',
-          ),
-        );
-      };
-
-      xhr.send(payload);
-    });
-
-    uploadedId = uploadedData.id;
-    confirmedChannelId = uploadedData.snippet?.channelId ?? null;
-    confirmedChannelTitle = uploadedData.snippet?.channelTitle ?? null;
+        throw err;
+      }
+    }
   }
 
   if (!uploadedId) {
@@ -1023,7 +1255,7 @@ export async function uploadVideoResumableToYouTube(params: {
         thumbnailWarning =
           thumbResp.status === 403
             ? 'Video uploaded, but custom thumbnail requires a verified YouTube channel.'
-            : `Video uploaded, but thumbnail upload failed (${thumbResp.status}): ${thumbErr.slice(0, 120)}`;
+            : `Video uploaded, but thumbnail upload failed (${thumbResp.status}): ${sanitizeText(thumbErr, 120)}`;
       }
     } catch (err) {
       if (err instanceof DOMException && err.name === 'AbortError') throw err;
@@ -1033,6 +1265,8 @@ export async function uploadVideoResumableToYouTube(params: {
 
   let captionUploaded = false;
   let captionStatus: YouTubeUploadResult['captionStatus'] = 'none';
+  let captionTrackId: string | undefined;
+  let captionTrackName: string | undefined;
   let captionWarning: string | undefined;
 
   if (subtitle) {
@@ -1049,7 +1283,7 @@ export async function uploadVideoResumableToYouTube(params: {
         totalBytes: videoFile.size,
       });
       try {
-        await uploadCaptionTrackToYouTube({
+        const captionRes = await uploadCaptionTrackToYouTube({
           accessToken,
           grantedScope,
           videoId: uploadedId,
@@ -1058,6 +1292,8 @@ export async function uploadVideoResumableToYouTube(params: {
         });
         captionUploaded = true;
         captionStatus = 'uploaded';
+        captionTrackId = captionRes.id;
+        captionTrackName = subtitle.name || (subtitle.format === 'vtt' ? 'Subtitles (VTT)' : 'Subtitles (SRT)');
       } catch (err) {
         if (err instanceof DOMException && err.name === 'AbortError') throw err;
         captionStatus =
@@ -1088,6 +1324,8 @@ export async function uploadVideoResumableToYouTube(params: {
     thumbnailWarning,
     captionUploaded,
     captionStatus,
+    captionTrackId,
+    captionTrackName,
     captionWarning,
   };
 }

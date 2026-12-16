@@ -178,6 +178,24 @@ export function appendYouTubeHistoryItem(
   return next;
 }
 
+export function updateYouTubeHistoryItemCaptionStatus(
+  videoId: string,
+  captionUploaded: boolean,
+): YouTubeUploadHistoryItem[] {
+  const existing = loadYouTubeHistory();
+  const next = existing.map((item) =>
+    item.videoId === videoId ? { ...item, captionUploaded } : item,
+  );
+  try {
+    if (typeof localStorage !== 'undefined') {
+      localStorage.setItem(YOUTUBE_HISTORY_KEY, JSON.stringify(next));
+    }
+  } catch {
+    // ignore
+  }
+  return next;
+}
+
 export function clearYouTubeHistory(): void {
   try {
     if (typeof localStorage !== 'undefined') {

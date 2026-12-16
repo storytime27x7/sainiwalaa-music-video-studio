@@ -30,7 +30,9 @@ import {
   appendYouTubeHistoryItem,
   clearYouTubeHistory,
   loadYouTubeHistory,
+  updateYouTubeHistoryItemCaptionStatus,
 } from '../utils/libraryStorage';
+import { listCategorizedMedia, type CategorizedMediaRecord } from '../utils/mediaStorage';
 import {
   formatBytes,
   validateExportMp4File,
@@ -102,10 +104,15 @@ export function YouTubeUploadPage({
   const [madeForKids, setMadeForKids] = useState(false);
   const [suggestionNotice, setSuggestionNotice] = useState<string | null>(null);
 
-  const [useExportedVideo, setUseExportedVideo] = useState(Boolean(lastExportedVideo));
+  const [videoSource, setVideoSource] = useState<'exported' | 'saved' | 'local'>(
+    lastExportedVideo ? 'exported' : 'local',
+  );
+  const [savedExports, setSavedExports] = useState<CategorizedMediaRecord[]>([]);
+  const [selectedSavedKey, setSelectedSavedKey] = useState<string | null>(null);
   const [localMp4File, setLocalMp4File] = useState<File | null>(null);
   const [thumbnailFile, setThumbnailFile] = useState<File | null>(null);
   const [subtitleTrack, setSubtitleTrack] = useState<SelectedSubtitleState | null>(null);
+  const [subtitleName, setSubtitleName] = useState('');
   const [subtitleLanguage, setSubtitleLanguage] = useState('hi');
   const [subtitleError, setSubtitleError] = useState<string | null>(null);
   const [confirmedRights, setConfirmedRights] = useState(false);
@@ -145,11 +152,31 @@ export function YouTubeUploadPage({
 
   useEffect(() => {
     if (lastExportedVideo) {
-      setUseExportedVideo(true);
+      setVideoSource('exported');
     }
   }, [lastExportedVideo]);
 
-  // Monitor in-memory OAuth access token expiration and automatically clear expired sessions
+  useEffect(() => {
+    let active = true;
+    listCategorizedMedia('exported')
+      .then((records) => {
+        if (!active) return;
+        const valid = records.filter((r) => r.blob instanceof Blob && r.sizeBytes > 0);
+        setSavedExports(valid);
+        if (!lastExportedVideo && !localMp4File && valid.length > 0) {
+          setSelectedSavedKey((prev) => prev || valid[0].key);
+          setVideoSource((prev) => (prev === 'local' ? 'saved' : prev));
+        }
+      })
+      .catch(() => {
+        // IndexedDB unavailable in non-supporting environments
+      });
+    return () => {
+      active = false;
+    };
+  }, [lastExportedVideo, localMp4File]);
+
+  // Monitor in-memory OAuth access token expiration and automatically clear expired sessions when idle
   useEffect(() => {
     if (!authState.accessToken || !authState.expiresAt) {
       setRemainingSeconds(0);
@@ -159,7 +186,7 @@ export function YouTubeUploadPage({
     const tick = () => {
       const left = getRemainingTokenSeconds(authState.expiresAt);
       setRemainingSeconds(left);
-      if (isTokenExpired(authState.expiresAt, 5_000)) {
+      if (lifecycle !== 'uploading' && isTokenExpired(authState.expiresAt, 0)) {
         onChangeAuth({
           accessToken: null,
           expiresAt: null,
@@ -175,32 +202,66 @@ export function YouTubeUploadPage({
     };
 
     tick();
-    const timer = window.setInterval(tick, 10_000);
+    const timer = window.setInterval(tick, 1_000);
     return () => window.clearInterval(timer);
-  }, [authState.accessToken, authState.expiresAt, onChangeAuth]);
+  }, [authState.accessToken, authState.expiresAt, lifecycle, onChangeAuth]);
 
   // Reset cached resumable session URL if the selected video changes
   useEffect(() => {
     resumableUrlRef.current = null;
-  }, [useExportedVideo, lastExportedVideo, localMp4File]);
+  }, [videoSource, selectedSavedKey, lastExportedVideo, localMp4File]);
 
   const isConnected = Boolean(
     authState.accessToken && authState.expiresAt && !isTokenExpired(authState.expiresAt, 5_000),
   );
   const captionsAuthorized = isConnected && hasCaptionsScope(authState.scope);
 
+  const selectedSavedRecord =
+    videoSource === 'saved'
+      ? savedExports.find((r) => r.key === selectedSavedKey) ?? null
+      : null;
+
   const activeVideoBlob: Blob | null =
-    useExportedVideo && lastExportedVideo ? lastExportedVideo.blob : localMp4File;
+    videoSource === 'exported' && lastExportedVideo
+      ? lastExportedVideo.blob
+      : videoSource === 'saved' && selectedSavedRecord
+        ? selectedSavedRecord.blob
+        : videoSource === 'local' && localMp4File
+          ? localMp4File
+          : null;
+
   const activeVideoName =
-    useExportedVideo && lastExportedVideo
+    videoSource === 'exported' && lastExportedVideo
       ? lastExportedVideo.fileName
-      : localMp4File?.name ?? 'video.mp4';
-  const activeVideoLabel =
-    useExportedVideo && lastExportedVideo
-      ? `${lastExportedVideo.fileName} (${formatBytes(lastExportedVideo.sizeBytes)})`
-      : localMp4File
-        ? `${localMp4File.name} (${formatBytes(localMp4File.size)})`
-        : null;
+      : videoSource === 'saved' && selectedSavedRecord
+        ? selectedSavedRecord.fileName
+        : localMp4File?.name ?? 'video.mp4';
+
+  const activeVideoSize =
+    videoSource === 'exported' && lastExportedVideo
+      ? lastExportedVideo.sizeBytes
+      : videoSource === 'saved' && selectedSavedRecord
+        ? selectedSavedRecord.sizeBytes
+        : localMp4File?.size ?? 0;
+
+  const activeVideoSourceLabel =
+    videoSource === 'exported' && lastExportedVideo
+      ? 'Current Studio Export'
+      : videoSource === 'saved' && selectedSavedRecord
+        ? 'Saved Studio Export (IndexedDB)'
+        : localMp4File
+          ? 'Local MP4 File'
+          : '';
+
+  const resetUploadStatusForNewVideo = () => {
+    resumableUrlRef.current = null;
+    setUploadResult(null);
+    setErrorMsg(null);
+    setUploadPct(0);
+    setUploadStage('');
+    setUploadTelemetry(null);
+    setLifecycle((prev) => (prev === 'uploading' ? prev : 'idle'));
+  };
 
   const currentOrigin = typeof window !== 'undefined' ? window.location.origin : '';
   const isLocalhostOrigin =
@@ -240,7 +301,7 @@ export function YouTubeUploadPage({
     try {
       setGrantingCaptions(true);
       const next = await connectYouTubeChannel(googleClientId, {
-        prompt: 'consent',
+        prompt: 'select_account consent',
         includeCaptionsScope: true,
       });
       onChangeAuth(next);
@@ -312,12 +373,14 @@ export function YouTubeUploadPage({
       setSubtitleError(check.error || 'Studio lyrics could not be formatted as SRT.');
       return;
     }
+    const fileName = `${(project.name || 'studio_lyrics').replace(/[^a-zA-Z0-9_-]+/g, '_')}.srt`;
     setSubtitleTrack({
-      fileName: `${(project.name || 'studio_lyrics').replace(/[^a-zA-Z0-9_-]+/g, '_')}.srt`,
+      fileName,
       format: 'srt',
       content: srtContent,
       cueCount: check.cueCount,
     });
+    setSubtitleName((project.name || 'Studio Lyrics').slice(0, 60));
   };
 
   const handleSelectSubtitleFile = async (file: File) => {
@@ -340,6 +403,7 @@ export function YouTubeUploadPage({
       content: text,
       cueCount: formatCheck.cueCount,
     });
+    setSubtitleName(file.name.replace(/\.(srt|vtt)$/i, '').slice(0, 60));
   };
 
   const handleUpload = async () => {
@@ -385,7 +449,7 @@ export function YouTubeUploadPage({
             content: subtitleTrack.content,
             format: subtitleTrack.format,
             language: subtitleLanguage || 'en',
-            name: subtitleTrack.fileName.replace(/\.(srt|vtt)$/i, ''),
+            name: subtitleName.trim() || subtitleTrack.fileName.replace(/\.(srt|vtt)$/i, ''),
           }
         : null;
 
@@ -458,6 +522,10 @@ export function YouTubeUploadPage({
         });
         setLifecycle('error');
         setErrorMsg(err.message);
+      } else if (err instanceof YouTubeApiError && (err.isSessionExpired || err.isNotFound)) {
+        resumableUrlRef.current = null;
+        setLifecycle('error');
+        setErrorMsg(err.message);
       } else {
         setLifecycle('error');
         setErrorMsg(err instanceof Error ? err.message : 'YouTube upload failed.');
@@ -479,7 +547,9 @@ export function YouTubeUploadPage({
         activeAuth = granted;
       }
 
-      await uploadCaptionTrackToYouTube({
+      const resolvedTrackName =
+        subtitleName.trim() || subtitleTrack.fileName.replace(/\.(srt|vtt)$/i, '');
+      const captionRes = await uploadCaptionTrackToYouTube({
         accessToken: activeAuth.accessToken!,
         grantedScope: activeAuth.scope,
         videoId: uploadResult.videoId,
@@ -487,7 +557,7 @@ export function YouTubeUploadPage({
           content: subtitleTrack.content,
           format: subtitleTrack.format,
           language: subtitleLanguage || 'en',
-          name: subtitleTrack.fileName.replace(/\.(srt|vtt)$/i, ''),
+          name: resolvedTrackName,
         },
       });
 
@@ -497,11 +567,15 @@ export function YouTubeUploadPage({
               ...prev,
               captionUploaded: true,
               captionStatus: 'uploaded',
+              captionTrackId: captionRes.id,
+              captionTrackName: resolvedTrackName,
               captionWarning: undefined,
             }
           : prev,
       );
-      setSessionNotice('Subtitle track uploaded and confirmed by YouTube.');
+      const updatedHistory = updateYouTubeHistoryItemCaptionStatus(uploadResult.videoId, true);
+      setHistory(updatedHistory);
+      setSessionNotice(`Subtitle track "${resolvedTrackName}" uploaded and confirmed by YouTube.`);
     } catch (err) {
       setSubtitleError(
         err instanceof Error ? err.message : 'Failed to upload subtitle track to YouTube.',
@@ -703,16 +777,26 @@ export function YouTubeUploadPage({
             </div>
           </div>
 
-          <p className="text-xs font-mono text-amber-300 break-all">{uploadResult.videoUrl}</p>
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs font-mono">
+            <span className="text-slate-300">
+              Video ID: <span className="text-white select-all">{uploadResult.videoId}</span>
+            </span>
+            <span className="text-amber-300 break-all">{uploadResult.videoUrl}</span>
+          </div>
 
           {uploadResult.thumbnailWarning && (
             <p className="text-xs text-amber-200">{uploadResult.thumbnailWarning}</p>
           )}
 
           {uploadResult.captionStatus === 'uploaded' && (
-            <p className="text-xs text-emerald-200 flex items-center gap-1.5">
-              <CheckCircle2 className="h-3.5 w-3.5" />
-              Subtitle / caption track confirmed uploaded to YouTube ({subtitleLanguage.toUpperCase()}).
+            <p className="text-xs text-emerald-200 flex flex-wrap items-center gap-1.5">
+              <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
+              <span>
+                Subtitle / caption track confirmed uploaded to YouTube (
+                {subtitleLanguage.toUpperCase()}
+                {uploadResult.captionTrackName ? ` · "${uploadResult.captionTrackName}"` : ''}
+                {uploadResult.captionTrackId ? ` · ID: ${uploadResult.captionTrackId}` : ''}).
+              </span>
             </p>
           )}
 
@@ -818,7 +902,7 @@ export function YouTubeUploadPage({
             </label>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
             <label className="space-y-1">
               <span className="text-slate-400 block">Category</span>
               <select
@@ -890,18 +974,62 @@ export function YouTubeUploadPage({
             {lastExportedVideo && (
               <button
                 type="button"
-                onClick={() => setUseExportedVideo(true)}
-                className={`w-full p-3 rounded-lg border text-left text-xs ${
-                  useExportedVideo
+                disabled={uploading}
+                onClick={() => {
+                  resetUploadStatusForNewVideo();
+                  setVideoSource('exported');
+                }}
+                className={`w-full p-3 rounded-lg border text-left text-xs disabled:opacity-50 ${
+                  videoSource === 'exported'
                     ? 'bg-amber-400/15 border-amber-400 text-amber-100'
-                    : 'bg-[#080C17] border-white/[0.08] text-slate-300'
+                    : 'bg-[#080C17] border-white/[0.08] text-slate-300 hover:border-white/[0.2]'
                 }`}
               >
-                <p className="font-semibold">Use Studio Exported MP4</p>
+                <p className="font-semibold">Use Current Studio Exported MP4</p>
                 <p className="font-mono text-[11px] text-slate-400 mt-0.5 truncate">
                   {lastExportedVideo.fileName} · {formatBytes(lastExportedVideo.sizeBytes)}
                 </p>
               </button>
+            )}
+
+            {savedExports.length > 0 && (
+              <div className="space-y-1.5">
+                <p className="text-[11px] font-medium text-slate-400">
+                  Saved Studio Exports in Browser ({savedExports.length})
+                </p>
+                <div className="space-y-1.5 max-h-36 overflow-y-auto pr-0.5">
+                  {savedExports.slice(0, 5).map((rec) => {
+                    const selected = videoSource === 'saved' && selectedSavedKey === rec.key;
+                    return (
+                      <button
+                        key={rec.key}
+                        type="button"
+                        disabled={uploading}
+                        onClick={() => {
+                          resetUploadStatusForNewVideo();
+                          setSelectedSavedKey(rec.key);
+                          setVideoSource('saved');
+                        }}
+                        className={`w-full p-2.5 rounded-lg border text-left text-xs disabled:opacity-50 ${
+                          selected
+                            ? 'bg-amber-400/15 border-amber-400 text-amber-100'
+                            : 'bg-[#080C17] border-white/[0.08] text-slate-300 hover:border-white/[0.2]'
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-medium truncate">{rec.fileName}</span>
+                          <span className="font-mono text-[11px] text-amber-300 shrink-0">
+                            {formatBytes(rec.sizeBytes)}
+                          </span>
+                        </div>
+                        <p className="text-[10px] font-mono text-slate-400 mt-0.5">
+                          Exported {new Date(rec.updatedAt).toLocaleString()}
+                        </p>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
             )}
 
             <div>
@@ -919,24 +1047,39 @@ export function YouTubeUploadPage({
                     setErrorMsg(check.error || 'Invalid MP4 file.');
                     return;
                   }
-                  setErrorMsg(null);
+                  resetUploadStatusForNewVideo();
                   setLocalMp4File(file);
-                  setUseExportedVideo(false);
+                  setVideoSource('local');
                 }}
               />
               <button
                 type="button"
                 disabled={uploading}
                 onClick={() => mp4InputRef.current?.click()}
-                className="w-full inline-flex items-center justify-center gap-2 py-2.5 px-3 rounded-lg text-xs font-medium bg-white/[0.06] hover:bg-white/[0.1] text-slate-100 border border-white/[0.08] disabled:opacity-40"
+                className={`w-full inline-flex items-center justify-center gap-2 py-2.5 px-3 rounded-lg text-xs font-medium border disabled:opacity-40 ${
+                  videoSource === 'local' && localMp4File
+                    ? 'bg-amber-400/15 border-amber-400 text-amber-100'
+                    : 'bg-white/[0.06] hover:bg-white/[0.1] text-slate-100 border-white/[0.08]'
+                }`}
               >
                 <Upload className="h-3.5 w-3.5 text-amber-400" />
-                Select Local MP4 File
+                {videoSource === 'local' && localMp4File ? 'Change Local MP4 File' : 'Select Local MP4 File'}
               </button>
-              {activeVideoLabel && (
-                <p className="text-[11px] font-mono text-amber-300 mt-1.5 truncate">
-                  Ready: {activeVideoLabel}
-                </p>
+              {activeVideoBlob && (
+                <div className="mt-2 p-2.5 rounded-lg bg-emerald-500/10 border border-emerald-500/25 text-[11px] space-y-0.5">
+                  <div className="flex items-center justify-between gap-2 text-emerald-300 font-medium">
+                    <span className="inline-flex items-center gap-1.5">
+                      <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
+                      Selected MP4 Ready
+                    </span>
+                    <span className="font-mono text-[10px] text-emerald-200/90">
+                      {activeVideoSourceLabel}
+                    </span>
+                  </div>
+                  <p className="font-mono text-slate-200 truncate">
+                    {activeVideoName} ({formatBytes(activeVideoSize)})
+                  </p>
+                </div>
               )}
             </div>
 
@@ -1038,6 +1181,7 @@ export function YouTubeUploadPage({
                     aria-label="Remove subtitle file"
                     onClick={() => {
                       setSubtitleTrack(null);
+                      setSubtitleName('');
                       setSubtitleError(null);
                     }}
                     className="p-2 rounded-lg bg-[#080C17] border border-white/[0.08] text-slate-400 hover:text-rose-300"
@@ -1048,22 +1192,36 @@ export function YouTubeUploadPage({
               </div>
 
               {subtitleTrack && (
-                <div className="space-y-2">
-                  <label className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-300">
-                    <span>Subtitle Language</span>
-                    <select
-                      value={subtitleLanguage}
-                      disabled={uploading}
-                      onChange={(e) => setSubtitleLanguage(e.target.value)}
-                      className="w-full xs:w-auto px-2.5 py-1.5 rounded-md bg-[#080C17] border border-white/[0.1] text-slate-100"
-                    >
-                      {YOUTUBE_LANGUAGES.filter((l) => l.code).map((lang) => (
-                        <option key={lang.code} value={lang.code}>
-                          {lang.label}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
+                <div className="space-y-2.5">
+                  <div className="grid grid-cols-1 xs:grid-cols-2 gap-2 text-[11px] text-slate-300">
+                    <label className="space-y-1">
+                      <span className="block text-slate-400">Subtitle Track Name</span>
+                      <input
+                        type="text"
+                        maxLength={60}
+                        disabled={uploading}
+                        value={subtitleName}
+                        onChange={(e) => setSubtitleName(e.target.value)}
+                        placeholder="e.g. Official Lyrics"
+                        className="w-full px-2.5 py-1.5 rounded-md bg-[#080C17] border border-white/[0.1] text-slate-100 focus:border-amber-400 focus:outline-none"
+                      />
+                    </label>
+                    <label className="space-y-1">
+                      <span className="block text-slate-400">Subtitle Language</span>
+                      <select
+                        value={subtitleLanguage}
+                        disabled={uploading}
+                        onChange={(e) => setSubtitleLanguage(e.target.value)}
+                        className="w-full px-2.5 py-1.5 rounded-md bg-[#080C17] border border-white/[0.1] text-slate-100"
+                      >
+                        {YOUTUBE_LANGUAGES.filter((l) => l.code).map((lang) => (
+                          <option key={lang.code} value={lang.code}>
+                            {lang.label}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                  </div>
 
                   {!captionsAuthorized && (
                     <div className="p-2.5 rounded-lg bg-amber-500/10 border border-amber-500/30 text-[11px] text-amber-100 space-y-1.5">
