@@ -8,6 +8,7 @@ import type {
 import { isSafeMediaUrl, sanitizeMultilineText, sanitizeText } from './security';
 import { normalizeHookConfig } from './hookEngine';
 import { normalizeLayerOrder } from './easing';
+import { sanitizeSlideShowForStorage } from './slideUtils';
 
 const PROJECTS_KEY = 'sainiwalaa_studio_projects_v1';
 const SETTINGS_KEY = 'sainiwalaa_studio_settings_v1';
@@ -364,6 +365,7 @@ export function normalizeProject(raw: Partial<StudioProject> & { id: string; nam
       ? normalizeLayerOrder(raw.layers)
       : undefined,
     hookConfig: raw.hookConfig ? normalizeHookConfig(raw.hookConfig) : undefined,
+    slideShowConfig: sanitizeSlideShowForStorage(raw.slideShowConfig),
     exportSettings: raw.exportSettings
       ? { ...base.exportSettings!, ...raw.exportSettings }
       : base.exportSettings,

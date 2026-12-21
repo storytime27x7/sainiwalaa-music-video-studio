@@ -24,6 +24,10 @@ import {
   computeHookCameraTransform,
   renderHookEngineOverlay,
 } from './hookEngine';
+import {
+  renderOriginalSlideLayout,
+  type SlideMediaElement,
+} from './slideRenderer';
 
 export interface RenderLayerCache {
   eqGradKey?: string;
@@ -43,6 +47,7 @@ export interface RenderResources {
   bgVideo: HTMLVideoElement | null;
   logoImage: HTMLImageElement | HTMLCanvasElement | OffscreenCanvas | null;
   productImages?: Array<HTMLImageElement | HTMLCanvasElement | OffscreenCanvas | null>;
+  slideImages?: SlideMediaElement[];
   cachedBgCanvas?: HTMLCanvasElement | OffscreenCanvas | null;
   cache?: RenderLayerCache;
   preferFastShadows?: boolean;
@@ -93,6 +98,7 @@ export function canUseStaticBackgroundCache(project: StudioProject): boolean {
   }
   const fxEnabled = tracks.find((t) => t.id === 'effects')?.enabled ?? true;
   if (project.instagramStyleId) return false;
+  if (project.slideShowConfig?.enabled) return false;
   if (project.hookConfig?.enabled) return false;
   if (fxEnabled && hasAny2026Effect(effects)) return false;
   const hasImageEffects =
@@ -1129,8 +1135,19 @@ export function renderStudioFrame(
     renderLyricsLayer(1);
   }
 
-  // 7. Special Reel Modes (Shayari Reel & Affiliate Product Reel)
-  if (project.mode === 'shayari-reel' && project.shayariConfig) {
+  // 7. Special Reel Modes (Slide Show Templates, Shayari Reel & Affiliate Product Reel)
+  if (project.slideShowConfig?.enabled && project.slideShowConfig.slides.length > 0) {
+    renderOriginalSlideLayout(
+      ctx,
+      width,
+      height,
+      project.slideShowConfig,
+      resources.slideImages ?? [],
+      timeSec,
+      scaleRef,
+      analysis,
+    );
+  } else if (project.mode === 'shayari-reel' && project.shayariConfig) {
     renderShayariSlideOverlay(ctx, width, height, project.shayariConfig, timeSec, scaleRef);
   } else if (project.mode === 'affiliate-reel' && project.affiliateConfig) {
     renderAffiliateReelScene(

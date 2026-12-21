@@ -49,6 +49,7 @@ export function PreviewStage({
   const logoImgRef = useRef<HTMLImageElement | null>(null);
   const bgVideoRef = useRef<HTMLVideoElement | null>(null);
   const productImgsRef = useRef<Array<HTMLImageElement | null>>([]);
+  const slideMediaRef = useRef<Array<HTMLImageElement | HTMLVideoElement | null>>([]);
 
   // Sync background image resource
   useEffect(() => {
@@ -174,6 +175,76 @@ export function PreviewStage({
     };
   }, [project.mode, project.affiliateConfig?.photos]);
 
+  // Sync VN-inspired Slide Show photos & videos (from previewUrl or IndexedDB mediaKey)
+  useEffect(() => {
+    let cancelled = false;
+    const createdUrls: string[] = [];
+    const slides = project.slideShowConfig?.enabled ? project.slideShowConfig.slides : [];
+    if (slides.length === 0) {
+      slideMediaRef.current = [];
+      return;
+    }
+    const loadAllSlides = async () => {
+      const loaded: Array<HTMLImageElement | HTMLVideoElement | null> = [];
+      for (const s of slides) {
+        if (s.mediaType === 'placeholder') {
+          loaded.push(null);
+          continue;
+        }
+        let src = s.previewUrl;
+        if (!src && s.mediaKey) {
+          const stored = await loadCategorizedMedia(s.mediaKey);
+          if (stored?.blob) {
+            src = URL.createObjectURL(stored.blob);
+            createdUrls.push(src);
+          }
+        }
+        if (!src) {
+          loaded.push(null);
+          continue;
+        }
+        if (s.mediaType === 'video') {
+          const vid = document.createElement('video');
+          vid.crossOrigin = 'anonymous';
+          vid.muted = true;
+          vid.loop = true;
+          vid.playsInline = true;
+          vid.src = src;
+          vid.load();
+          loaded.push(vid);
+        } else {
+          const img = await new Promise<HTMLImageElement | null>((resolve) => {
+            const el = new Image();
+            el.crossOrigin = 'anonymous';
+            el.onload = () => resolve(el);
+            el.onerror = () => resolve(null);
+            el.src = src!;
+          });
+          loaded.push(img);
+        }
+      }
+      if (!cancelled) {
+        slideMediaRef.current = loaded;
+      }
+    };
+    void loadAllSlides();
+    return () => {
+      cancelled = true;
+      for (const el of slideMediaRef.current) {
+        if (el instanceof HTMLVideoElement) {
+          el.pause();
+        }
+      }
+      for (const u of createdUrls) {
+        try {
+          URL.revokeObjectURL(u);
+        } catch {
+          // ignore
+        }
+      }
+    };
+  }, [project.slideShowConfig?.enabled, project.slideShowConfig?.slides]);
+
   // Ensure Hindi/Devanagari and custom studio fonts load before preview draw
   useEffect(() => {
     const fams = [
@@ -210,11 +281,24 @@ export function PreviewStage({
         : timelineTimeSec;
 
       const analysis = audioEngine.getLiveAnalysisFrame();
+      // Keep video slides synced with play state / playhead
+      for (const m of slideMediaRef.current) {
+        if (m instanceof HTMLVideoElement && Number.isFinite(m.duration) && m.duration > 0) {
+          if (isPlaying) {
+            if (m.paused) void m.play().catch(() => undefined);
+          } else {
+            m.pause();
+            m.currentTime = relTime % m.duration;
+          }
+        }
+      }
+
       const resources: RenderResources = {
         bgImage: bgImgRef.current,
         bgVideo: bgVideoRef.current,
         logoImage: logoImgRef.current,
         productImages: productImgsRef.current,
+        slideImages: slideMediaRef.current,
       };
 
       renderStudioFrame(ctx, previewW, previewH, project, analysis, relTime, resources);

@@ -4,6 +4,7 @@ import { AudioMixerPage } from './components/AudioMixerPage';
 import { DashboardPage } from './components/DashboardPage';
 import { ExportModal } from './components/ExportModal';
 import { HelpPage } from './components/HelpPage';
+import { HotTemplatesPage } from './components/HotTemplatesPage';
 import { InstagramPublishPage } from './components/InstagramPublishPage';
 import { InstagramTemplatesPage } from './components/InstagramTemplatesPage';
 import { MusicBundlePage } from './components/MusicBundlePage';
@@ -21,6 +22,7 @@ import { TopBar } from './components/TopBar';
 import { YouTubeUploadPage } from './components/YouTubeUploadPage';
 import type {
   ExportedVideoResult,
+  HotSlideTemplate,
   InstagramReelTemplate,
   LibrarySong,
   PageId,
@@ -33,6 +35,7 @@ import type {
 } from './types/studio';
 import { AudioStudioEngine, extractWaveformPeaks } from './utils/audioAnalysis';
 import { createDefaultHookConfig, inferHookCategoryFromTemplate } from './utils/hookEngine';
+import { createSlideShowFromTemplate } from './utils/slideUtils';
 import { deleteActiveJob, reconcileInterruptedJobsOnBoot } from './utils/jobStorage';
 import { loadMusicLibrary, saveMusicLibrary } from './utils/libraryStorage';
 import {
@@ -486,6 +489,7 @@ export default function App() {
       ...p,
       activeTemplateId: template.id,
       instagramStyleId: template.instagramStyleId ?? null,
+      slideShowConfig: p.slideShowConfig ? { ...p.slideShowConfig, enabled: false } : undefined,
       format: isIg26 ? 'shorts' : p.format,
       fps: isIg26 ? 30 : p.fps,
       showSafeZoneGuides: isIg26 ? true : p.showSafeZoneGuides,
@@ -535,6 +539,48 @@ export default function App() {
         : [...current, templateId];
       return { ...prev, favoriteInstagramTemplateIds: next };
     });
+  };
+
+  const handleToggleFavoriteHotTemplate = (templateId: string) => {
+    setSettings((prev) => {
+      const current = prev.favoriteHotTemplateIds ?? [];
+      const next = current.includes(templateId)
+        ? current.filter((id) => id !== templateId)
+        : [...current, templateId];
+      return { ...prev, favoriteHotTemplateIds: next };
+    });
+  };
+
+  const handleApplyHotTemplate = (template: HotSlideTemplate) => {
+    const slideShow = createSlideShowFromTemplate(template);
+    updateActiveProject((p) => ({
+      ...p,
+      activeTemplateId: template.id,
+      instagramStyleId: null,
+      format: template.format,
+      fps: 30,
+      showSafeZoneGuides: template.format === 'shorts',
+      slideShowConfig: slideShow,
+      background: {
+        ...p.background,
+        mode: 'solid',
+        color1: template.palette[0],
+        color2: template.palette[1],
+      },
+      visualizer: {
+        ...p.visualizer,
+        enabled: false,
+      },
+      textOverlay: {
+        ...p.textOverlay,
+        title: '',
+        subtitle: '',
+        artist: '',
+        album: '',
+        customText: '',
+      },
+    }));
+    setActivePage('studio');
   };
 
   const handleCreateProject = () => {
@@ -938,6 +984,14 @@ export default function App() {
               favoriteIds={settings.favoriteInstagramTemplateIds ?? []}
               onToggleFavorite={handleToggleFavoriteIgTemplate}
               onApplyTemplate={handleApplyInstagramTemplate}
+            />
+          )}
+
+          {activePage === 'hot-templates' && (
+            <HotTemplatesPage
+              favoriteIds={settings.favoriteHotTemplateIds ?? []}
+              onToggleFavorite={handleToggleFavoriteHotTemplate}
+              onApplyTemplate={handleApplyHotTemplate}
             />
           )}
 

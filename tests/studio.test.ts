@@ -33,6 +33,24 @@ import {
   ADVANCED_2026_EFFECT_LIST,
   hasAny2026Effect,
 } from '../src/utils/canvasEffects2026.ts';
+import { HOT_SLIDE_TEMPLATES } from '../src/data/hotTemplates.ts';
+import { HOT_TEMPLATE_CATEGORIES, MAX_SLIDE_ITEMS } from '../src/types/studio.ts';
+import {
+  SLIDE_TRANSITION_OPTIONS,
+  TEXT_SLIDE_ANIMATION_OPTIONS,
+  computeSlideMotion,
+} from '../src/utils/slideAnimations.ts';
+import {
+  applyBeatSyncTiming,
+  autoBuildSlideshowFromFiles,
+  createSlideShowFromTemplate,
+  deleteSlide,
+  duplicateSlide,
+  getSlideShowTotalDuration,
+  reorderSlides,
+  sanitizeSlideShowForStorage,
+} from '../src/utils/slideUtils.ts';
+import { findActiveSlide } from '../src/utils/slideRenderer.ts';
 import {
   findActiveCaption,
   parseLrcOrTimedLyrics,
@@ -1733,5 +1751,95 @@ test('canvasEffects2026 & regression: 20 unique FX, cache invalidation, legacy p
   const allIds = new Set([...STUDIO_TEMPLATES.map((t) => t.id), ...INSTAGRAM_2026_TEMPLATES.map((t) => t.id)]);
   assert.equal(allIds.size, 82);
 });
+
+test('VN-inspired Hot Templates: full category coverage, 23 text animations, 16 transitions, zero ID collisions', () => {
+  assert.equal(TEXT_SLIDE_ANIMATION_OPTIONS.length, 23);
+  assert.equal(new Set(TEXT_SLIDE_ANIMATION_OPTIONS.map((a) => a.id)).size, 23);
+  assert.equal(SLIDE_TRANSITION_OPTIONS.length, 16);
+  assert.equal(new Set(SLIDE_TRANSITION_OPTIONS.map((t) => t.id)).size, 16);
+
+  // Every non-"All" category has at least 1 original template
+  const missingCats = HOT_TEMPLATE_CATEGORIES.filter(
+    (cat) => cat !== 'All Hot Templates' && !HOT_SLIDE_TEMPLATES.some((t) => t.categories.includes(cat)),
+  );
+  assert.deepEqual(missingCats, [], `missing hot template categories: ${missingCats.join(', ')}`);
+
+  // Zero ID collisions across all 3 template collections
+  const combined = new Set([
+    ...STUDIO_TEMPLATES.map((t) => t.id),
+    ...INSTAGRAM_2026_TEMPLATES.map((t) => t.id),
+    ...HOT_SLIDE_TEMPLATES.map((t) => t.id),
+  ]);
+  assert.equal(combined.size, STUDIO_TEMPLATES.length + INSTAGRAM_2026_TEMPLATES.length + HOT_SLIDE_TEMPLATES.length);
+
+  // Motion transforms produce valid finite values
+  for (const m of ['none', 'zoom-in', 'zoom-out', 'pan-left', 'pan-right', 'rotate', 'parallax', 'ken-burns'] as const) {
+    const res = computeSlideMotion(m, 0.5, 1, 0.3);
+    assert.ok(Number.isFinite(res.zoom) && res.zoom >= 1);
+  }
+});
+
+test('slideUtils & slideRenderer: 1-20 slide limits, reorder, duplicate, delete, beat-sync, transitions & storage sanitization', () => {
+  const sampleTpl = HOT_SLIDE_TEMPLATES[0];
+  const cfg = createSlideShowFromTemplate(sampleTpl);
+  assert.equal(cfg.enabled, true);
+  assert.ok(cfg.slides.length >= 2);
+  assert.ok(getSlideShowTotalDuration(cfg) > 0);
+
+  // Cache invalidated when slideShowConfig is active
+  const proj = createNewProject('Slide Test');
+  proj.background.mode = 'solid';
+  proj.effects = {
+    ...proj.effects,
+    movingBg: false,
+    smoothZoom: false,
+    gradientAnimation: false,
+    cameraShake: false,
+    parallax3d: false,
+  };
+  assert.equal(canUseStaticBackgroundCache({ ...proj, slideShowConfig: cfg }), false);
+
+  // Active slide & transition lookup
+  const s0 = findActiveSlide(cfg, 0.2);
+  assert.equal(s0?.activeIndex, 0);
+  const s1Trans = findActiveSlide(cfg, cfg.slides[0].duration + 0.1);
+  assert.equal(s1Trans?.activeIndex, 1);
+  assert.equal(s1Trans?.isTransitioning, true);
+
+  // Reorder, duplicate up to MAX_SLIDE_ITEMS=20, delete down to min 1
+  const swapped = reorderSlides(cfg.slides, 0, 1);
+  assert.equal(swapped[1].id, cfg.slides[0].id);
+
+  let grown = [...cfg.slides];
+  for (let i = 0; i < 25; i++) {
+    grown = duplicateSlide(grown, grown[0].id);
+  }
+  assert.equal(grown.length, MAX_SLIDE_ITEMS);
+
+  let shrunk = [...cfg.slides];
+  for (let i = 0; i < 10; i++) {
+    shrunk = deleteSlide(shrunk, shrunk[0].id);
+  }
+  assert.equal(shrunk.length, 1);
+
+  // Beat sync updates all slide durations uniformly
+  const synced = applyBeatSyncTiming(cfg.slides, 120, 4);
+  assert.equal(synced[0].duration, 2);
+  assert.equal(synced[0].textLayers[0].endTime, 2);
+
+  // Auto-fill fills placeholders first and caps at 20
+  const filled = autoBuildSlideshowFromFiles(cfg.slides, [
+    { fileName: 'a.jpg', mediaKey: 'product:a', previewUrl: 'blob:http://local/a', mediaType: 'image' },
+    { fileName: 'b.mp4', mediaKey: 'product:b', previewUrl: 'blob:http://local/b', mediaType: 'video' },
+  ]);
+  assert.equal(filled[0].mediaType, 'image');
+  assert.equal(filled[1].mediaType, 'video');
+
+  // Sanitization strips ephemeral blob URLs while keeping mediaKey
+  const sanitized = sanitizeSlideShowForStorage({ ...cfg, slides: filled });
+  assert.equal(sanitized?.slides[0].previewUrl, null);
+  assert.equal(sanitized?.slides[0].mediaKey, 'product:a');
+});
+
 
 

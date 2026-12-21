@@ -29,6 +29,7 @@ const PAGE_TITLES: Record<PageId, string> = {
   projects: 'My Projects',
   templates: 'Video Templates',
   'instagram-templates': 'Instagram Reels 2026',
+  'hot-templates': 'Hot Templates',
   youtube: 'YouTube Upload',
   instagram: 'Instagram Reels',
   storage: 'Storage Manager',

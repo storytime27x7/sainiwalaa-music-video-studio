@@ -32,6 +32,7 @@ import { ExportPanel } from './ExportPanel';
 import { HookEnginePanel } from './HookEnginePanel';
 import { LayerEditorPanel } from './LayerEditorPanel';
 import { PreviewStage } from './PreviewStage';
+import { SlideTemplateEditor } from './SlideTemplateEditor';
 import { TimelinePanel } from './TimelinePanel';
 import { VideoDesignerPanel, type DesignSection } from './VideoDesignerPanel';
 import { createDefaultHookConfig, inferHookCategoryFromTemplate } from '../utils/hookEngine';
@@ -418,6 +419,18 @@ export function StudioWorkflow({
               />
             </div>
           </div>
+
+          {/* Slide Template Editor (Simple & Advanced modes whenever a Hot Slide Template is active) */}
+          {project.slideShowConfig?.enabled && (
+            <SlideTemplateEditor
+              project={project}
+              onUpdateProject={onUpdateProject}
+              onJumpToMusic={() => setStep(1)}
+              onJumpToPreview={() => setStep(3)}
+              onJumpToExport={() => setStep(4)}
+              onJumpToWatermark={() => handleJumpToEdit('logo')}
+            />
+          )}
 
           {/* Simple Mode: compact 10s Hook quick-toggle */}
           {uiMode === 'simple' && (

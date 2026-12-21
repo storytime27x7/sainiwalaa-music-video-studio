@@ -9,6 +9,7 @@ export type PageId =
   | 'projects'
   | 'templates'
   | 'instagram-templates'
+  | 'hot-templates'
   | 'youtube'
   | 'instagram'
   | 'storage'
@@ -238,6 +239,261 @@ export type InstagramStyleId =
   | 'promo-flash-drop';
 
 export type RenderLayerId = 'effects' | 'visualizer' | 'text' | 'lyrics';
+
+export type HotTemplateCategory =
+  | 'All Hot Templates'
+  | '2026 Recap'
+  | 'Collage'
+  | 'Story'
+  | 'Instagram Story'
+  | 'Instagram Post'
+  | 'Minimalist'
+  | 'Travel'
+  | 'Travel Vlog'
+  | 'Reel'
+  | 'Fashion'
+  | 'Poster'
+  | 'Film'
+  | 'Birthday'
+  | 'Retro & Vintage'
+  | 'Love & Romantic'
+  | 'Wedding'
+  | 'Beats & Music'
+  | 'Memories'
+  | 'Party'
+  | 'AI Inspired'
+  | 'Sale & Offers'
+  | 'Business'
+  | 'Product Advertisement'
+  | 'Food'
+  | 'Family'
+  | 'Children'
+  | 'Festival'
+  | 'Christmas & New Year'
+  | 'Halloween'
+  | 'Graduation'
+  | 'Magazine'
+  | 'Social Media'
+  | 'Thumbnails'
+  | 'Aesthetic'
+  | 'Funny'
+  | 'Daily Vlog'
+  | 'Desh Bhakti'
+  | 'Bhajan'
+  | 'Rajasthani Folk'
+  | 'Hindi Songs'
+  | 'Shayari'
+  | 'Affiliate Product';
+
+export const HOT_TEMPLATE_CATEGORIES: HotTemplateCategory[] = [
+  'All Hot Templates',
+  '2026 Recap',
+  'Collage',
+  'Story',
+  'Instagram Story',
+  'Instagram Post',
+  'Minimalist',
+  'Travel',
+  'Travel Vlog',
+  'Reel',
+  'Fashion',
+  'Poster',
+  'Film',
+  'Birthday',
+  'Retro & Vintage',
+  'Love & Romantic',
+  'Wedding',
+  'Beats & Music',
+  'Memories',
+  'Party',
+  'AI Inspired',
+  'Sale & Offers',
+  'Business',
+  'Product Advertisement',
+  'Food',
+  'Family',
+  'Children',
+  'Festival',
+  'Christmas & New Year',
+  'Halloween',
+  'Graduation',
+  'Magazine',
+  'Social Media',
+  'Thumbnails',
+  'Aesthetic',
+  'Funny',
+  'Daily Vlog',
+  'Desh Bhakti',
+  'Bhajan',
+  'Rajasthani Folk',
+  'Hindi Songs',
+  'Shayari',
+  'Affiliate Product',
+];
+
+export type TextSlideAnimationId =
+  | 'slide-left'
+  | 'slide-right'
+  | 'slide-up'
+  | 'slide-down'
+  | 'smooth-reveal'
+  | 'typewriter'
+  | 'word-by-word'
+  | 'letter-by-letter'
+  | 'kinetic'
+  | 'flip-3d'
+  | 'zoom-in'
+  | 'zoom-out'
+  | 'bounce'
+  | 'mask-reveal'
+  | 'split-text'
+  | 'rotating'
+  | 'floating'
+  | 'glitch'
+  | 'neon-reveal'
+  | 'golden-shine'
+  | 'liquid-reveal'
+  | 'outline-to-fill'
+  | 'motion-blur';
+
+export type SlideTransitionId =
+  | 'smooth-slide'
+  | 'cube-3d'
+  | 'spin'
+  | 'zoom'
+  | 'swipe-reveal'
+  | 'film-burn'
+  | 'light-leak'
+  | 'flash'
+  | 'glitch'
+  | 'blur'
+  | 'mask-reveal'
+  | 'camera-push'
+  | 'parallax'
+  | 'split-screen'
+  | 'shape-wipe'
+  | 'motion-blur';
+
+export type SlideLayoutPreset =
+  | 'fashion-sale-poster'
+  | 'new-collection'
+  | 'travel-vlog'
+  | 'travel-adventure'
+  | 'pet-diary'
+  | 'graffiti-vlog'
+  | 'picnic-story'
+  | 'summer-music'
+  | 'minimalist-story'
+  | 'memories-recap'
+  | 'collage-grid-2'
+  | 'collage-grid-3'
+  | 'collage-grid-4'
+  | 'film-strip'
+  | 'polaroid-stack'
+  | 'split-duotone'
+  | 'magazine-cover'
+  | 'birthday-frame'
+  | 'wedding-gold'
+  | 'retro-ticket'
+  | 'neon-beats'
+  | 'food-menu'
+  | 'daily-diary'
+  | 'ai-cyber-card'
+  | 'festival-spark'
+  | 'thumbnail-bold'
+  | 'comic-funny';
+
+export type SlideMediaMotion =
+  | 'none'
+  | 'zoom-in'
+  | 'zoom-out'
+  | 'pan-left'
+  | 'pan-right'
+  | 'rotate'
+  | 'parallax'
+  | 'ken-burns';
+
+export interface SlideTextLayer {
+  id: string;
+  text: string;
+  fontFamily: StudioFontFamily;
+  fontSize: number; // scale 0.5 - 2.2
+  color: string;
+  accentColor: string;
+  positionX: number; // 0 - 100 %
+  positionY: number; // 0 - 100 %
+  align: 'left' | 'center' | 'right';
+  outline: boolean;
+  shadow: boolean;
+  opacity: number; // 0 - 1
+  speed: number; // 0.3 - 2.5
+  startTime: number; // seconds relative to slide
+  endTime: number; // seconds relative to slide
+  animation: TextSlideAnimationId;
+  bold?: boolean;
+  uppercase?: boolean;
+}
+
+export interface SlideItem {
+  id: string;
+  mediaType: 'image' | 'video' | 'placeholder';
+  mediaKey: string | null;
+  previewUrl: string | null;
+  fileName: string | null;
+  duration: number; // seconds
+  motion: SlideMediaMotion;
+  fit: BackgroundFit;
+  cropX: number; // -50 to 50
+  cropY: number; // -50 to 50
+  rotation: number; // -45 to 45 deg
+  transition: SlideTransitionId;
+  transitionDuration: number; // 0.25 - 1.5s
+  textLayers: SlideTextLayer[];
+}
+
+export interface SlideShowConfig {
+  enabled: boolean;
+  templateId: string | null;
+  layoutPreset: SlideLayoutPreset;
+  palette: [string, string, string];
+  beatSync: boolean;
+  bpmHint: number;
+  badgeText?: string;
+  stickerLabel?: string;
+  locationLabel?: string;
+  dateLabel?: string;
+  frameStyle: 'clean' | 'polaroid' | 'film' | 'editorial' | 'neon' | 'gold' | 'tape' | 'ticket';
+  slides: SlideItem[];
+}
+
+export interface HotSlideTemplate {
+  id: string;
+  name: string;
+  description: string;
+  categories: Array<Exclude<HotTemplateCategory, 'All Hot Templates'>>;
+  layoutPreset: SlideLayoutPreset;
+  format: AspectFormat;
+  palette: [string, string, string];
+  frameStyle: SlideShowConfig['frameStyle'];
+  defaultTransition: SlideTransitionId;
+  defaultTextAnimation: TextSlideAnimationId;
+  badgeText?: string;
+  stickerLabel?: string;
+  locationLabel?: string;
+  dateLabel?: string;
+  bpmHint?: number;
+  isHot?: boolean;
+  defaultSlides: Array<{
+    headline: string;
+    subtitle: string;
+    duration: number;
+    motion: SlideMediaMotion;
+    transition?: SlideTransitionId;
+    textAnimation?: TextSlideAnimationId;
+  }>;
+}
+
+export const MAX_SLIDE_ITEMS = 20;
 
 export type EasingCurve =
   | 'linear'
@@ -634,6 +890,7 @@ export interface StudioProject {
   tracks: TimelineTrack[];
   shayariConfig?: ShayariReelConfig;
   affiliateConfig?: AffiliateReelConfig;
+  slideShowConfig?: SlideShowConfig;
   exportSettings?: ProjectExportSettings;
 }
 
@@ -647,6 +904,7 @@ export interface StudioSettings {
   defaultUsername?: string;
   instagramBackendUrl?: string;
   favoriteInstagramTemplateIds?: string[];
+  favoriteHotTemplateIds?: string[];
 }
 
 export type ExportResolution = '480p' | '720p' | '1080p';

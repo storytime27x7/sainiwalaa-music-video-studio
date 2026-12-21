@@ -679,6 +679,7 @@ async function exportWithWebCodecs(params: {
   bgImage: HTMLImageElement | null;
   logoImage: HTMLImageElement | null;
   productImages: Array<HTMLImageElement | null>;
+  slideImages?: Array<HTMLImageElement | null>;
   exportStartMs: number;
   signal: AbortSignal;
   onProgress: (progress: ExportProgress) => void;
@@ -694,6 +695,7 @@ async function exportWithWebCodecs(params: {
     bgImage,
     logoImage,
     productImages,
+    slideImages,
     exportStartMs,
     signal,
     onProgress,
@@ -827,6 +829,7 @@ async function exportWithWebCodecs(params: {
       bgVideo,
       logoImage,
       productImages,
+      slideImages,
       cachedBgCanvas,
       cache: layerCache,
       preferFastShadows: true,
@@ -1041,6 +1044,7 @@ async function exportWithFfmpegWasm(params: {
   bgImage: HTMLImageElement | null;
   logoImage: HTMLImageElement | null;
   productImages: Array<HTMLImageElement | null>;
+  slideImages?: Array<HTMLImageElement | null>;
   exportStartMs: number;
   signal: AbortSignal;
   onProgress: (progress: ExportProgress) => void;
@@ -1055,6 +1059,7 @@ async function exportWithFfmpegWasm(params: {
     bgImage,
     logoImage,
     productImages,
+    slideImages,
     exportStartMs,
     signal,
     onProgress,
@@ -1140,6 +1145,7 @@ async function exportWithFfmpegWasm(params: {
       bgVideo,
       logoImage,
       productImages,
+      slideImages,
       cachedBgCanvas,
       cache: {},
       preferFastShadows: true,
@@ -1392,6 +1398,30 @@ async function loadAffiliateProductImages(
   return { images, tempUrls };
 }
 
+async function loadSlideMediaImages(
+  project: StudioProject,
+): Promise<{ images: Array<HTMLImageElement | null>; tempUrls: string[] }> {
+  const slides = project.slideShowConfig?.enabled ? project.slideShowConfig.slides ?? [] : [];
+  const tempUrls: string[] = [];
+  const images: Array<HTMLImageElement | null> = [];
+  for (const slide of slides) {
+    if (slide.mediaType === 'placeholder' || slide.mediaType === 'video') {
+      images.push(null);
+      continue;
+    }
+    let url = slide.previewUrl;
+    if (!url && slide.mediaKey) {
+      const stored = await loadCategorizedMedia(slide.mediaKey);
+      if (stored?.blob) {
+        url = URL.createObjectURL(stored.blob);
+        tempUrls.push(url);
+      }
+    }
+    images.push(url ? await loadImageElement(url) : null);
+  }
+  return { images, tempUrls };
+}
+
 export async function exportProjectToMp4(options: ExportOptions): Promise<ExportedVideoResult> {
   const {
     project,
@@ -1454,12 +1484,14 @@ export async function exportProjectToMp4(options: ExportOptions): Promise<Export
     project.textOverlay.fontFamily,
     'Noto Sans Devanagari',
     ...(project.shayariConfig?.slides.map((s) => s.fontFamily) ?? []),
+    ...(project.slideShowConfig?.slides.flatMap((s) => s.textLayers.map((t) => t.fontFamily)) ?? []),
+    ...(project.hookConfig?.fontFamily ? [project.hookConfig.fontFamily] : []),
   ];
 
   const audioTrack = project.tracks.find((t) => t.id === 'audio');
   const effectiveVolume = audioTrack && !audioTrack.enabled ? 0 : volume;
 
-  const [bgImage, logoImage, productRes, , webCodecsProbe] = await Promise.all([
+  const [bgImage, logoImage, productRes, slideRes, , webCodecsProbe] = await Promise.all([
     project.background.mode === 'image' && project.background.imageUrl
       ? loadImageElement(project.background.imageUrl)
       : Promise.resolve(null),
@@ -1467,6 +1499,7 @@ export async function exportProjectToMp4(options: ExportOptions): Promise<Export
       ? loadImageElement(project.logo.dataUrl)
       : Promise.resolve(null),
     loadAffiliateProductImages(project),
+    loadSlideMediaImages(project),
     ensureStudioFontsLoaded(fontFamilies),
     preferredEngine === 'ffmpeg'
       ? Promise.resolve<WebCodecsSelection>({
@@ -1484,7 +1517,7 @@ export async function exportProjectToMp4(options: ExportOptions): Promise<Export
   ]);
 
   const cleanupTempUrls = () => {
-    for (const u of productRes.tempUrls) {
+    for (const u of [...productRes.tempUrls, ...slideRes.tempUrls]) {
       revokeObjectUrlSafely(u);
     }
   };
@@ -1506,6 +1539,7 @@ export async function exportProjectToMp4(options: ExportOptions): Promise<Export
           bgImage,
           logoImage,
           productImages: productRes.images,
+          slideImages: slideRes.images,
           exportStartMs,
           signal,
           onProgress,
@@ -1534,6 +1568,7 @@ export async function exportProjectToMp4(options: ExportOptions): Promise<Export
         bgImage,
         logoImage,
         productImages: productRes.images,
+        slideImages: slideRes.images,
         exportStartMs,
         signal,
         onProgress,
