@@ -5,6 +5,7 @@ import { DashboardPage } from './components/DashboardPage';
 import { ExportModal } from './components/ExportModal';
 import { HelpPage } from './components/HelpPage';
 import { InstagramPublishPage } from './components/InstagramPublishPage';
+import { InstagramTemplatesPage } from './components/InstagramTemplatesPage';
 import { MusicBundlePage } from './components/MusicBundlePage';
 import { MusicLibraryPage } from './components/MusicLibraryPage';
 import { PrivacyPolicyPage } from './components/PrivacyPolicyPage';
@@ -20,6 +21,7 @@ import { TopBar } from './components/TopBar';
 import { YouTubeUploadPage } from './components/YouTubeUploadPage';
 import type {
   ExportedVideoResult,
+  InstagramReelTemplate,
   LibrarySong,
   PageId,
   RenderJobRecord,
@@ -478,13 +480,19 @@ export default function App() {
     if (template.background.mode === 'image') {
       void deleteProjectMediaSlot(resolvedActiveProject.id, 'bgImage');
     }
+    const isIg26 = Boolean(template.instagramStyleId);
     updateActiveProject((p) => ({
       ...p,
       activeTemplateId: template.id,
+      instagramStyleId: template.instagramStyleId ?? null,
+      format: isIg26 ? 'shorts' : p.format,
+      fps: isIg26 ? 30 : p.fps,
+      showSafeZoneGuides: isIg26 ? true : p.showSafeZoneGuides,
       visualizer: { ...template.visualizer },
       effects: { ...template.effects },
       background: {
         ...p.background,
+        color3: undefined,
         ...template.background,
       },
       textOverlay: {
@@ -493,6 +501,30 @@ export default function App() {
       },
     }));
     setActivePage('studio');
+  };
+
+  const handleApplyInstagramTemplate = (template: InstagramReelTemplate) => {
+    handleApplyTemplate(template);
+    const sample = template.sampleHindiText || template.sampleEnglishText;
+    if (sample) {
+      updateActiveProject((p) => ({
+        ...p,
+        textOverlay: {
+          ...p.textOverlay,
+          title: p.textOverlay.title === 'Midnight Echoes' ? sample : p.textOverlay.title,
+        },
+      }));
+    }
+  };
+
+  const handleToggleFavoriteIgTemplate = (templateId: string) => {
+    setSettings((prev) => {
+      const current = prev.favoriteInstagramTemplateIds ?? [];
+      const next = current.includes(templateId)
+        ? current.filter((id) => id !== templateId)
+        : [...current, templateId];
+      return { ...prev, favoriteInstagramTemplateIds: next };
+    });
   };
 
   const handleCreateProject = () => {
@@ -885,6 +917,15 @@ export default function App() {
             <TemplatesPage
               activeTemplateId={resolvedActiveProject.activeTemplateId}
               onApplyTemplate={handleApplyTemplate}
+            />
+          )}
+
+          {activePage === 'instagram-templates' && (
+            <InstagramTemplatesPage
+              activeTemplateId={resolvedActiveProject.activeTemplateId}
+              favoriteIds={settings.favoriteInstagramTemplateIds ?? []}
+              onToggleFavorite={handleToggleFavoriteIgTemplate}
+              onApplyTemplate={handleApplyInstagramTemplate}
             />
           )}
 

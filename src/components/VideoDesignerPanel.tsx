@@ -14,19 +14,21 @@ import {
   Waves,
 } from 'lucide-react';
 import { STUDIO_TEMPLATES } from '../data/templates';
-import type {
-  BackgroundFit,
-  BackgroundMode,
-  CaptionCue,
-  ColorGradePreset,
-  EffectsConfig,
-  ImageMotionType,
-  LogoPlacement,
-  StudioProject,
-  TextAnimation,
-  TextPosition,
-  VideoTemplate,
-  VisualizerType,
+import {
+  COLOR_GRADE_OPTIONS,
+  COLOR_PALETTE_PRESETS,
+  type BackgroundFit,
+  type BackgroundMode,
+  type CaptionCue,
+  type ColorGradePreset,
+  type EffectsConfig,
+  type ImageMotionType,
+  type LogoPlacement,
+  type StudioProject,
+  type TextAnimation,
+  type TextPosition,
+  type VideoTemplate,
+  type VisualizerType,
 } from '../types/studio';
 import {
   formatTime,
@@ -84,6 +86,18 @@ const EFFECT_TOGGLES: Array<{ key: BooleanEffectKey; label: string }> = [
   { key: 'particles', label: 'Particles' },
   { key: 'dustParticles', label: 'Floating Dust' },
   { key: 'diyaGlow', label: 'Diya / Candle Glow' },
+  { key: 'rgbSplit', label: 'RGB Split' },
+  { key: 'neonEdgeGlow', label: 'Neon Edge Glow' },
+  { key: 'anamorphicStreak', label: 'Anamorphic Streak' },
+  { key: 'smokeMist', label: 'Smoke / Mist' },
+  { key: 'sparks', label: 'Sparks' },
+  { key: 'fireflies', label: 'Fireflies' },
+  { key: 'embers', label: 'Embers' },
+  { key: 'filmGrain', label: 'Film Grain' },
+  { key: 'motionBlur', label: 'Motion Blur' },
+  { key: 'parallax3d', label: '3D Parallax' },
+  { key: 'cameraShake', label: 'Camera Shake' },
+  { key: 'smoothTransitions', label: 'Smooth Transitions' },
   { key: 'musicBars', label: 'Music Bars' },
   { key: 'movingBg', label: 'Moving Background' },
   { key: 'smoothZoom', label: 'Smooth Zoom' },
@@ -91,14 +105,7 @@ const EFFECT_TOGGLES: Array<{ key: BooleanEffectKey; label: string }> = [
   { key: 'soundReactive', label: 'Sound Reactive FX' },
 ];
 
-const COLOR_GRADES: Array<{ id: ColorGradePreset; label: string }> = [
-  { id: 'none', label: 'Natural' },
-  { id: 'warm', label: 'Warm' },
-  { id: 'cool', label: 'Cool' },
-  { id: 'cinematic', label: 'Cinematic' },
-  { id: 'golden', label: 'Golden' },
-  { id: 'moody', label: 'Moody' },
-];
+const COLOR_GRADES: Array<{ id: ColorGradePreset; label: string }> = COLOR_GRADE_OPTIONS;
 
 const IMAGE_MOTIONS: Array<{ id: ImageMotionType; label: string }> = [
   { id: 'none', label: 'Static (None)' },
@@ -550,20 +557,84 @@ export function VideoDesignerPanel({
                   />
                 </label>
                 {project.background.mode === 'gradient' && (
-                  <label className="space-y-1 text-xs">
-                    <span className="text-slate-400 block">Secondary Color</span>
-                    <input
-                      type="color"
-                      value={project.background.color2}
-                      onChange={(e) =>
-                        onUpdateProject((p) => ({
-                          ...p,
-                          background: { ...p.background, color2: e.target.value },
-                        }))
-                      }
-                      className="w-full h-9 rounded-md bg-[#080C17] border border-white/[0.1]"
-                    />
-                  </label>
+                  <>
+                    <label className="space-y-1 text-xs">
+                      <span className="text-slate-400 block">Secondary Color</span>
+                      <input
+                        type="color"
+                        value={project.background.color2}
+                        onChange={(e) =>
+                          onUpdateProject((p) => ({
+                            ...p,
+                            background: { ...p.background, color2: e.target.value },
+                          }))
+                        }
+                        className="w-full h-9 rounded-md bg-[#080C17] border border-white/[0.1]"
+                      />
+                    </label>
+                    <label className="space-y-1 text-xs col-span-2">
+                      <span className="text-slate-400 flex items-center justify-between">
+                        <span>3rd Gradient Color (Optional)</span>
+                        {project.background.color3 && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              onUpdateProject((p) => ({
+                                ...p,
+                                background: { ...p.background, color3: undefined },
+                              }))
+                            }
+                            className="text-[11px] text-amber-400 hover:underline"
+                          >
+                            Use 2-Color
+                          </button>
+                        )}
+                      </span>
+                      <input
+                        type="color"
+                        value={project.background.color3 ?? project.background.color2}
+                        onChange={(e) =>
+                          onUpdateProject((p) => ({
+                            ...p,
+                            background: { ...p.background, color3: e.target.value },
+                          }))
+                        }
+                        className="w-full h-9 rounded-md bg-[#080C17] border border-white/[0.1]"
+                      />
+                    </label>
+                    <div className="col-span-2 space-y-1.5 pt-1">
+                      <span className="text-[11px] text-slate-400 block">One-Click Color Palettes</span>
+                      <div className="flex flex-wrap gap-1.5">
+                        {COLOR_PALETTE_PRESETS.map((pal) => (
+                          <button
+                            key={pal.id}
+                            type="button"
+                            onClick={() =>
+                              onUpdateProject((p) => ({
+                                ...p,
+                                background: {
+                                  ...p.background,
+                                  mode: 'gradient',
+                                  color1: pal.color1,
+                                  color2: pal.color2,
+                                  color3: pal.color3,
+                                },
+                                effects: { ...p.effects, fxColor: pal.accent, particleColor: pal.accent },
+                                textOverlay: { ...p.textOverlay, accentColor: pal.accent },
+                              }))
+                            }
+                            className="inline-flex items-center gap-1.5 px-2 py-1 rounded-md bg-[#080C17] border border-white/[0.08] hover:border-amber-400/50 text-[10px] text-slate-300"
+                          >
+                            <span
+                              className="h-2.5 w-2.5 rounded-full shrink-0"
+                              style={{ background: `linear-gradient(135deg, ${pal.color1}, ${pal.accent})` }}
+                            />
+                            {pal.label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  </>
                 )}
               </div>
             )}
@@ -1747,6 +1818,289 @@ export function VideoDesignerPanel({
                         className="studio-range w-full"
                       />
                     </label>
+                  </div>
+
+                  {/* Instagram 2026 Fine Color, Lighting & Particle Controls */}
+                  <div className="space-y-3 pt-2 border-t border-white/[0.06] text-xs">
+                    <span className="text-[11px] font-medium text-slate-300 block">
+                      Lighting Direction, Particles &amp; Fine Color
+                    </span>
+                    <div className="grid grid-cols-2 gap-3">
+                      <label className="space-y-1">
+                        <span className="text-slate-400 block">Particle Color</span>
+                        <input
+                          type="color"
+                          value={project.effects.particleColor ?? project.effects.fxColor ?? '#F59E0B'}
+                          onChange={(e) =>
+                            onUpdateProject((p) => ({
+                              ...p,
+                              effects: { ...p.effects, particleColor: e.target.value },
+                            }))
+                          }
+                          className="w-full h-8 rounded-md bg-[#0D1322] border border-white/[0.1]"
+                        />
+                      </label>
+                      <label className="space-y-1">
+                        <span className="text-slate-400 flex justify-between">
+                          <span>Light Angle</span>
+                          <span className="font-mono text-slate-200">{Math.round(project.effects.lightAngle ?? 90)}°</span>
+                        </span>
+                        <input
+                          type="range"
+                          min={0}
+                          max={360}
+                          step={5}
+                          value={project.effects.lightAngle ?? 90}
+                          onChange={(e) =>
+                            onUpdateProject((p) => ({
+                              ...p,
+                              effects: { ...p.effects, lightAngle: Number(e.target.value) },
+                            }))
+                          }
+                          className="studio-range w-full"
+                        />
+                      </label>
+                      <label className="space-y-1">
+                        <span className="text-slate-400 flex justify-between">
+                          <span>Particle Density</span>
+                          <span className="font-mono text-slate-200">{(project.effects.particleDensity ?? 1).toFixed(1)}×</span>
+                        </span>
+                        <input
+                          type="range"
+                          min={0.2}
+                          max={2}
+                          step={0.1}
+                          value={project.effects.particleDensity ?? 1}
+                          onChange={(e) =>
+                            onUpdateProject((p) => ({
+                              ...p,
+                              effects: { ...p.effects, particleDensity: Number(e.target.value) },
+                            }))
+                          }
+                          className="studio-range w-full"
+                        />
+                      </label>
+                      <label className="space-y-1">
+                        <span className="text-slate-400 flex justify-between">
+                          <span>Glow Intensity</span>
+                          <span className="font-mono text-slate-200">{Math.round((project.effects.glowIntensity ?? 1) * 100)}%</span>
+                        </span>
+                        <input
+                          type="range"
+                          min={0}
+                          max={1.5}
+                          step={0.05}
+                          value={project.effects.glowIntensity ?? 1}
+                          onChange={(e) =>
+                            onUpdateProject((p) => ({
+                              ...p,
+                              effects: { ...p.effects, glowIntensity: Number(e.target.value) },
+                            }))
+                          }
+                          className="studio-range w-full"
+                        />
+                      </label>
+                      <label className="space-y-1">
+                        <span className="text-slate-400 flex justify-between">
+                          <span>Hue Shift</span>
+                          <span className="font-mono text-slate-200">{Math.round(project.effects.hueShift ?? 0)}°</span>
+                        </span>
+                        <input
+                          type="range"
+                          min={-180}
+                          max={180}
+                          step={5}
+                          value={project.effects.hueShift ?? 0}
+                          onChange={(e) =>
+                            onUpdateProject((p) => ({
+                              ...p,
+                              effects: { ...p.effects, hueShift: Number(e.target.value) },
+                            }))
+                          }
+                          className="studio-range w-full"
+                        />
+                      </label>
+                      <label className="space-y-1">
+                        <span className="text-slate-400 flex justify-between">
+                          <span>Temperature</span>
+                          <span className="font-mono text-slate-200">{Math.round(project.effects.temperature ?? 0)}</span>
+                        </span>
+                        <input
+                          type="range"
+                          min={-100}
+                          max={100}
+                          step={5}
+                          value={project.effects.temperature ?? 0}
+                          onChange={(e) =>
+                            onUpdateProject((p) => ({
+                              ...p,
+                              effects: { ...p.effects, temperature: Number(e.target.value) },
+                            }))
+                          }
+                          className="studio-range w-full"
+                        />
+                      </label>
+                      <label className="space-y-1">
+                        <span className="text-slate-400 flex justify-between">
+                          <span>Shadows</span>
+                          <span className="font-mono text-slate-200">{Math.round(project.effects.shadows ?? 0)}</span>
+                        </span>
+                        <input
+                          type="range"
+                          min={-100}
+                          max={100}
+                          step={5}
+                          value={project.effects.shadows ?? 0}
+                          onChange={(e) =>
+                            onUpdateProject((p) => ({
+                              ...p,
+                              effects: { ...p.effects, shadows: Number(e.target.value) },
+                            }))
+                          }
+                          className="studio-range w-full"
+                        />
+                      </label>
+                      <label className="space-y-1">
+                        <span className="text-slate-400 flex justify-between">
+                          <span>Highlights</span>
+                          <span className="font-mono text-slate-200">{Math.round(project.effects.highlights ?? 0)}</span>
+                        </span>
+                        <input
+                          type="range"
+                          min={-100}
+                          max={100}
+                          step={5}
+                          value={project.effects.highlights ?? 0}
+                          onChange={(e) =>
+                            onUpdateProject((p) => ({
+                              ...p,
+                              effects: { ...p.effects, highlights: Number(e.target.value) },
+                            }))
+                          }
+                          className="studio-range w-full"
+                        />
+                      </label>
+                      <label className="space-y-1">
+                        <span className="text-slate-400 flex justify-between">
+                          <span>Bloom Intensity</span>
+                          <span className="font-mono text-slate-200">{Math.round((project.effects.bloomIntensity ?? 1) * 100)}%</span>
+                        </span>
+                        <input
+                          type="range"
+                          min={0}
+                          max={1.5}
+                          step={0.05}
+                          value={project.effects.bloomIntensity ?? 1}
+                          onChange={(e) =>
+                            onUpdateProject((p) => ({
+                              ...p,
+                              effects: { ...p.effects, bloomIntensity: Number(e.target.value) },
+                            }))
+                          }
+                          className="studio-range w-full"
+                        />
+                      </label>
+                      <label className="space-y-1">
+                        <span className="text-slate-400 flex justify-between">
+                          <span>RGB Split</span>
+                          <span className="font-mono text-slate-200">{Math.round((project.effects.rgbSplitIntensity ?? 0.3) * 100)}%</span>
+                        </span>
+                        <input
+                          type="range"
+                          min={0}
+                          max={1}
+                          step={0.05}
+                          value={project.effects.rgbSplitIntensity ?? 0.3}
+                          onChange={(e) =>
+                            onUpdateProject((p) => ({
+                              ...p,
+                              effects: { ...p.effects, rgbSplitIntensity: Number(e.target.value) },
+                            }))
+                          }
+                          className="studio-range w-full"
+                        />
+                      </label>
+                      <label className="space-y-1">
+                        <span className="text-slate-400 flex justify-between">
+                          <span>Film Grain</span>
+                          <span className="font-mono text-slate-200">{Math.round((project.effects.filmGrainIntensity ?? 0.35) * 100)}%</span>
+                        </span>
+                        <input
+                          type="range"
+                          min={0}
+                          max={1}
+                          step={0.05}
+                          value={project.effects.filmGrainIntensity ?? 0.35}
+                          onChange={(e) =>
+                            onUpdateProject((p) => ({
+                              ...p,
+                              effects: { ...p.effects, filmGrainIntensity: Number(e.target.value) },
+                            }))
+                          }
+                          className="studio-range w-full"
+                        />
+                      </label>
+                      <label className="space-y-1">
+                        <span className="text-slate-400 flex justify-between">
+                          <span>Camera Shake</span>
+                          <span className="font-mono text-slate-200">{Math.round((project.effects.cameraShakeIntensity ?? 0.3) * 100)}%</span>
+                        </span>
+                        <input
+                          type="range"
+                          min={0}
+                          max={1}
+                          step={0.05}
+                          value={project.effects.cameraShakeIntensity ?? 0.3}
+                          onChange={(e) =>
+                            onUpdateProject((p) => ({
+                              ...p,
+                              effects: { ...p.effects, cameraShakeIntensity: Number(e.target.value) },
+                            }))
+                          }
+                          className="studio-range w-full"
+                        />
+                      </label>
+                      <label className="space-y-1">
+                        <span className="text-slate-400 flex justify-between">
+                          <span>Motion Blur</span>
+                          <span className="font-mono text-slate-200">{Math.round((project.effects.motionBlurIntensity ?? 0.35) * 100)}%</span>
+                        </span>
+                        <input
+                          type="range"
+                          min={0}
+                          max={1}
+                          step={0.05}
+                          value={project.effects.motionBlurIntensity ?? 0.35}
+                          onChange={(e) =>
+                            onUpdateProject((p) => ({
+                              ...p,
+                              effects: { ...p.effects, motionBlurIntensity: Number(e.target.value) },
+                            }))
+                          }
+                          className="studio-range w-full"
+                        />
+                      </label>
+                      <label className="space-y-1">
+                        <span className="text-slate-400 flex justify-between">
+                          <span>3D Parallax</span>
+                          <span className="font-mono text-slate-200">{Math.round((project.effects.parallaxIntensity ?? 0.45) * 100)}%</span>
+                        </span>
+                        <input
+                          type="range"
+                          min={0}
+                          max={1}
+                          step={0.05}
+                          value={project.effects.parallaxIntensity ?? 0.45}
+                          onChange={(e) =>
+                            onUpdateProject((p) => ({
+                              ...p,
+                              effects: { ...p.effects, parallaxIntensity: Number(e.target.value) },
+                            }))
+                          }
+                          className="studio-range w-full"
+                        />
+                      </label>
+                    </div>
                   </div>
                 </div>
               )}

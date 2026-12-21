@@ -2,25 +2,29 @@ import { useState } from 'react';
 import {
   ArrowLeft,
   ArrowRight,
+  Camera,
   Check,
   Download,
   Eye,
   Monitor,
   Music2,
   Palette,
+  ShieldCheck,
   SlidersHorizontal,
   Smartphone,
   Sparkles,
 } from 'lucide-react';
-import type {
-  AspectFormat,
-  CreatorUiMode,
-  ExportedVideoResult,
-  StudioProject,
-  TrackId,
-  VideoTemplate,
+import {
+  FORMAT_SPECS,
+  type AspectFormat,
+  type CreatorUiMode,
+  type ExportedVideoResult,
+  type StudioProject,
+  type TrackId,
+  type VideoTemplate,
 } from '../types/studio';
 import type { AudioStudioEngine } from '../utils/audioAnalysis';
+import { renderStudioFrame } from '../utils/canvasRenderer';
 import type { MediaSlot } from '../utils/mediaStorage';
 import { sanitizeText } from '../utils/security';
 import { AudioEditorPanel } from './AudioEditorPanel';
@@ -101,15 +105,37 @@ export function StudioWorkflow({
     setStep(2);
   };
 
+  const handleDownloadCoverFrame = () => {
+    const spec = FORMAT_SPECS[project.format];
+    const canvas = document.createElement('canvas');
+    canvas.width = spec.width;
+    canvas.height = spec.height;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    const captureSec = project.coverFrameSec ?? timelineTimeSec;
+    renderStudioFrame(
+      ctx,
+      spec.width,
+      spec.height,
+      { ...project, showSafeZoneGuides: false },
+      audioEngine.getLiveAnalysisFrame(),
+      captureSec,
+      { bgImage: null, bgVideo: null, logoImage: null, isExporting: true },
+    );
+    const a = document.createElement('a');
+    a.href = canvas.toDataURL('image/png');
+    a.download = `${project.name.toLowerCase().replace(/[^a-z0-9]+/g, '_') || 'reel'}_cover.png`;
+    a.click();
+  };
+
   const simpleChecklist = [
-    { label: '1. Platform (प्लेटफ़ॉर्म)', done: true, action: () => onUpdateProject((p) => ({ ...p, format: p.format === 'shorts' ? 'landscape' : 'shorts' })) },
-    { label: '2. Song / Audio (गाना)', done: hasAudioBuffer, action: () => setStep(1) },
-    { label: '3. Template (टेम्पलेट)', done: Boolean(project.activeTemplateId), action: () => handleJumpToEdit('background') },
-    { label: '4. Photo / Media (फ़ोटो)', done: project.background.mode !== 'image' || Boolean(project.background.imageUrl), action: () => handleJumpToEdit('background') },
-    { label: '5. Title / Lyrics (टाइटल)', done: Boolean(project.textOverlay.title.trim()), action: () => handleJumpToEdit('lyrics') },
-    { label: '6. Logo / @Username', done: Boolean(project.logo.dataUrl || project.watermark?.username.trim()), action: () => handleJumpToEdit('logo') },
-    { label: '7. Preview (प्रीव्यू)', done: step >= 3, action: () => setStep(3) },
-    { label: '8. Export MP4 (डाउनलोड)', done: step === 4, action: () => setStep(4) },
+    { label: '1. Template (टेम्पलेट)', done: Boolean(project.activeTemplateId), action: () => handleJumpToEdit('background') },
+    { label: '2. Photo / Video', done: project.background.mode !== 'image' || Boolean(project.background.imageUrl), action: () => handleJumpToEdit('background') },
+    { label: '3. Music (गाना)', done: hasAudioBuffer, action: () => setStep(1) },
+    { label: '4. Text (टाइटल)', done: Boolean(project.textOverlay.title.trim()), action: () => handleJumpToEdit('lyrics') },
+    { label: '5. Color Style (रंग)', done: Boolean(project.effects.colorGrade && project.effects.colorGrade !== 'none') || Boolean(project.background.color3), action: () => handleJumpToEdit('effects') },
+    { label: '6. Preview (प्रीव्यू)', done: step >= 3, action: () => setStep(3) },
+    { label: '7. Export MP4', done: step === 4, action: () => setStep(4) },
   ];
 
   return (
@@ -166,17 +192,64 @@ export function StudioWorkflow({
               Reels / Shorts 9:16
             </button>
           </div>
+          {project.format === 'shorts' && (
+            <button
+              type="button"
+              onClick={() =>
+                onUpdateProject((p) => ({ ...p, showSafeZoneGuides: !p.showSafeZoneGuides }))
+              }
+              className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-medium border ${
+                project.showSafeZoneGuides
+                  ? 'bg-amber-500/15 text-amber-300 border-amber-500/35'
+                  : 'bg-[#080C17] text-slate-400 border-white/[0.08] hover:text-white'
+              }`}
+            >
+              <ShieldCheck className="h-3 w-3" />
+              Safe Zone
+            </button>
+          )}
+
+          <button
+            type="button"
+            onClick={handleDownloadCoverFrame}
+            title="Download clean cover frame PNG at current timestamp"
+            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-medium bg-[#080C17] text-slate-300 border border-white/[0.08] hover:border-amber-400/40 hover:text-white"
+          >
+            <Camera className="h-3 w-3 text-amber-400" />
+            Save Cover PNG
+          </button>
+
+          {hasAudioBuffer && project.audioMeta && (
+            <div className="inline-flex items-center gap-1 text-[11px] text-slate-400">
+              {([15, 30, 60] as const).map((sec) => (
+                <button
+                  key={sec}
+                  type="button"
+                  onClick={() => {
+                    const meta = project.audioMeta!;
+                    const end = Math.min(meta.duration, meta.trimStart + sec);
+                    if (end > meta.trimStart + 0.5) {
+                      onUpdateTrim(meta.trimStart, end);
+                    }
+                  }}
+                  className="px-2 py-1 rounded-md bg-[#080C17] border border-white/[0.08] hover:border-amber-400/40 text-slate-300 font-mono tabular-nums"
+                >
+                  {sec}s
+                </button>
+              ))}
+            </div>
+          )}
         </div>
 
         <span className="text-[11px] text-slate-400">
           {uiMode === 'simple'
-            ? 'Guided 8-step creator flow — click any step below'
-            : 'Full timeline, audio, lighting & grading controls visible'}
+            ? 'Guided 7-step creator flow — click any step below'
+            : 'Full timeline, audio, lighting, color grading & FX controls'}
         </span>
       </div>
 
       {uiMode === 'simple' && (
-        <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-1.5">
+        <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-1.5">
           {simpleChecklist.map((item) => (
             <button
               key={item.label}

@@ -42,13 +42,20 @@ import {
   saveProjectsToStorage,
   loadProjectsFromStorage,
 } from '../src/utils/projectStorage.ts';
-import { TEMPLATE_CATEGORIES } from '../src/types/studio.ts';
+import {
+  COLOR_GRADE_OPTIONS,
+  COLOR_PALETTE_PRESETS,
+  INSTAGRAM_TEMPLATE_CATEGORIES,
+  TEMPLATE_CATEGORIES,
+} from '../src/types/studio.ts';
 import { STUDIO_TEMPLATES } from '../src/data/templates.ts';
+import { INSTAGRAM_2026_TEMPLATES } from '../src/data/instagramTemplates.ts';
 import {
   buildImageFilterString,
   computeImageMotionTransform,
   findActiveShayariSlide,
 } from '../src/utils/canvasEffects.ts';
+import { computeCameraShakeOffset } from '../src/utils/canvasInstagramStyles.ts';
 import { markInterruptedRenderJobsList } from '../src/utils/jobStorage.ts';
 import {
   buildExportPlan,
@@ -1476,5 +1483,108 @@ test('videoExporter & canvasRenderer: targetVideoKbps clamping, ffmpegPreset, an
     canUseStaticBackgroundCache({ ...staticProj, effects: { ...staticProj.effects, brightness: 1.2 } }),
     false,
   );
+});
+
+test('Instagram Reels 2026: 42 unique templates, zero ID collision with 40 existing templates, 14 categories, Hindi & English copy', () => {
+  assert.equal(INSTAGRAM_TEMPLATE_CATEGORIES.length, 14);
+  assert.equal(INSTAGRAM_TEMPLATE_CATEGORIES[0], 'All Instagram');
+  assert.ok(INSTAGRAM_2026_TEMPLATES.length >= 20);
+  assert.equal(STUDIO_TEMPLATES.length, 40, 'all 40 existing studio templates must remain intact');
+
+  const existingIds = new Set(STUDIO_TEMPLATES.map((t) => t.id));
+  const igIds = new Set<string>();
+  for (const tpl of INSTAGRAM_2026_TEMPLATES) {
+    assert.ok(!igIds.has(tpl.id), `duplicate Instagram template ID: ${tpl.id}`);
+    assert.ok(!existingIds.has(tpl.id), `Instagram template ID collides with existing template: ${tpl.id}`);
+    igIds.add(tpl.id);
+    assert.equal(tpl.aspectHint, 'shorts');
+    assert.ok(tpl.instagramStyleId.length > 0);
+    assert.equal(tpl.colorPalette.length, 3);
+    assert.ok(tpl.igCategories.length >= 1);
+    assert.ok(tpl.sampleHindiText || tpl.sampleEnglishText, `missing sample text for ${tpl.id}`);
+  }
+
+  // Every non-All category must have at least 1 template
+  for (const cat of INSTAGRAM_TEMPLATE_CATEGORIES.slice(1)) {
+    const count = INSTAGRAM_2026_TEMPLATES.filter((t) =>
+      t.igCategories.includes(cat as Exclude<typeof cat, 'All Instagram'>),
+    ).length;
+    assert.ok(count >= 1, `Instagram category has zero templates: ${cat}`);
+  }
+
+  // All 12 core visual styles present
+  const styleIds = new Set(INSTAGRAM_2026_TEMPLATES.map((t) => t.instagramStyleId));
+  const requiredCoreStyles = [
+    'neon-cyber-pulse',
+    'luxury-gold-motion',
+    'cinematic-teal-orange',
+    'aurora-dreams',
+    'dark-red-bass',
+    'glassmorphism-motion',
+    'chrome-3d-motion',
+    'retro-film-glow',
+    'dreamy-pastel',
+    'electric-green-energy',
+    'cosmic-galaxy',
+    'minimal-typography',
+  ] as const;
+  for (const st of requiredCoreStyles) {
+    assert.ok(styleIds.has(st), `missing core 2026 style: ${st}`);
+  }
+
+  // Hindi Devanagari sample text present in Indian categories
+  const hindiTemplates = INSTAGRAM_2026_TEMPLATES.filter((t) => t.sampleHindiText);
+  assert.ok(hindiTemplates.length >= 20);
+});
+
+test('Instagram Reels 2026: color grades, hue/temp/shadows/highlights filters, 3D parallax, camera shake & cache invalidation', () => {
+  assert.ok(COLOR_GRADE_OPTIONS.length >= 10);
+  assert.ok(COLOR_PALETTE_PRESETS.length >= 8);
+
+  const baseFx = createNewProject().effects;
+  for (const g of ['cinematic', 'vibrant', 'moody', 'warm', 'cool', 'vintage', 'dreamy', 'royal-gold', 'neon-night', 'golden'] as const) {
+    const f = buildImageFilterString({ ...baseFx, colorGrade: g });
+    assert.notEqual(f, 'none', `color grade ${g} should produce filter string`);
+  }
+
+  const fineTuned = buildImageFilterString({
+    ...baseFx,
+    hueShift: 45,
+    temperature: 50,
+    shadows: 40,
+    highlights: -20,
+    colorGrade: 'none',
+  });
+  assert.match(fineTuned, /hue-rotate\(45deg\)/);
+  assert.match(fineTuned, /sepia\(/);
+  assert.match(fineTuned, /brightness\(/);
+
+  // 3D parallax modifies zoom/pan beyond static
+  const noP = computeImageMotionTransform({ ...baseFx, imageMotion: 'none', smoothZoom: false, soundReactive: false, parallax3d: false }, 2, 1);
+  const withP = computeImageMotionTransform({ ...baseFx, imageMotion: 'none', smoothZoom: false, soundReactive: false, parallax3d: true, parallaxIntensity: 0.7 }, 2, 1);
+  assert.ok(withP.zoom > noP.zoom);
+  assert.ok(Math.abs(withP.panX) > 0 || Math.abs(withP.panY) > 0);
+
+  // Camera shake bounded and zero when disabled
+  const shakeOff = computeCameraShakeOffset({ ...baseFx, cameraShake: false }, 1.2, 1);
+  assert.equal(shakeOff.x, 0);
+  assert.equal(shakeOff.y, 0);
+  const shakeOn = computeCameraShakeOffset({ ...baseFx, cameraShake: true, cameraShakeIntensity: 0.5, soundReactive: false }, 1.2, 1);
+  assert.ok(Math.abs(shakeOn.x) <= 10 && Math.abs(shakeOn.y) <= 10);
+
+  // Static background cache invalidated when Instagram style or camera shake is active
+  const staticProj = createNewProject();
+  staticProj.background.mode = 'solid';
+  staticProj.effects = {
+    ...staticProj.effects,
+    movingBg: false,
+    smoothZoom: false,
+    gradientAnimation: false,
+    cameraShake: false,
+    parallax3d: false,
+  };
+  assert.equal(canUseStaticBackgroundCache(staticProj), true);
+  assert.equal(canUseStaticBackgroundCache({ ...staticProj, instagramStyleId: 'aurora-dreams' }), false);
+  assert.equal(canUseStaticBackgroundCache({ ...staticProj, effects: { ...staticProj.effects, cameraShake: true } }), false);
 });
 

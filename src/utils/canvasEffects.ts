@@ -8,6 +8,7 @@ import type {
   WatermarkConfig,
 } from '../types/studio';
 import type { AudioAnalysisFrame } from './audioAnalysis';
+import { renderInstagramAdvancedFx } from './canvasInstagramStyles';
 
 function resolveFontStack(family: StudioFontFamily | string): string {
   if (family === 'Georgia') return 'Georgia, "Noto Sans Devanagari", serif';
@@ -43,16 +44,26 @@ function drawRoundedRectPath(
 }
 
 export function buildImageFilterString(effects: EffectsConfig): string {
-  const brightness = effects.brightness ?? 1;
-  const contrast = effects.contrast ?? 1;
-  const saturation = effects.saturation ?? 1;
+  const baseBrightness = effects.brightness ?? 1;
+  const baseContrast = effects.contrast ?? 1;
+  const baseSaturation = effects.saturation ?? 1;
+  const shadowsAdj = (effects.shadows ?? 0) / 400; // -0.25..0.25
+  const highlightsAdj = (effects.highlights ?? 0) / 400;
+  const brightness = Math.max(0.4, baseBrightness + shadowsAdj * 0.6 + highlightsAdj * 0.5);
+  const contrast = Math.max(0.5, baseContrast + highlightsAdj * 0.3 - shadowsAdj * 0.25);
+  const saturation = baseSaturation;
   const blur = effects.blur ?? 0;
+  const hueShift = effects.hueShift ?? 0;
+  const temperature = effects.temperature ?? 0; // -100..100
   const grade: ColorGradePreset = effects.colorGrade ?? 'none';
 
   const parts: string[] = [];
   if (Math.abs(brightness - 1) > 0.01) parts.push(`brightness(${brightness.toFixed(2)})`);
   if (Math.abs(contrast - 1) > 0.01) parts.push(`contrast(${contrast.toFixed(2)})`);
   if (Math.abs(saturation - 1) > 0.01) parts.push(`saturate(${saturation.toFixed(2)})`);
+  if (Math.abs(hueShift) > 0.5) parts.push(`hue-rotate(${Math.round(hueShift)}deg)`);
+  if (temperature > 4) parts.push(`sepia(${Math.min(0.45, temperature / 220).toFixed(2)})`);
+  if (temperature < -4) parts.push(`hue-rotate(${Math.round(temperature / 5)}deg)`);
   if (blur > 0.1) parts.push(`blur(${Math.min(12, blur).toFixed(1)}px)`);
 
   if (grade === 'warm') parts.push('sepia(0.18) saturate(1.12)');
@@ -60,6 +71,11 @@ export function buildImageFilterString(effects: EffectsConfig): string {
   else if (grade === 'cinematic') parts.push('contrast(1.14) saturate(0.92)');
   else if (grade === 'golden') parts.push('sepia(0.28) saturate(1.22) brightness(1.03)');
   else if (grade === 'moody') parts.push('brightness(0.88) contrast(1.12) saturate(0.75)');
+  else if (grade === 'vibrant') parts.push('saturate(1.32) contrast(1.08)');
+  else if (grade === 'vintage') parts.push('sepia(0.36) contrast(0.94) brightness(0.96) saturate(0.82)');
+  else if (grade === 'dreamy') parts.push('brightness(1.06) contrast(0.92) saturate(1.14)');
+  else if (grade === 'royal-gold') parts.push('sepia(0.24) contrast(1.12) saturate(1.18)');
+  else if (grade === 'neon-night') parts.push('contrast(1.2) saturate(1.35) brightness(0.95)');
 
   return parts.length > 0 ? parts.join(' ') : 'none';
 }
@@ -115,6 +131,13 @@ export function computeImageMotionTransform(
     blurPx = Math.max(0, Math.sin(timeSec * 0.6 * speed) * 2.2);
   }
 
+  if (effects.parallax3d) {
+    const pInt = Math.max(0.1, Math.min(1, effects.parallaxIntensity ?? 0.45));
+    zoom = Math.max(zoom, 1.06 + pInt * 0.05);
+    panX += Math.sin(timeSec * 0.42 * speed) * 24 * pInt * scaleRef;
+    panY += Math.cos(timeSec * 0.34 * speed) * 16 * pInt * scaleRef;
+  }
+
   return { zoom, panX, panY, blurPx, alpha };
 }
 
@@ -147,8 +170,11 @@ export function renderAdvancedLightingAndParticles(
 
   // Color grade subtle overlay tint
   const grade = effects.colorGrade ?? 'none';
-  if (grade === 'warm' || grade === 'golden') {
-    ctx.fillStyle = grade === 'golden' ? `rgba(245, 158, 11, ${0.09 * fxOpacity})` : `rgba(251, 146, 60, ${0.07 * fxOpacity})`;
+  if (grade === 'warm' || grade === 'golden' || grade === 'royal-gold') {
+    ctx.fillStyle =
+      grade === 'golden' || grade === 'royal-gold'
+        ? `rgba(245, 158, 11, ${0.09 * fxOpacity})`
+        : `rgba(251, 146, 60, ${0.07 * fxOpacity})`;
     ctx.fillRect(0, 0, width, height);
   } else if (grade === 'cool') {
     ctx.fillStyle = `rgba(56, 189, 248, ${0.08 * fxOpacity})`;
@@ -159,18 +185,34 @@ export function renderAdvancedLightingAndParticles(
     cg.addColorStop(1, `rgba(217, 119, 6, ${0.09 * fxOpacity})`);
     ctx.fillStyle = cg;
     ctx.fillRect(0, 0, width, height);
+  } else if (grade === 'dreamy') {
+    ctx.fillStyle = `rgba(244, 114, 182, ${0.06 * fxOpacity})`;
+    ctx.fillRect(0, 0, width, height);
+  } else if (grade === 'neon-night') {
+    const ng = ctx.createLinearGradient(0, 0, width, height);
+    ng.addColorStop(0, `rgba(56, 189, 248, ${0.08 * fxOpacity})`);
+    ng.addColorStop(1, `rgba(192, 132, 252, ${0.09 * fxOpacity})`);
+    ctx.fillStyle = ng;
+    ctx.fillRect(0, 0, width, height);
+  } else if (grade === 'vintage') {
+    ctx.fillStyle = `rgba(180, 83, 9, ${0.08 * fxOpacity})`;
+    ctx.fillRect(0, 0, width, height);
   }
 
-  // Soft / Golden / Neon Glow
-  if (effects.softGlow || effects.goldenGlow || effects.neonGlow) {
+  // Soft / Golden / Neon Glow (honors glowIntensity & lightAngle)
+  const glowScale = Math.max(0, Math.min(1.5, effects.glowIntensity ?? 1));
+  const lightRad = ((effects.lightAngle ?? 90) * Math.PI) / 180;
+  if ((effects.softGlow || effects.goldenGlow || effects.neonGlow) && glowScale > 0.01) {
     const glowColor = effects.goldenGlow
       ? '#FBBF24'
       : effects.neonGlow
         ? fxColor
         : '#FDE68A';
     const r = Math.max(width, height) * 0.55;
-    const g = ctx.createRadialGradient(width * 0.5, height * 0.42, 10, width * 0.5, height * 0.42, r);
-    const strength = effects.neonGlow ? 0.19 : 0.14;
+    const gx = width * (0.5 + Math.cos(lightRad) * 0.18);
+    const gy = height * (0.42 + Math.sin(lightRad) * 0.16);
+    const g = ctx.createRadialGradient(gx, gy, 10, gx, gy, r);
+    const strength = (effects.neonGlow ? 0.19 : 0.14) * glowScale;
     g.addColorStop(0, hexToRgba(glowColor, strength * a * bassBoost));
     g.addColorStop(1, hexToRgba(glowColor, 0));
     ctx.fillStyle = g;
@@ -179,7 +221,7 @@ export function renderAdvancedLightingAndParticles(
 
   // Spotlight
   if (effects.spotlight) {
-    const sx = width * (0.5 + Math.sin(timeSec * 0.25 * speed) * 0.12);
+    const sx = width * (0.5 + Math.cos(lightRad) * 0.2 + Math.sin(timeSec * 0.25 * speed) * 0.1);
     const sg = ctx.createRadialGradient(sx, 0, 10, sx, height * 0.45, Math.max(width, height) * 0.65);
     sg.addColorStop(0, hexToRgba('#FFFBEB', 0.18 * a));
     sg.addColorStop(0.5, hexToRgba(fxColor, 0.08 * a));
@@ -222,11 +264,12 @@ export function renderAdvancedLightingAndParticles(
     ctx.fillRect(0, 0, width, height);
   }
 
-  // Bloom halo
-  if (effects.bloom) {
+  // Bloom halo (honors bloomIntensity)
+  const bloomScale = Math.max(0, Math.min(1.5, effects.bloomIntensity ?? 1));
+  if (effects.bloom && bloomScale > 0.01) {
     const bR = Math.min(width, height) * 0.42;
     const bg = ctx.createRadialGradient(width * 0.5, height * 0.5, 20, width * 0.5, height * 0.5, bR);
-    bg.addColorStop(0, hexToRgba('#FEF3C7', 0.14 * a * bassBoost));
+    bg.addColorStop(0, hexToRgba('#FEF3C7', 0.14 * bloomScale * a * bassBoost));
     bg.addColorStop(1, 'rgba(254, 243, 199, 0)');
     ctx.fillStyle = bg;
     ctx.fillRect(0, 0, width, height);
@@ -274,21 +317,26 @@ export function renderAdvancedLightingAndParticles(
     }
   }
 
-  // Fine Floating Dust Particles
+  // Fine Floating Dust Particles (honors particleDensity & particleColor)
   if (effects.dustParticles) {
-    const count = 36;
+    const density = Math.max(0.2, Math.min(2, effects.particleDensity ?? 1));
+    const count = Math.round(36 * density);
+    const dustColor = effects.particleColor || '#FFFBEB';
     for (let i = 0; i < count; i++) {
       const s1 = ((i * 7919) % 1000) / 1000;
       const s2 = ((i * 15401) % 1000) / 1000;
       const px = ((s1 + Math.sin(timeSec * 0.25 * speed + i * 1.4) * 0.02) % 1) * width;
       const py = ((s2 + timeSec * 0.03 * speed * (0.5 + s1)) % 1) * height;
       const r = (1 + (i % 3) * 0.9) * scaleRef;
-      ctx.fillStyle = `rgba(255, 251, 235, ${(0.18 + s1 * 0.35) * a})`;
+      ctx.fillStyle = hexToRgba(dustColor, (0.18 + s1 * 0.35) * a);
       ctx.beginPath();
       ctx.arc(px, py, r, 0, Math.PI * 2);
       ctx.fill();
     }
   }
+
+  // Instagram 2026 advanced FX layers (smoke, sparks, embers, fireflies, streaks, neon edge, rgb split, motion blur, grain)
+  renderInstagramAdvancedFx(ctx, width, height, effects, analysis, timeSec, scaleRef, fxAlpha);
 
   // Vignette
   const vignette = Math.max(0, Math.min(0.9, effects.vignette ?? 0));

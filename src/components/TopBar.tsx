@@ -28,6 +28,7 @@ const PAGE_TITLES: Record<PageId, string> = {
   affiliate: 'Affiliate Reel',
   projects: 'My Projects',
   templates: 'Video Templates',
+  'instagram-templates': 'Instagram Reels 2026',
   youtube: 'YouTube Upload',
   instagram: 'Instagram Reels',
   storage: 'Storage Manager',

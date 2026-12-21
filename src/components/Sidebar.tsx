@@ -37,6 +37,7 @@ const NAV_ITEMS: Array<{ id: PageId; label: string; icon: typeof LayoutDashboard
   { id: 'bundle', label: 'Music Bundle Maker', icon: Layers },
   { id: 'projects', label: 'My Projects', icon: FolderKanban },
   { id: 'templates', label: 'Video Templates', icon: LayoutTemplate },
+  { id: 'instagram-templates', label: 'IG 2026 Reels', icon: Instagram },
   { id: 'youtube', label: 'YouTube Upload', icon: UploadCloud },
   { id: 'instagram', label: 'Instagram Reels', icon: Instagram },
   { id: 'storage', label: 'Storage Manager', icon: HardDrive },

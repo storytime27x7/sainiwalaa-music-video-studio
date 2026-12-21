@@ -8,6 +8,7 @@ export type PageId =
   | 'affiliate'
   | 'projects'
   | 'templates'
+  | 'instagram-templates'
   | 'youtube'
   | 'instagram'
   | 'storage'
@@ -58,7 +59,48 @@ export type ColorGradePreset =
   | 'cool'
   | 'cinematic'
   | 'golden'
-  | 'moody';
+  | 'moody'
+  | 'vibrant'
+  | 'vintage'
+  | 'dreamy'
+  | 'royal-gold'
+  | 'neon-night';
+
+export const COLOR_GRADE_OPTIONS: Array<{ id: ColorGradePreset; label: string }> = [
+  { id: 'none', label: 'Natural' },
+  { id: 'cinematic', label: 'Cinematic' },
+  { id: 'vibrant', label: 'Vibrant' },
+  { id: 'moody', label: 'Moody' },
+  { id: 'warm', label: 'Warm' },
+  { id: 'cool', label: 'Cool' },
+  { id: 'vintage', label: 'Vintage' },
+  { id: 'dreamy', label: 'Dreamy' },
+  { id: 'royal-gold', label: 'Royal Gold' },
+  { id: 'neon-night', label: 'Neon Night' },
+  { id: 'golden', label: 'Golden Glow' },
+];
+
+export interface ColorPalettePreset {
+  id: string;
+  label: string;
+  color1: string;
+  color2: string;
+  color3: string;
+  accent: string;
+}
+
+export const COLOR_PALETTE_PRESETS: ColorPalettePreset[] = [
+  { id: 'navy-amber', label: 'Navy Gold', color1: '#070B14', color2: '#1C1408', color3: '#2E1E09', accent: '#F59E0B' },
+  { id: 'cyber-neon', label: 'Cyber Neon', color1: '#09061C', color2: '#1E0B4B', color3: '#4C1D95', accent: '#38BDF8' },
+  { id: 'teal-orange', label: 'Teal Orange', color1: '#061B24', color2: '#0E3A47', color3: '#431D08', accent: '#FB923C' },
+  { id: 'aurora', label: 'Aurora', color1: '#061A21', color2: '#231144', color3: '#4A1044', accent: '#2DD4BF' },
+  { id: 'crimson-bass', label: 'Crimson', color1: '#0A0306', color2: '#2B070E', color3: '#4C0519', accent: '#F43F5E' },
+  { id: 'dreamy-pastel', label: 'Pastel', color1: '#23142B', color2: '#3B1E3D', color3: '#4B2830', accent: '#F9A8D4' },
+  { id: 'emerald-pulse', label: 'Emerald', color1: '#041410', color2: '#062C22', color3: '#0C4A2F', accent: '#34D399' },
+  { id: 'tricolor', label: 'Tricolor', color1: '#2B1406', color2: '#0E172A', color3: '#05261A', accent: '#FB923C' },
+  { id: 'royal-marwari', label: 'Marwari', color1: '#1E070D', color2: '#3A0B18', color3: '#2E1A08', accent: '#FBBF24' },
+  { id: 'cosmic', label: 'Galaxy', color1: '#040512', color2: '#14123D', color3: '#2E1065', accent: '#A78BFA' },
+];
 
 export type ImageMotionType =
   | 'none'
@@ -118,6 +160,85 @@ export type TemplateMotif =
   | 'shayari'
   | 'festival';
 
+export type InstagramTemplateCategory =
+  | 'All Instagram'
+  | 'Trending 2026'
+  | 'Cinematic'
+  | 'Neon & Glow'
+  | 'Luxury'
+  | 'Devotional'
+  | 'Desh Bhakti'
+  | 'Rajasthani'
+  | 'Hindi Songs'
+  | 'Romantic'
+  | 'Sad & Emotional'
+  | 'Attitude'
+  | 'Shayari'
+  | 'Product Promotion';
+
+export const INSTAGRAM_TEMPLATE_CATEGORIES: InstagramTemplateCategory[] = [
+  'All Instagram',
+  'Trending 2026',
+  'Cinematic',
+  'Neon & Glow',
+  'Luxury',
+  'Devotional',
+  'Desh Bhakti',
+  'Rajasthani',
+  'Hindi Songs',
+  'Romantic',
+  'Sad & Emotional',
+  'Attitude',
+  'Shayari',
+  'Product Promotion',
+];
+
+export type InstagramStyleId =
+  | 'neon-cyber-pulse'
+  | 'luxury-gold-motion'
+  | 'cinematic-teal-orange'
+  | 'aurora-dreams'
+  | 'dark-red-bass'
+  | 'glassmorphism-motion'
+  | 'chrome-3d-motion'
+  | 'retro-film-glow'
+  | 'dreamy-pastel'
+  | 'electric-green-energy'
+  | 'cosmic-galaxy'
+  | 'minimal-typography'
+  | 'desh-bhakti-tricolor'
+  | 'desh-bhakti-india-map'
+  | 'desh-bhakti-rays'
+  | 'desh-bhakti-soldier'
+  | 'desh-bhakti-type'
+  | 'bhajan-krishna-peacock'
+  | 'bhajan-mahadev-silver'
+  | 'bhajan-ram-diya'
+  | 'bhajan-hanuman-energy'
+  | 'bhajan-mata-rani'
+  | 'bhajan-floral-peace'
+  | 'rajasthani-marwari'
+  | 'rajasthani-thar-sunset'
+  | 'rajasthani-palace'
+  | 'rajasthani-ghoomar'
+  | 'rajasthani-bandhani'
+  | 'rajasthani-dhol'
+  | 'hindi-lyric-reveal'
+  | 'hindi-romantic-rosegold'
+  | 'hindi-rainy-blue'
+  | 'hindi-friendship'
+  | 'hindi-attitude-neon'
+  | 'hindi-motivation'
+  | 'shayari-elegant-hindi'
+  | 'shayari-typewriter'
+  | 'shayari-moonlight'
+  | 'shayari-luxury-gold'
+  | 'shayari-emotional'
+  | 'promo-product-showcase'
+  | 'promo-flash-drop';
+
+export type RenderLayerId = 'effects' | 'visualizer' | 'text' | 'lyrics';
+
 export interface AudioMeta {
   fileName: string;
   fileSize: number;
@@ -156,6 +277,7 @@ export interface BackgroundConfig {
   videoName: string | null;
   color1: string;
   color2: string;
+  color3?: string;
   gradientAngle: number;
   fit: BackgroundFit;
   cropX: number; // -50 to 50
@@ -196,6 +318,33 @@ export interface EffectsConfig {
   lightLeaks?: boolean;
   dustParticles?: boolean;
   diyaGlow?: boolean;
+  // Instagram 2026 visual FX & lighting controls
+  rgbSplit?: boolean;
+  rgbSplitIntensity?: number; // 0 - 1
+  neonEdgeGlow?: boolean;
+  anamorphicStreak?: boolean;
+  smokeMist?: boolean;
+  sparks?: boolean;
+  fireflies?: boolean;
+  embers?: boolean;
+  filmGrain?: boolean;
+  filmGrainIntensity?: number; // 0 - 1
+  motionBlur?: boolean;
+  motionBlurIntensity?: number; // 0 - 1
+  glowIntensity?: number; // 0 - 1.5
+  bloomIntensity?: number; // 0 - 1.5
+  parallax3d?: boolean;
+  parallaxIntensity?: number; // 0 - 1
+  cameraShake?: boolean;
+  cameraShakeIntensity?: number; // 0 - 1
+  smoothTransitions?: boolean;
+  particleColor?: string;
+  particleDensity?: number; // 0.2 - 2.0
+  lightAngle?: number; // 0 - 360 deg
+  hueShift?: number; // -180 to 180 deg
+  temperature?: number; // -100 to 100
+  shadows?: number; // -100 to 100
+  highlights?: number; // -100 to 100
   vignette?: number; // 0 - 0.9
   brightness?: number; // 0.5 - 1.6
   contrast?: number; // 0.6 - 1.6
@@ -349,6 +498,18 @@ export interface VideoTemplate {
   effects: EffectsConfig;
   background: Partial<BackgroundConfig>;
   textStyle: Partial<TextOverlayConfig>;
+  instagramStyleId?: InstagramStyleId;
+}
+
+export interface InstagramReelTemplate extends VideoTemplate {
+  instagramStyleId: InstagramStyleId;
+  igCategories: Array<Exclude<InstagramTemplateCategory, 'All Instagram'>>;
+  animationStyle: string;
+  colorPalette: [string, string, string];
+  isTrending2026?: boolean;
+  defaultDurationSec?: 15 | 30 | 60;
+  sampleHindiText?: string;
+  sampleEnglishText?: string;
 }
 
 export interface StudioProject {
@@ -361,6 +522,10 @@ export interface StudioProject {
   format: AspectFormat;
   fps: 24 | 30;
   activeTemplateId: string | null;
+  instagramStyleId?: InstagramStyleId | null;
+  showSafeZoneGuides?: boolean;
+  coverFrameSec?: number;
+  layerOrder?: RenderLayerId[];
   audioMeta: AudioMeta | null;
   logo: LogoConfig;
   watermark?: WatermarkConfig;
@@ -384,6 +549,7 @@ export interface StudioSettings {
   creatorUiMode?: CreatorUiMode;
   defaultUsername?: string;
   instagramBackendUrl?: string;
+  favoriteInstagramTemplateIds?: string[];
 }
 
 export type ExportResolution = '480p' | '720p' | '1080p';

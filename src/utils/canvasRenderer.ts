@@ -14,6 +14,10 @@ import {
   renderShayariSlideOverlay,
   renderWatermarkOverlay,
 } from './canvasEffects';
+import {
+  computeCameraShakeOffset,
+  renderInstagramStyleArtwork,
+} from './canvasInstagramStyles';
 
 export interface RenderLayerCache {
   eqGradKey?: string;
@@ -82,6 +86,7 @@ export function canUseStaticBackgroundCache(project: StudioProject): boolean {
     if (bgTrack.startTime > 0) return false;
   }
   const fxEnabled = tracks.find((t) => t.id === 'effects')?.enabled ?? true;
+  if (project.instagramStyleId) return false;
   const hasImageEffects =
     background.mode === 'image' &&
     ((effects.imageMotion && effects.imageMotion !== 'none') ||
@@ -89,11 +94,15 @@ export function canUseStaticBackgroundCache(project: StudioProject): boolean {
       (effects.brightness !== undefined && Math.abs(effects.brightness - 1) > 0.01) ||
       (effects.contrast !== undefined && Math.abs(effects.contrast - 1) > 0.01) ||
       (effects.saturation !== undefined && Math.abs(effects.saturation - 1) > 0.01) ||
-      (effects.blur !== undefined && effects.blur > 0.1));
+      (effects.blur !== undefined && effects.blur > 0.1) ||
+      (effects.hueShift !== undefined && Math.abs(effects.hueShift) > 0.5) ||
+      (effects.temperature !== undefined && Math.abs(effects.temperature) > 4) ||
+      Boolean(effects.parallax3d));
   if (
     fxEnabled &&
     (effects.movingBg ||
       effects.smoothZoom ||
+      Boolean(effects.cameraShake) ||
       hasImageEffects ||
       (background.mode === 'gradient' && effects.gradientAnimation))
   ) {
@@ -130,7 +139,12 @@ export function renderBackgroundLayerToCanvas(
       cy + Math.sin(rad) * r,
     );
     grad.addColorStop(0, background.color1 || '#070B14');
-    grad.addColorStop(1, background.color2 || '#2A1806');
+    if (background.color3) {
+      grad.addColorStop(0.5, background.color2 || '#1E293B');
+      grad.addColorStop(1, background.color3);
+    } else {
+      grad.addColorStop(1, background.color2 || '#2A1806');
+    }
     ctx.fillStyle = grad;
     ctx.fillRect(0, 0, width, height);
   } else if (background.mode === 'image' && bgImage && bgDims.ready) {
@@ -339,6 +353,14 @@ export function renderStudioFrame(
   const scaleRef = Math.min(width, height) / 1080;
   const bassBoost = effects.soundReactive ? 1 + analysis.bass * 0.35 * effects.intensity : 1;
   const layerCache = resources.cache;
+  const shake = isTrackActive(tracks, 'effects', timeSec)
+    ? computeCameraShakeOffset(effects, timeSec, scaleRef, analysis)
+    : { x: 0, y: 0 };
+  const hasShake = Math.abs(shake.x) > 0.05 || Math.abs(shake.y) > 0.05;
+  if (hasShake) {
+    ctx.save();
+    ctx.translate(shake.x, shake.y);
+  }
 
   // 1. Background Track
   if (isTrackActive(tracks, 'background', timeSec)) {
@@ -403,7 +425,12 @@ export function renderStudioFrame(
           cy + Math.sin(rad) * r,
         );
         grad.addColorStop(0, background.color1 || '#070B14');
-        grad.addColorStop(1, background.color2 || '#2A1806');
+        if (background.color3) {
+          grad.addColorStop(0.5, background.color2 || '#1E293B');
+          grad.addColorStop(1, background.color3);
+        } else {
+          grad.addColorStop(1, background.color2 || '#2A1806');
+        }
         ctx.fillStyle = grad;
         ctx.fillRect(0, 0, width, height);
       } else if (
@@ -470,6 +497,21 @@ export function renderStudioFrame(
   } else {
     ctx.fillStyle = '#070B14';
     ctx.fillRect(0, 0, width, height);
+  }
+
+  // 1b. Instagram 2026 Distinct Style Artwork Layer (matches card preview & MP4 export)
+  if (project.instagramStyleId && isTrackActive(tracks, 'background', timeSec)) {
+    renderInstagramStyleArtwork(
+      ctx,
+      width,
+      height,
+      project.instagramStyleId,
+      textOverlay.accentColor || effects.fxColor || '#F59E0B',
+      background.color2 || '#1E293B',
+      timeSec,
+      scaleRef,
+      analysis,
+    );
   }
 
   // 2. Effects Track (Light Rays & Particles behind visualizer)
@@ -987,10 +1029,15 @@ export function renderStudioFrame(
   // 8. @username Watermark Overlay
   renderWatermarkOverlay(ctx, width, height, project.watermark, scaleRef);
 
+  if (hasShake) {
+    ctx.restore();
+  }
+
   // 9. Preview-only Reels Safe-Zone Guides (never rendered into exported MP4)
   if (
     !resources.isExporting &&
-    ((project.mode === 'shayari-reel' && project.shayariConfig?.showSafeZoneGuides) ||
+    (project.showSafeZoneGuides ||
+      (project.mode === 'shayari-reel' && project.shayariConfig?.showSafeZoneGuides) ||
       (project.mode === 'affiliate-reel' && project.affiliateConfig?.showSafeZoneGuides))
   ) {
     renderSafeZoneGuides(ctx, width, height, scaleRef);
