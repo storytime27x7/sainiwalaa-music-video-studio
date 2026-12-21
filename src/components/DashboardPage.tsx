@@ -304,12 +304,32 @@ export function DashboardPage({
               className="group rounded-xl bg-[#0C1324]/95 border border-white/[0.08] hover:border-amber-400/40 hover:-translate-y-0.5 transition-all duration-200 overflow-hidden flex flex-col"
             >
               <div className="aspect-video bg-[#080C17] relative overflow-hidden">
-                <img
-                  src={tpl.previewImage}
-                  alt={tpl.name}
-                  referrerPolicy="no-referrer"
-                  className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
-                />
+                {tpl.previewImage ? (
+                  <img
+                    src={tpl.previewImage}
+                    alt={tpl.name}
+                    referrerPolicy="no-referrer"
+                    className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+                  />
+                ) : (
+                  <div
+                    className="w-full h-full flex items-end justify-center gap-1.5 p-3"
+                    style={{
+                      background: `linear-gradient(135deg, ${tpl.themeColors?.[0] ?? '#0B1120'}, ${tpl.themeColors?.[1] ?? '#1E293B'})`,
+                    }}
+                  >
+                    {[38, 66, 52, 82, 46, 70, 34].map((h, i) => (
+                      <span
+                        key={i}
+                        className="w-2 rounded-t opacity-90"
+                        style={{
+                          height: `${h}%`,
+                          backgroundColor: tpl.themeColors?.[2] ?? tpl.visualizer.primaryColor,
+                        }}
+                      />
+                    ))}
+                  </div>
+                )}
                 <div className="absolute inset-0 bg-gradient-to-t from-[#0C1324] via-transparent to-transparent" />
               </div>
               <div className="p-4 flex-1 flex flex-col justify-between gap-3">

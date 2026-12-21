@@ -33,6 +33,7 @@ import {
   isFfmpegCached,
   normalizeExportQuality,
   triggerMp4Download,
+  type FfmpegSpeedPreset,
 } from '../utils/videoExporter';
 
 interface ExportPanelProps {
@@ -83,10 +84,21 @@ export function ExportPanel({
 }: ExportPanelProps) {
   const [format, setFormat] = useState<AspectFormat>(project.format);
   const [resolution, setResolution] = useState<ExportResolution>(
-    defaultLowMemory ? '720p' : '1080p',
+    project.exportSettings?.resolution ?? (defaultLowMemory ? '720p' : '1080p'),
   );
   const [fps, setFps] = useState<24 | 30>(project.fps);
-  const [quality, setQuality] = useState<ExportQuality>('balanced');
+  const [quality, setQuality] = useState<ExportQuality>(
+    project.exportSettings?.quality ?? 'balanced',
+  );
+  const [customBitrateEnabled, setCustomBitrateEnabled] = useState(
+    Boolean(project.exportSettings?.targetVideoKbps),
+  );
+  const [targetVideoKbps, setTargetVideoKbps] = useState<number>(
+    project.exportSettings?.targetVideoKbps ?? 2300,
+  );
+  const [ffmpegPreset, setFfmpegPreset] = useState<FfmpegSpeedPreset>(
+    project.exportSettings?.ffmpegPreset ?? 'ultrafast',
+  );
   const [autoDownload, setAutoDownload] = useState(true);
   const [showAdvanced, setShowAdvanced] = useState(false);
 
@@ -156,7 +168,10 @@ export function ExportPanel({
   const trimEnd = project.audioMeta?.trimEnd ?? audioBuffer?.duration ?? 0;
   const duration = Math.max(0, trimEnd - trimStart);
   const normalizedQuality = normalizeExportQuality(quality);
-  const plan = buildExportPlan(format, fps, duration, resolution, normalizedQuality);
+  const plan = buildExportPlan(format, fps, duration, resolution, normalizedQuality, {
+    targetVideoKbps: customBitrateEnabled ? targetVideoKbps : undefined,
+    ffmpegPreset,
+  });
   const spec = FORMAT_SPECS[format];
   const capabilities = getExportCapabilities();
 
@@ -183,6 +198,8 @@ export function ExportPanel({
         resolution,
         fps,
         quality: normalizedQuality,
+        targetVideoKbps: customBitrateEnabled ? targetVideoKbps : undefined,
+        ffmpegPreset,
         signal: controller.signal,
         onProgress: (p) => {
           setProgress(p);
@@ -439,14 +456,79 @@ export function ExportPanel({
               })}
             </div>
 
+            {/* Target Bitrate & FFmpeg Compression Speed Controls */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2 border-t border-white/[0.06]">
+              <div className="p-3 rounded-lg bg-[#0D1322] border border-white/[0.06] space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <label className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-200 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={customBitrateEnabled}
+                      onChange={(e) => setCustomBitrateEnabled(e.target.checked)}
+                      disabled={isRunning}
+                      className="accent-amber-400"
+                    />
+                    Target Video Bitrate
+                  </label>
+                  <span className="text-[11px] font-mono tabular-nums text-amber-300">
+                    {plan.estimatedVideoKbps} kbps
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  min={400}
+                  max={8000}
+                  step={100}
+                  disabled={isRunning || !customBitrateEnabled}
+                  value={customBitrateEnabled ? targetVideoKbps : plan.estimatedVideoKbps}
+                  onChange={(e) => {
+                    setCustomBitrateEnabled(true);
+                    setTargetVideoKbps(Number(e.target.value));
+                  }}
+                  className="w-full accent-amber-400 disabled:opacity-40"
+                />
+                <p className="text-[10px] text-slate-400">
+                  Lower bitrate = smaller file size for WhatsApp/Reels. Higher bitrate = sharper glow & fast motion.
+                </p>
+              </div>
+
+              <div className="p-3 rounded-lg bg-[#0D1322] border border-white/[0.06] space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-medium text-slate-200">FFmpeg Fallback Speed</span>
+                  <span className="text-[11px] font-mono text-amber-300">{ffmpegPreset}</span>
+                </div>
+                <div className="grid grid-cols-3 gap-1.5">
+                  {(['ultrafast', 'superfast', 'veryfast'] as FfmpegSpeedPreset[]).map((p) => (
+                    <button
+                      key={p}
+                      type="button"
+                      disabled={isRunning}
+                      onClick={() => setFfmpegPreset(p)}
+                      className={`py-1.5 px-2 rounded text-[11px] border transition-colors ${
+                        ffmpegPreset === p
+                          ? 'bg-amber-400 text-slate-950 border-amber-400 font-semibold'
+                          : 'bg-[#080C17] text-slate-300 border-white/[0.08] hover:border-white/20'
+                      }`}
+                    >
+                      {p}
+                    </button>
+                  ))}
+                </div>
+                <p className="text-[10px] text-slate-400">
+                  <strong>ultrafast</strong> renders fastest (larger file). <strong>veryfast</strong> compresses smaller (slower in WASM).
+                </p>
+              </div>
+            </div>
+
             <div className="flex flex-wrap items-center justify-between gap-3 pt-1 text-xs">
               <div className="flex flex-wrap items-center gap-4 font-mono tabular-nums text-slate-300">
                 <span>Frames: {plan.totalFrames}</span>
                 <span>Est. RAM: {formatBytes(plan.estimatedMemoryBytes)}</span>
+                <span>Video: {plan.estimatedVideoKbps} kbps</span>
                 <span>
                   Engine:{' '}
                   {capabilities.webCodecsVideo && capabilities.webCodecsAudio
-                    ? 'WebCodecs H.264 (Zero-Copy)'
+                    ? 'WebCodecs H.264 (Hardware)'
                     : isFfmpegCached()
                       ? 'FFmpeg Cached'
                       : 'FFmpeg (~31MB once)'}

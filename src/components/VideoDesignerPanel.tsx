@@ -18,7 +18,9 @@ import type {
   BackgroundFit,
   BackgroundMode,
   CaptionCue,
+  ColorGradePreset,
   EffectsConfig,
+  ImageMotionType,
   LogoPlacement,
   StudioProject,
   TextAnimation,
@@ -63,15 +65,53 @@ const VISUALIZERS: Array<{ id: VisualizerType; label: string }> = [
   { id: 'rings', label: 'Animated Rings' },
 ];
 
-const EFFECT_TOGGLES: Array<{ key: keyof Omit<EffectsConfig, 'intensity'>; label: string }> = [
+type BooleanEffectKey = {
+  [K in keyof EffectsConfig]-?: EffectsConfig[K] extends boolean | undefined ? K : never;
+}[keyof EffectsConfig];
+
+const EFFECT_TOGGLES: Array<{ key: BooleanEffectKey; label: string }> = [
   { key: 'glow', label: 'Glow' },
-  { key: 'particles', label: 'Particles' },
+  { key: 'softGlow', label: 'Soft Glow' },
+  { key: 'goldenGlow', label: 'Golden Glow' },
+  { key: 'neonGlow', label: 'Neon Glow' },
+  { key: 'bloom', label: 'Bloom Halo' },
+  { key: 'spotlight', label: 'Spotlight' },
+  { key: 'lensFlare', label: 'Lens Flare' },
   { key: 'lightRays', label: 'Light Rays' },
+  { key: 'volumetricLight', label: 'Volumetric Light' },
+  { key: 'bokeh', label: 'Bokeh Orbs' },
+  { key: 'lightLeaks', label: 'Light Leaks' },
+  { key: 'particles', label: 'Particles' },
+  { key: 'dustParticles', label: 'Floating Dust' },
+  { key: 'diyaGlow', label: 'Diya / Candle Glow' },
   { key: 'musicBars', label: 'Music Bars' },
   { key: 'movingBg', label: 'Moving Background' },
   { key: 'smoothZoom', label: 'Smooth Zoom' },
   { key: 'gradientAnimation', label: 'Gradient Animation' },
   { key: 'soundReactive', label: 'Sound Reactive FX' },
+];
+
+const COLOR_GRADES: Array<{ id: ColorGradePreset; label: string }> = [
+  { id: 'none', label: 'Natural' },
+  { id: 'warm', label: 'Warm' },
+  { id: 'cool', label: 'Cool' },
+  { id: 'cinematic', label: 'Cinematic' },
+  { id: 'golden', label: 'Golden' },
+  { id: 'moody', label: 'Moody' },
+];
+
+const IMAGE_MOTIONS: Array<{ id: ImageMotionType; label: string }> = [
+  { id: 'none', label: 'Static (None)' },
+  { id: 'zoom-in', label: 'Zoom In' },
+  { id: 'zoom-out', label: 'Zoom Out' },
+  { id: 'pan-left', label: 'Pan Left' },
+  { id: 'pan-right', label: 'Pan Right' },
+  { id: 'pan-up', label: 'Pan Up' },
+  { id: 'pan-down', label: 'Pan Down' },
+  { id: 'ken-burns', label: 'Ken Burns' },
+  { id: 'crossfade', label: 'Crossfade Pulse' },
+  { id: 'slide', label: 'Horizontal Slide' },
+  { id: 'blur', label: 'Soft Blur Drift' },
 ];
 
 export function VideoDesignerPanel({
@@ -333,13 +373,33 @@ export function VideoDesignerPanel({
                       : 'border-white/[0.08] bg-[#0D1322] hover:border-white/20'
                   }`}
                 >
-                  <div className="aspect-video bg-black overflow-hidden">
-                    <img
-                      src={tpl.previewImage}
-                      alt={tpl.name}
-                      referrerPolicy="no-referrer"
-                      className="w-full h-full object-cover"
-                    />
+                  <div className="aspect-video bg-black overflow-hidden relative">
+                    {tpl.previewImage ? (
+                      <img
+                        src={tpl.previewImage}
+                        alt={tpl.name}
+                        referrerPolicy="no-referrer"
+                        className="w-full h-full object-cover"
+                      />
+                    ) : (
+                      <div
+                        className="w-full h-full flex items-end justify-center gap-1 p-2"
+                        style={{
+                          background: `linear-gradient(135deg, ${tpl.themeColors?.[0] ?? '#0B1120'}, ${tpl.themeColors?.[1] ?? '#1E293B'})`,
+                        }}
+                      >
+                        {[38, 66, 52, 82, 46, 70, 34].map((h, i) => (
+                          <span
+                            key={i}
+                            className="w-1.5 rounded-t opacity-90"
+                            style={{
+                              height: `${h}%`,
+                              backgroundColor: tpl.themeColors?.[2] ?? tpl.visualizer.primaryColor,
+                            }}
+                          />
+                        ))}
+                      </div>
+                    )}
                   </div>
                   <div className="p-2">
                     <p className="text-[11px] font-semibold text-white truncate">{tpl.name}</p>
@@ -722,6 +782,90 @@ export function VideoDesignerPanel({
                   className="studio-range w-full"
                 />
               </label>
+            </div>
+
+            {/* @username Watermark Overlay */}
+            <div className="pt-3 border-t border-white/[0.08] space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <div>
+                  <h4 className="text-xs font-semibold text-white">@Username Watermark</h4>
+                  <p className="text-[11px] text-slate-400">
+                    Optional channel handle shown on video & Reels export.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() =>
+                    onUpdateProject((p) => ({
+                      ...p,
+                      watermark: {
+                        enabled: !(p.watermark?.enabled ?? false),
+                        username: p.watermark?.username ?? '',
+                        placement: p.watermark?.placement ?? 'bottom-right',
+                        opacity: p.watermark?.opacity ?? 0.85,
+                        scale: p.watermark?.scale ?? 1,
+                      },
+                    }))
+                  }
+                  className={`px-3 py-1 rounded-md text-xs font-medium border transition-colors ${
+                    project.watermark?.enabled
+                      ? 'bg-amber-400/15 text-amber-300 border-amber-500/40'
+                      : 'bg-white/[0.04] text-slate-400 border-white/[0.08]'
+                  }`}
+                >
+                  {project.watermark?.enabled ? 'On' : 'Off'}
+                </button>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
+                <label className="space-y-1">
+                  <span className="text-slate-400 block">Handle / Channel Name</span>
+                  <input
+                    type="text"
+                    value={project.watermark?.username ?? ''}
+                    onChange={(e) =>
+                      onUpdateProject((p) => ({
+                        ...p,
+                        watermark: {
+                          enabled: Boolean(e.target.value.trim()) ? true : (p.watermark?.enabled ?? false),
+                          username: sanitizeText(e.target.value, 50),
+                          placement: p.watermark?.placement ?? 'bottom-right',
+                          opacity: p.watermark?.opacity ?? 0.85,
+                          scale: p.watermark?.scale ?? 1,
+                        },
+                      }))
+                    }
+                    placeholder="@yourchannel"
+                    className="w-full px-3 py-2 rounded-lg bg-[#080C17] border border-white/[0.1] text-slate-100 focus:border-amber-400 focus:outline-none"
+                  />
+                </label>
+
+                <label className="space-y-1">
+                  <span className="text-slate-400 block">Position</span>
+                  <select
+                    value={project.watermark?.placement ?? 'bottom-right'}
+                    onChange={(e) =>
+                      onUpdateProject((p) => ({
+                        ...p,
+                        watermark: {
+                          enabled: p.watermark?.enabled ?? false,
+                          username: p.watermark?.username ?? '',
+                          placement: e.target.value as LogoPlacement,
+                          opacity: p.watermark?.opacity ?? 0.85,
+                          scale: p.watermark?.scale ?? 1,
+                        },
+                      }))
+                    }
+                    className="w-full px-2.5 py-2 rounded-lg bg-[#080C17] border border-white/[0.1] text-slate-100"
+                  >
+                    <option value="bottom-right">Bottom Right</option>
+                    <option value="bottom-left">Bottom Left</option>
+                    <option value="top-right">Top Right</option>
+                    <option value="top-left">Top Left</option>
+                    <option value="center">Center</option>
+                  </select>
+                </label>
+              </div>
             </div>
           </div>
         )}
@@ -1205,6 +1349,7 @@ export function VideoDesignerPanel({
                         className="w-full px-2.5 py-2 rounded-lg bg-[#0D1322] border border-white/[0.1] text-slate-100"
                       >
                         <option value="Outfit">Outfit (Display)</option>
+                        <option value="Noto Sans Devanagari">Noto Sans Devanagari (हिंदी)</option>
                         <option value="Plus Jakarta Sans">Plus Jakarta Sans</option>
                         <option value="JetBrains Mono">JetBrains Mono</option>
                         <option value="Georgia">Georgia Serif</option>
@@ -1347,7 +1492,7 @@ export function VideoDesignerPanel({
               />
             </label>
 
-            {/* Collapsible Advanced Individual Effect Toggles */}
+            {/* Collapsible Advanced Lighting, Color Grading, Motion & Particle Controls */}
             <div className="rounded-lg bg-[#080C17] border border-white/[0.08]">
               <button
                 type="button"
@@ -1356,34 +1501,253 @@ export function VideoDesignerPanel({
               >
                 <span className="flex items-center gap-1.5 min-w-0">
                   <SlidersHorizontal className="h-3.5 w-3.5 text-amber-400 shrink-0" />
-                  <span className="truncate">Advanced Settings (Individual Motion Effects)</span>
+                  <span className="truncate">Advanced Settings (Lighting, Color Grading & Motion)</span>
                 </span>
                 {showEffectsAdvanced ? <ChevronUp className="h-3.5 w-3.5 shrink-0" /> : <ChevronDown className="h-3.5 w-3.5 shrink-0" />}
               </button>
               {showEffectsAdvanced && (
-                <div className="p-3 pt-2 border-t border-white/[0.06] grid grid-cols-2 gap-2">
-                  {EFFECT_TOGGLES.map((fx) => {
-                    const enabled = project.effects[fx.key];
-                    return (
-                      <button
-                        key={fx.key}
-                        type="button"
-                        onClick={() =>
+                <div className="p-3 pt-2.5 border-t border-white/[0.06] space-y-4">
+                  {/* Lighting & Particle Toggles */}
+                  <div className="space-y-1.5">
+                    <span className="text-[11px] font-medium text-slate-300 block">
+                      Lighting, Atmosphere & Motion Toggles
+                    </span>
+                    <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5">
+                      {EFFECT_TOGGLES.map((fx) => {
+                        const enabled = Boolean(project.effects[fx.key]);
+                        return (
+                          <button
+                            key={fx.key}
+                            type="button"
+                            onClick={() =>
+                              onUpdateProject((p) => ({
+                                ...p,
+                                effects: { ...p.effects, [fx.key]: !p.effects[fx.key] },
+                              }))
+                            }
+                            className={`px-2 py-1.5 rounded-lg text-[11px] text-left border transition-colors truncate ${
+                              enabled
+                                ? 'bg-amber-500/15 text-amber-300 border-amber-500/35'
+                                : 'bg-[#0D1322] text-slate-400 border-white/[0.08] hover:text-slate-200'
+                            }`}
+                          >
+                            {fx.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {/* Image Motion & Color Grade */}
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
+                    <label className="space-y-1">
+                      <span className="text-slate-400 block">Image / Background Motion</span>
+                      <select
+                        value={project.effects.imageMotion ?? (project.effects.smoothZoom ? 'ken-burns' : 'none')}
+                        onChange={(e) =>
                           onUpdateProject((p) => ({
                             ...p,
-                            effects: { ...p.effects, [fx.key]: !p.effects[fx.key] },
+                            effects: {
+                              ...p.effects,
+                              imageMotion: e.target.value as ImageMotionType,
+                            },
                           }))
                         }
-                        className={`px-2.5 py-2 rounded-lg text-xs text-left border transition-colors ${
-                          enabled
-                            ? 'bg-amber-500/15 text-amber-300 border-amber-500/35'
-                            : 'bg-[#0D1322] text-slate-400 border-white/[0.08] hover:text-slate-200'
-                        }`}
+                        className="w-full px-2.5 py-2 rounded-lg bg-[#0D1322] border border-white/[0.1] text-slate-100"
                       >
-                        {fx.label}
-                      </button>
-                    );
-                  })}
+                        {IMAGE_MOTIONS.map((m) => (
+                          <option key={m.id} value={m.id}>
+                            {m.label}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+
+                    <label className="space-y-1">
+                      <span className="text-slate-400 block">Color Grading Preset</span>
+                      <select
+                        value={project.effects.colorGrade ?? 'none'}
+                        onChange={(e) =>
+                          onUpdateProject((p) => ({
+                            ...p,
+                            effects: {
+                              ...p.effects,
+                              colorGrade: e.target.value as ColorGradePreset,
+                            },
+                          }))
+                        }
+                        className="w-full px-2.5 py-2 rounded-lg bg-[#0D1322] border border-white/[0.1] text-slate-100"
+                      >
+                        {COLOR_GRADES.map((g) => (
+                          <option key={g.id} value={g.id}>
+                            {g.label}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                  </div>
+
+                  {/* FX Color, Speed, Opacity & Vignette */}
+                  <div className="grid grid-cols-2 gap-3 text-xs">
+                    <label className="space-y-1">
+                      <span className="text-slate-400 block">Lighting Tint Color</span>
+                      <input
+                        type="color"
+                        value={project.effects.fxColor ?? '#F59E0B'}
+                        onChange={(e) =>
+                          onUpdateProject((p) => ({
+                            ...p,
+                            effects: { ...p.effects, fxColor: e.target.value },
+                          }))
+                        }
+                        className="w-full h-8 rounded-md bg-[#0D1322] border border-white/[0.1]"
+                      />
+                    </label>
+                    <label className="space-y-1">
+                      <span className="text-slate-400 flex justify-between">
+                        <span>Motion Speed</span>
+                        <span className="font-mono text-slate-200">{(project.effects.fxSpeed ?? 1).toFixed(1)}×</span>
+                      </span>
+                      <input
+                        type="range"
+                        min={0.3}
+                        max={2.5}
+                        step={0.1}
+                        value={project.effects.fxSpeed ?? 1}
+                        onChange={(e) =>
+                          onUpdateProject((p) => ({
+                            ...p,
+                            effects: { ...p.effects, fxSpeed: Number(e.target.value) },
+                          }))
+                        }
+                        className="studio-range w-full"
+                      />
+                    </label>
+                    <label className="space-y-1">
+                      <span className="text-slate-400 flex justify-between">
+                        <span>Effect Opacity</span>
+                        <span className="font-mono text-slate-200">{Math.round((project.effects.fxOpacity ?? 0.85) * 100)}%</span>
+                      </span>
+                      <input
+                        type="range"
+                        min={0.1}
+                        max={1}
+                        step={0.05}
+                        value={project.effects.fxOpacity ?? 0.85}
+                        onChange={(e) =>
+                          onUpdateProject((p) => ({
+                            ...p,
+                            effects: { ...p.effects, fxOpacity: Number(e.target.value) },
+                          }))
+                        }
+                        className="studio-range w-full"
+                      />
+                    </label>
+                    <label className="space-y-1">
+                      <span className="text-slate-400 flex justify-between">
+                        <span>Vignette</span>
+                        <span className="font-mono text-slate-200">{Math.round((project.effects.vignette ?? 0) * 100)}%</span>
+                      </span>
+                      <input
+                        type="range"
+                        min={0}
+                        max={0.85}
+                        step={0.05}
+                        value={project.effects.vignette ?? 0}
+                        onChange={(e) =>
+                          onUpdateProject((p) => ({
+                            ...p,
+                            effects: { ...p.effects, vignette: Number(e.target.value) },
+                          }))
+                        }
+                        className="studio-range w-full"
+                      />
+                    </label>
+                  </div>
+
+                  {/* Image Adjustments: Brightness, Contrast, Saturation, Blur */}
+                  <div className="grid grid-cols-2 gap-3 text-xs pt-2 border-t border-white/[0.06]">
+                    <label className="space-y-1">
+                      <span className="text-slate-400 flex justify-between">
+                        <span>Brightness</span>
+                        <span className="font-mono text-slate-200">{Math.round((project.effects.brightness ?? 1) * 100)}%</span>
+                      </span>
+                      <input
+                        type="range"
+                        min={0.5}
+                        max={1.5}
+                        step={0.05}
+                        value={project.effects.brightness ?? 1}
+                        onChange={(e) =>
+                          onUpdateProject((p) => ({
+                            ...p,
+                            effects: { ...p.effects, brightness: Number(e.target.value) },
+                          }))
+                        }
+                        className="studio-range w-full"
+                      />
+                    </label>
+                    <label className="space-y-1">
+                      <span className="text-slate-400 flex justify-between">
+                        <span>Contrast</span>
+                        <span className="font-mono text-slate-200">{Math.round((project.effects.contrast ?? 1) * 100)}%</span>
+                      </span>
+                      <input
+                        type="range"
+                        min={0.6}
+                        max={1.6}
+                        step={0.05}
+                        value={project.effects.contrast ?? 1}
+                        onChange={(e) =>
+                          onUpdateProject((p) => ({
+                            ...p,
+                            effects: { ...p.effects, contrast: Number(e.target.value) },
+                          }))
+                        }
+                        className="studio-range w-full"
+                      />
+                    </label>
+                    <label className="space-y-1">
+                      <span className="text-slate-400 flex justify-between">
+                        <span>Saturation</span>
+                        <span className="font-mono text-slate-200">{Math.round((project.effects.saturation ?? 1) * 100)}%</span>
+                      </span>
+                      <input
+                        type="range"
+                        min={0}
+                        max={2}
+                        step={0.05}
+                        value={project.effects.saturation ?? 1}
+                        onChange={(e) =>
+                          onUpdateProject((p) => ({
+                            ...p,
+                            effects: { ...p.effects, saturation: Number(e.target.value) },
+                          }))
+                        }
+                        className="studio-range w-full"
+                      />
+                    </label>
+                    <label className="space-y-1">
+                      <span className="text-slate-400 flex justify-between">
+                        <span>Background Blur</span>
+                        <span className="font-mono text-slate-200">{(project.effects.blur ?? 0).toFixed(1)}px</span>
+                      </span>
+                      <input
+                        type="range"
+                        min={0}
+                        max={10}
+                        step={0.5}
+                        value={project.effects.blur ?? 0}
+                        onChange={(e) =>
+                          onUpdateProject((p) => ({
+                            ...p,
+                            effects: { ...p.effects, blur: Number(e.target.value) },
+                          }))
+                        }
+                        className="studio-range w-full"
+                      />
+                    </label>
+                  </div>
                 </div>
               )}
             </div>

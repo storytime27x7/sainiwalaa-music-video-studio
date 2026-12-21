@@ -31,11 +31,25 @@ import {
   type PcmStereoData,
 } from '../src/utils/audioAnalysis.ts';
 import {
+  CURRENT_SCHEMA_VERSION,
+  createAffiliateProject,
   createDefaultTracks,
   createNewProject,
+  createShayariProject,
   exportProjectToJson,
   importProjectFromJson,
+  normalizeProject,
+  saveProjectsToStorage,
+  loadProjectsFromStorage,
 } from '../src/utils/projectStorage.ts';
+import { TEMPLATE_CATEGORIES } from '../src/types/studio.ts';
+import { STUDIO_TEMPLATES } from '../src/data/templates.ts';
+import {
+  buildImageFilterString,
+  computeImageMotionTransform,
+  findActiveShayariSlide,
+} from '../src/utils/canvasEffects.ts';
+import { markInterruptedRenderJobsList } from '../src/utils/jobStorage.ts';
 import {
   buildExportPlan,
   computeAudioChunkTimestampUs,
@@ -1192,3 +1206,275 @@ test('youtubeUploader & libraryStorage: resumes from interrupted offset probe an
     (globalThis as unknown as { localStorage?: Storage }).localStorage = origStorage;
   }
 });
+
+test('Creator Studio v2: project creation, v1->v2 migration, HTTPS link & transient previewUrl sanitization', () => {
+  const shayari = createShayariProject('Dil Ki Baat');
+  assert.equal(shayari.schemaVersion, CURRENT_SCHEMA_VERSION);
+  assert.equal(shayari.mode, 'shayari-reel');
+  assert.equal(shayari.format, 'shorts');
+  assert.ok(shayari.shayariConfig && shayari.shayariConfig.slides.length >= 2);
+  assert.equal(shayari.shayariConfig.defaultFontFamily, 'Noto Sans Devanagari');
+
+  const affiliate = createAffiliateProject('Festive Deal');
+  assert.equal(affiliate.schemaVersion, CURRENT_SCHEMA_VERSION);
+  assert.equal(affiliate.mode, 'affiliate-reel');
+  assert.equal(affiliate.format, 'shorts');
+  assert.ok(affiliate.affiliateConfig);
+  assert.deepEqual(affiliate.affiliateConfig.ctaKeywords, ['YES', 'PP', 'ORDER', 'LINK']);
+
+  // v1 -> v2 migration preserves legacy fields and fills defaults
+  const legacyV1 = {
+    id: 'legacy_v1_1',
+    name: 'Old Project',
+    format: 'landscape' as const,
+    textOverlay: { title: 'My Legacy Song' } as unknown as ReturnType<typeof createNewProject>['textOverlay'],
+  };
+  const migrated = normalizeProject(legacyV1);
+  assert.equal(migrated.schemaVersion, CURRENT_SCHEMA_VERSION);
+  assert.equal(migrated.mode, 'music-video');
+  assert.equal(migrated.textOverlay.title, 'My Legacy Song');
+  assert.ok(migrated.watermark);
+  assert.ok(migrated.exportSettings);
+  assert.equal(migrated.effects.colorGrade, 'none');
+
+  // Verify HTTPS affiliate link sanitization & transient blob previewUrl stripping in localStorage save
+  const origStorage = (globalThis as unknown as { localStorage?: Storage }).localStorage;
+  const store = new Map<string, string>();
+  (globalThis as unknown as { localStorage: Storage }).localStorage = {
+    get length() {
+      return store.size;
+    },
+    clear: () => store.clear(),
+    key: (idx: number) => Array.from(store.keys())[idx] ?? null,
+    getItem: (k: string) => store.get(k) ?? null,
+    setItem: (k: string, v: string) => {
+      store.set(k, v);
+    },
+    removeItem: (k: string) => {
+      store.delete(k);
+    },
+  };
+
+  try {
+    const withUnsafeLink = {
+      ...affiliate,
+      affiliateConfig: {
+        ...affiliate.affiliateConfig!,
+        affiliateLink: 'http://insecure.example.com/item',
+        photos: [
+          {
+            id: 'ph1',
+            mediaKey: 'product:ph1',
+            fileName: 'item.jpg',
+            previewUrl: 'blob:http://localhost:3000/temp-preview',
+            duration: 2.5,
+            motion: 'zoom-in' as const,
+          },
+        ],
+      },
+    };
+    const resHttp = saveProjectsToStorage([withUnsafeLink]);
+    assert.equal(resHttp.ok, true);
+    let loaded = loadProjectsFromStorage();
+    assert.equal(loaded[0].affiliateConfig?.affiliateLink, '');
+    assert.equal(loaded[0].affiliateConfig?.photos[0].previewUrl, null);
+
+    const withJsLink = {
+      ...withUnsafeLink,
+      affiliateConfig: {
+        ...withUnsafeLink.affiliateConfig,
+        affiliateLink: 'javascript:alert(1)',
+      },
+    };
+    saveProjectsToStorage([withJsLink]);
+    loaded = loadProjectsFromStorage();
+    assert.equal(loaded[0].affiliateConfig?.affiliateLink, '');
+
+    const withHttpsLink = {
+      ...withUnsafeLink,
+      affiliateConfig: {
+        ...withUnsafeLink.affiliateConfig,
+        affiliateLink: 'https://example.com/product/123',
+      },
+    };
+    saveProjectsToStorage([withHttpsLink]);
+    loaded = loadProjectsFromStorage();
+    assert.equal(loaded[0].affiliateConfig?.affiliateLink, 'https://example.com/product/123');
+  } finally {
+    (globalThis as unknown as { localStorage?: Storage }).localStorage = origStorage;
+  }
+});
+
+test('Template gallery preserves original 7 IDs, 14 categories, and >=30 editable templates', () => {
+  assert.equal(TEMPLATE_CATEGORIES.length, 14);
+  assert.equal(TEMPLATE_CATEGORIES[0], 'All Templates');
+  assert.ok(STUDIO_TEMPLATES.length >= 30);
+
+  const ids = new Set(STUDIO_TEMPLATES.map((t) => t.id));
+  assert.equal(ids.size, STUDIO_TEMPLATES.length, 'template IDs must be unique');
+
+  const originalSeven = [
+    'static-album-cover',
+    'static-minimal-poster',
+    'static-lyrics-backdrop',
+    'anim-stage-rays',
+    'anim-circular-spectrum',
+    'anim-moving-gradient',
+    'anim-pulse-console',
+  ];
+  for (const id of originalSeven) {
+    assert.ok(ids.has(id), `original template ID missing: ${id}`);
+  }
+
+  for (const tpl of STUDIO_TEMPLATES) {
+    assert.ok(tpl.templateCategory && TEMPLATE_CATEGORIES.includes(tpl.templateCategory));
+    assert.ok(tpl.visualizer && typeof tpl.visualizer.type === 'string');
+    assert.ok(tpl.effects && typeof tpl.effects.intensity === 'number');
+  }
+});
+
+test('canvasEffects: filter builder, image motion transforms, and Shayari slide lookup', () => {
+  const baseFx = createNewProject().effects;
+  assert.equal(buildImageFilterString({ ...baseFx, brightness: 1, contrast: 1, saturation: 1, blur: 0, colorGrade: 'none' }), 'none');
+
+  const graded = buildImageFilterString({
+    ...baseFx,
+    brightness: 1.15,
+    contrast: 1.2,
+    saturation: 0.9,
+    blur: 2.5,
+    colorGrade: 'golden',
+  });
+  assert.match(graded, /brightness\(1\.15\)/);
+  assert.match(graded, /contrast\(1\.20\)/);
+  assert.match(graded, /saturate\(0\.90\)/);
+  assert.match(graded, /blur\(2\.5px\)/);
+  assert.match(graded, /sepia\(0\.28\)/);
+
+  const still = computeImageMotionTransform({ ...baseFx, imageMotion: 'none', smoothZoom: false, soundReactive: false }, 2, 1);
+  assert.equal(still.zoom, 1);
+  assert.equal(still.panX, 0);
+  assert.equal(still.panY, 0);
+
+  const zoomIn = computeImageMotionTransform({ ...baseFx, imageMotion: 'zoom-in', motionDuration: 10, fxSpeed: 1, soundReactive: false }, 5, 1);
+  assert.ok(zoomIn.zoom > 1.05);
+
+  const panLeft = computeImageMotionTransform({ ...baseFx, imageMotion: 'pan-left', motionDuration: 10, fxSpeed: 1, soundReactive: false }, 0, 1);
+  assert.ok(panLeft.panX > 0);
+
+  const kenBurns = computeImageMotionTransform({ ...baseFx, imageMotion: 'ken-burns', motionDuration: 10, fxSpeed: 1, soundReactive: false }, 3, 1);
+  assert.ok(kenBurns.zoom > 1);
+  assert.ok(Math.abs(kenBurns.panX) > 0 || Math.abs(kenBurns.panY) > 0);
+
+  const shayariSlides = createShayariProject().shayariConfig!.slides;
+  assert.equal(findActiveShayariSlide(shayariSlides, 1)?.id, shayariSlides[0].id);
+  assert.equal(findActiveShayariSlide(shayariSlides, 7)?.id, shayariSlides[1].id);
+  assert.equal(findActiveShayariSlide(shayariSlides, 999)?.id, shayariSlides[0].id);
+  assert.equal(findActiveShayariSlide([], 1), null);
+});
+
+test('jobStorage: marks only running render jobs as interrupted with honest recovery message', () => {
+  const { updated, interrupted } = markInterruptedRenderJobsList([
+    {
+      jobId: 'job_render_run',
+      projectId: 'p1',
+      projectName: 'Shayari 1',
+      type: 'render',
+      status: 'running',
+      percent: 42,
+      message: 'Encoding...',
+      startedAt: 1000,
+      updatedAt: 2000,
+    },
+    {
+      jobId: 'job_render_done',
+      projectId: 'p2',
+      projectName: 'Done Video',
+      type: 'render',
+      status: 'completed',
+      percent: 100,
+      message: 'Completed',
+      startedAt: 1000,
+      updatedAt: 3000,
+    },
+    {
+      jobId: 'job_render_cancel',
+      projectId: 'p3',
+      projectName: 'Cancelled Video',
+      type: 'render',
+      status: 'cancelled',
+      percent: 15,
+      message: 'Cancelled',
+      startedAt: 1000,
+      updatedAt: 3000,
+    },
+    {
+      jobId: 'job_upload_run',
+      projectId: 'p4',
+      projectName: 'YT Upload',
+      type: 'youtube-upload',
+      status: 'running',
+      percent: 60,
+      message: 'Uploading',
+      startedAt: 1000,
+      updatedAt: 3000,
+    },
+  ]);
+
+  assert.equal(interrupted.length, 1);
+  assert.equal(interrupted[0].jobId, 'job_render_run');
+  assert.equal(interrupted[0].status, 'interrupted');
+  assert.match(interrupted[0].message, /Interrupted — Ready to Re-run/);
+  assert.equal(updated.find((j) => j.jobId === 'job_render_done')?.status, 'completed');
+  assert.equal(updated.find((j) => j.jobId === 'job_render_cancel')?.status, 'cancelled');
+  assert.equal(updated.find((j) => j.jobId === 'job_upload_run')?.status, 'running');
+});
+
+test('videoExporter & canvasRenderer: targetVideoKbps clamping, ffmpegPreset, and static bg cache invalidation', () => {
+  const lowClamped = buildExportPlan('shorts', 30, 10, '1080p', 'balanced', {
+    targetVideoKbps: 50,
+    ffmpegPreset: 'superfast',
+  });
+  assert.equal(lowClamped.estimatedVideoKbps, 300);
+  assert.equal(lowClamped.ffmpegPreset, 'superfast');
+
+  const highClamped = buildExportPlan('landscape', 30, 10, '1080p', 'high', {
+    targetVideoKbps: 50000,
+    ffmpegPreset: 'veryfast',
+  });
+  assert.equal(highClamped.estimatedVideoKbps, 12000);
+  assert.equal(highClamped.ffmpegPreset, 'veryfast');
+
+  const defaultPreset = buildExportPlan('landscape', 30, 10, '720p', 'balanced');
+  assert.equal(defaultPreset.ffmpegPreset, 'ultrafast');
+
+  const staticProj = createNewProject();
+  staticProj.background.mode = 'image';
+  staticProj.effects = {
+    ...staticProj.effects,
+    movingBg: false,
+    smoothZoom: false,
+    imageMotion: 'none',
+    gradientAnimation: false,
+    soundReactive: false,
+    colorGrade: 'none',
+    brightness: 1,
+    contrast: 1,
+    saturation: 1,
+    blur: 0,
+  };
+  assert.equal(canUseStaticBackgroundCache(staticProj), true);
+  assert.equal(
+    canUseStaticBackgroundCache({ ...staticProj, effects: { ...staticProj.effects, imageMotion: 'zoom-in' } }),
+    false,
+  );
+  assert.equal(
+    canUseStaticBackgroundCache({ ...staticProj, effects: { ...staticProj.effects, colorGrade: 'cinematic' } }),
+    false,
+  );
+  assert.equal(
+    canUseStaticBackgroundCache({ ...staticProj, effects: { ...staticProj.effects, brightness: 1.2 } }),
+    false,
+  );
+});
+

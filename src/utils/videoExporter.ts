@@ -8,6 +8,7 @@ import {
   type ExportQuality,
   type ExportResolution,
   type ExportTimingBreakdown,
+  type RenderJobRecord,
   type StudioProject,
 } from '../types/studio';
 import {
@@ -23,9 +24,13 @@ import {
   type RenderLayerCache,
   type RenderResources,
 } from './canvasRenderer';
+import { ensureStudioFontsLoaded } from './fonts';
+import { saveActiveJob } from './jobStorage';
+import { loadCategorizedMedia } from './mediaStorage';
 import { formatBytes, sanitizeText } from './security';
 
 export type ExportEnginePreference = 'auto' | 'webcodecs' | 'ffmpeg';
+export type FfmpegSpeedPreset = 'ultrafast' | 'superfast' | 'veryfast';
 
 export interface ExportOptions {
   project: StudioProject;
@@ -34,6 +39,8 @@ export interface ExportOptions {
   resolution?: ExportResolution;
   fps: 24 | 30;
   quality?: ExportQuality;
+  targetVideoKbps?: number;
+  ffmpegPreset?: FfmpegSpeedPreset;
   lowMemoryMode?: boolean;
   preferredEngine?: ExportEnginePreference;
   signal: AbortSignal;
@@ -51,6 +58,7 @@ export interface ExportPlan {
   crfValue: string;
   jpegQuality: number;
   audioKbps: number;
+  ffmpegPreset: FfmpegSpeedPreset;
   estimatedVideoKbps: number;
   estimatedOutputBytes: number;
   estimatedMemoryBytes: number;
@@ -367,6 +375,7 @@ export function buildExportPlan(
   durationSeconds: number,
   lowMemoryModeOrRes: boolean | ExportResolution,
   quality: ExportQuality = 'balanced',
+  overrides?: { targetVideoKbps?: number; ffmpegPreset?: FfmpegSpeedPreset },
 ): ExportPlan {
   const spec = FORMAT_SPECS[format];
   const isLegacyLowMem = lowMemoryModeOrRes === true;
@@ -418,7 +427,15 @@ export function buildExportPlan(
     },
   }[normalizedQuality];
 
-  const estimatedVideoKbps = presetSpecs.videoKbpsByRes[resolution];
+  const requestedBitrate = overrides?.targetVideoKbps;
+  const estimatedVideoKbps =
+    requestedBitrate && Number.isFinite(requestedBitrate)
+      ? Math.max(300, Math.min(12000, Math.round(requestedBitrate)))
+      : presetSpecs.videoKbpsByRes[resolution];
+  const ffmpegPreset: FfmpegSpeedPreset =
+    overrides?.ffmpegPreset === 'superfast' || overrides?.ffmpegPreset === 'veryfast'
+      ? overrides.ffmpegPreset
+      : 'ultrafast';
   const audioKbps = presetSpecs.audioKbps;
   const estimatedOutputBytes = Math.round(((estimatedVideoKbps + audioKbps) * 1000 / 8) * duration);
 
@@ -446,6 +463,7 @@ export function buildExportPlan(
     crfValue: presetSpecs.crfValue,
     jpegQuality: presetSpecs.jpegQuality,
     audioKbps,
+    ffmpegPreset,
     estimatedVideoKbps,
     estimatedOutputBytes,
     estimatedMemoryBytes,
@@ -660,6 +678,7 @@ async function exportWithWebCodecs(params: {
   effectiveVolume: number;
   bgImage: HTMLImageElement | null;
   logoImage: HTMLImageElement | null;
+  productImages: Array<HTMLImageElement | null>;
   exportStartMs: number;
   signal: AbortSignal;
   onProgress: (progress: ExportProgress) => void;
@@ -674,6 +693,7 @@ async function exportWithWebCodecs(params: {
     effectiveVolume,
     bgImage,
     logoImage,
+    productImages,
     exportStartMs,
     signal,
     onProgress,
@@ -806,9 +826,11 @@ async function exportWithWebCodecs(params: {
       bgImage: optimalBgImage,
       bgVideo,
       logoImage,
+      productImages,
       cachedBgCanvas,
       cache: layerCache,
       preferFastShadows: true,
+      isExporting: true,
     };
 
     const surface = createRenderSurface(plan.width, plan.height);
@@ -1018,6 +1040,7 @@ async function exportWithFfmpegWasm(params: {
   effectiveVolume: number;
   bgImage: HTMLImageElement | null;
   logoImage: HTMLImageElement | null;
+  productImages: Array<HTMLImageElement | null>;
   exportStartMs: number;
   signal: AbortSignal;
   onProgress: (progress: ExportProgress) => void;
@@ -1031,6 +1054,7 @@ async function exportWithFfmpegWasm(params: {
     effectiveVolume,
     bgImage,
     logoImage,
+    productImages,
     exportStartMs,
     signal,
     onProgress,
@@ -1115,9 +1139,11 @@ async function exportWithFfmpegWasm(params: {
       bgImage: optimalBgImage,
       bgVideo,
       logoImage,
+      productImages,
       cachedBgCanvas,
       cache: {},
       preferFastShadows: true,
+      isExporting: true,
     };
 
     await ffmpeg.writeFile('audio.wav', wavBytes);
@@ -1220,7 +1246,7 @@ async function exportWithFfmpegWasm(params: {
       '-c:v',
       'libx264',
       '-preset',
-      'ultrafast',
+      plan.ffmpegPreset,
       '-crf',
       crfValue,
       '-g',
@@ -1346,6 +1372,26 @@ async function exportWithFfmpegWasm(params: {
   }
 }
 
+async function loadAffiliateProductImages(
+  project: StudioProject,
+): Promise<{ images: Array<HTMLImageElement | null>; tempUrls: string[] }> {
+  const photos = project.mode === 'affiliate-reel' ? project.affiliateConfig?.photos ?? [] : [];
+  const tempUrls: string[] = [];
+  const images: Array<HTMLImageElement | null> = [];
+  for (const photo of photos) {
+    let url = photo.previewUrl;
+    if (!url && photo.mediaKey) {
+      const stored = await loadCategorizedMedia(photo.mediaKey);
+      if (stored?.blob) {
+        url = URL.createObjectURL(stored.blob);
+        tempUrls.push(url);
+      }
+    }
+    images.push(url ? await loadImageElement(url) : null);
+  }
+  return { images, tempUrls };
+}
+
 export async function exportProjectToMp4(options: ExportOptions): Promise<ExportedVideoResult> {
   const {
     project,
@@ -1354,6 +1400,8 @@ export async function exportProjectToMp4(options: ExportOptions): Promise<Export
     resolution,
     fps,
     quality = 'standard',
+    targetVideoKbps,
+    ffmpegPreset,
     lowMemoryMode = false,
     preferredEngine = 'auto',
     signal,
@@ -1375,7 +1423,10 @@ export async function exportProjectToMp4(options: ExportOptions): Promise<Export
 
   const effectiveResOrFlag: boolean | ExportResolution =
     resolution ?? (lowMemoryMode ? true : '1080p');
-  const plan = buildExportPlan(format, fps, duration, effectiveResOrFlag, quality);
+  const plan = buildExportPlan(format, fps, duration, effectiveResOrFlag, quality, {
+    targetVideoKbps: targetVideoKbps ?? project.exportSettings?.targetVideoKbps,
+    ffmpegPreset: ffmpegPreset ?? project.exportSettings?.ffmpegPreset,
+  });
 
   const exportStartMs = performance.now();
   const checkAbort = () => {
@@ -1385,16 +1436,38 @@ export async function exportProjectToMp4(options: ExportOptions): Promise<Export
   };
   checkAbort();
 
+  // Persist honest browser render job record so refresh interruption is clearly reported
+  const jobRecord: RenderJobRecord = {
+    jobId: `render_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+    type: 'render',
+    projectId: project.id,
+    projectName: project.name,
+    status: 'running',
+    percent: 1,
+    message: `Exporting ${plan.width}×${plan.height} MP4 (${plan.fps} FPS)...`,
+    startedAt: Date.now(),
+    updatedAt: Date.now(),
+  };
+  void saveActiveJob(jobRecord);
+
+  const fontFamilies = [
+    project.textOverlay.fontFamily,
+    'Noto Sans Devanagari',
+    ...(project.shayariConfig?.slides.map((s) => s.fontFamily) ?? []),
+  ];
+
   const audioTrack = project.tracks.find((t) => t.id === 'audio');
   const effectiveVolume = audioTrack && !audioTrack.enabled ? 0 : volume;
 
-  const [bgImage, logoImage, webCodecsProbe] = await Promise.all([
+  const [bgImage, logoImage, productRes, , webCodecsProbe] = await Promise.all([
     project.background.mode === 'image' && project.background.imageUrl
       ? loadImageElement(project.background.imageUrl)
       : Promise.resolve(null),
     project.logo.dataUrl
       ? loadImageElement(project.logo.dataUrl)
       : Promise.resolve(null),
+    loadAffiliateProductImages(project),
+    ensureStudioFontsLoaded(fontFamilies),
     preferredEngine === 'ffmpeg'
       ? Promise.resolve<WebCodecsSelection>({
           supported: false,
@@ -1410,48 +1483,87 @@ export async function exportProjectToMp4(options: ExportOptions): Promise<Export
         ),
   ]);
 
-  checkAbort();
+  const cleanupTempUrls = () => {
+    for (const u of productRes.tempUrls) {
+      revokeObjectUrlSafely(u);
+    }
+  };
 
-  if (webCodecsProbe.supported) {
-    try {
-      return await exportWithWebCodecs({
+  try {
+    checkAbort();
+
+    let exported: ExportedVideoResult | null = null;
+    if (webCodecsProbe.supported) {
+      try {
+        exported = await exportWithWebCodecs({
+          project,
+          audioBuffer,
+          plan,
+          codecConfig: webCodecsProbe,
+          trimStart,
+          trimEnd,
+          effectiveVolume,
+          bgImage,
+          logoImage,
+          productImages: productRes.images,
+          exportStartMs,
+          signal,
+          onProgress,
+        });
+      } catch (err) {
+        if (err instanceof DOMException && err.name === 'AbortError') {
+          throw err;
+        }
+        if (preferredEngine === 'webcodecs') {
+          throw err;
+        }
+        // Auto fallback to FFmpeg.wasm if WebCodecs fails at runtime (e.g., GPU driver quirk)
+      }
+    } else if (preferredEngine === 'webcodecs') {
+      throw new Error(webCodecsProbe.reason || 'WebCodecs H.264/AAC encoding is not supported in this browser.');
+    }
+
+    if (!exported) {
+      exported = await exportWithFfmpegWasm({
         project,
         audioBuffer,
         plan,
-        codecConfig: webCodecsProbe,
         trimStart,
         trimEnd,
         effectiveVolume,
         bgImage,
         logoImage,
+        productImages: productRes.images,
         exportStartMs,
         signal,
         onProgress,
       });
-    } catch (err) {
-      if (err instanceof DOMException && err.name === 'AbortError') {
-        throw err;
-      }
-      if (preferredEngine === 'webcodecs') {
-        throw err;
-      }
-      // Auto fallback to FFmpeg.wasm if WebCodecs fails at runtime (e.g., GPU driver quirk)
     }
-  } else if (preferredEngine === 'webcodecs') {
-    throw new Error(webCodecsProbe.reason || 'WebCodecs H.264/AAC encoding is not supported in this browser.');
-  }
 
-  return exportWithFfmpegWasm({
-    project,
-    audioBuffer,
-    plan,
-    trimStart,
-    trimEnd,
-    effectiveVolume,
-    bgImage,
-    logoImage,
-    exportStartMs,
-    signal,
-    onProgress,
-  });
+    void saveActiveJob({
+      ...jobRecord,
+      status: 'completed',
+      percent: 100,
+      message: `MP4 ready (${formatBytes(exported.sizeBytes)})`,
+      updatedAt: Date.now(),
+    });
+
+    return exported;
+  } catch (err) {
+    const isAbort = err instanceof DOMException && err.name === 'AbortError';
+    void saveActiveJob({
+      ...jobRecord,
+      status: isAbort ? 'cancelled' : 'failed',
+      percent: 0,
+      message: isAbort
+        ? 'Export cancelled by user.'
+        : err instanceof Error
+          ? err.message
+          : 'MP4 export failed.',
+      updatedAt: Date.now(),
+    });
+    throw err;
+  } finally {
+    cleanupTempUrls();
+  }
 }

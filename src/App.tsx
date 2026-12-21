@@ -1,13 +1,16 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { AffiliateReelCreatorPage } from './components/AffiliateReelCreatorPage';
 import { AudioMixerPage } from './components/AudioMixerPage';
 import { DashboardPage } from './components/DashboardPage';
 import { ExportModal } from './components/ExportModal';
 import { HelpPage } from './components/HelpPage';
+import { InstagramPublishPage } from './components/InstagramPublishPage';
 import { MusicBundlePage } from './components/MusicBundlePage';
 import { MusicLibraryPage } from './components/MusicLibraryPage';
 import { PrivacyPolicyPage } from './components/PrivacyPolicyPage';
 import { ProjectsPage } from './components/ProjectsPage';
 import { SettingsPage } from './components/SettingsPage';
+import { ShayariReelCreatorPage } from './components/ShayariReelCreatorPage';
 import { Sidebar } from './components/Sidebar';
 import { StorageManagerPage } from './components/StorageManagerPage';
 import { StudioWorkflow } from './components/StudioWorkflow';
@@ -19,12 +22,15 @@ import type {
   ExportedVideoResult,
   LibrarySong,
   PageId,
+  RenderJobRecord,
+  SaveStateStatus,
   StudioProject,
   StudioSettings,
   VideoTemplate,
   YouTubeAuthState,
 } from './types/studio';
 import { AudioStudioEngine, extractWaveformPeaks } from './utils/audioAnalysis';
+import { deleteActiveJob, reconcileInterruptedJobsOnBoot } from './utils/jobStorage';
 import { loadMusicLibrary, saveMusicLibrary } from './utils/libraryStorage';
 import {
   clearAllProjectMedia,
@@ -37,8 +43,10 @@ import {
 } from './utils/mediaStorage';
 import { getUrlPathForPage, resolvePageFromLocation } from './utils/navigation';
 import {
+  createAffiliateProject,
   createDefaultTracks,
   createNewProject,
+  createShayariProject,
   getActiveProjectId,
   loadProjectsFromStorage,
   loadSettingsFromStorage,
@@ -76,6 +84,15 @@ export default function App() {
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [exportModalOpen, setExportModalOpen] = useState(false);
   const [saveFeedback, setSaveFeedback] = useState<string | null>(null);
+  const [saveState, setSaveState] = useState<SaveStateStatus>('idle');
+  const [interruptedJobs, setInterruptedJobs] = useState<RenderJobRecord[]>([]);
+
+  // Reconcile any browser-only render jobs interrupted by page refresh
+  useEffect(() => {
+    void reconcileInterruptedJobsOnBoot().then((list) => {
+      if (list.length > 0) setInterruptedJobs(list);
+    });
+  }, []);
 
   const navigateToPage = useCallback((nextPage: PageId) => {
     setActivePage(nextPage);
@@ -160,14 +177,24 @@ export default function App() {
     }
   }, [resolvedActiveProject, activeId]);
 
-  // Persist projects if autoSaveLocal enabled
+  // Debounced autosave with honest Saved / Saving / Failed / Quota Exceeded indicator
   useEffect(() => {
-    if (settings.autoSaveLocal) {
-      saveProjectsToStorage(projects);
-    }
     if (resolvedActiveProject) {
       setActiveProjectId(resolvedActiveProject.id);
     }
+    if (!settings.autoSaveLocal) return;
+    setSaveState('saving');
+    const timer = window.setTimeout(() => {
+      const res = saveProjectsToStorage(projects);
+      if (res.ok) {
+        setSaveState('saved');
+      } else if (res.quotaExceeded) {
+        setSaveState('quota-exceeded');
+      } else {
+        setSaveState('failed');
+      }
+    }, 500);
+    return () => window.clearTimeout(timer);
   }, [projects, resolvedActiveProject, settings.autoSaveLocal]);
 
   // Hydrate saved IndexedDB media (audio, logo, background image/video) for the active project on boot or project switch
@@ -512,9 +539,40 @@ export default function App() {
   };
 
   const handleSaveManual = () => {
-    saveProjectsToStorage(projects);
-    setSaveFeedback('Saved locally');
-    setTimeout(() => setSaveFeedback(null), 2000);
+    const res = saveProjectsToStorage(projects);
+    if (res.ok) {
+      setSaveState('saved');
+      setSaveFeedback('Saved locally');
+    } else if (res.quotaExceeded) {
+      setSaveState('quota-exceeded');
+      setSaveFeedback('Quota Exceeded');
+    } else {
+      setSaveState('failed');
+      setSaveFeedback('Save Failed');
+    }
+    setTimeout(() => setSaveFeedback(null), 2500);
+  };
+
+  const handleCreateShayariProject = () => {
+    audioEngine.clear();
+    setHasAudioBuffer(false);
+    setIsPlaying(false);
+    setCurrentAbsoluteTime(0);
+    const created = createShayariProject(`Shayari Reel ${projects.length + 1}`);
+    setProjects((prev) => [created, ...prev]);
+    setActiveId(created.id);
+    setActivePage('shayari');
+  };
+
+  const handleCreateAffiliateProject = () => {
+    audioEngine.clear();
+    setHasAudioBuffer(false);
+    setIsPlaying(false);
+    setCurrentAbsoluteTime(0);
+    const created = createAffiliateProject(`Affiliate Reel ${projects.length + 1}`);
+    setProjects((prev) => [created, ...prev]);
+    setActiveId(created.id);
+    setActivePage('affiliate');
   };
 
   const handleExportCompleted = useCallback(
@@ -640,7 +698,28 @@ export default function App() {
           onNewProject={handleCreateProject}
           onOpenExport={() => setExportModalOpen(true)}
           saveFeedback={saveFeedback}
+          saveState={saveState}
         />
+
+        {interruptedJobs.length > 0 && (
+          <div className="mx-3.5 sm:mx-6 mt-3 p-3 rounded-xl bg-amber-500/10 border border-amber-500/35 flex flex-wrap items-center justify-between gap-2 text-xs text-amber-100">
+            <span>
+              <strong>Interrupted — Ready to Re-run:</strong> {interruptedJobs.length} browser render job(s) stopped when the page was refreshed ({interruptedJobs[0].projectName}).
+            </span>
+            <button
+              type="button"
+              onClick={() => {
+                for (const j of interruptedJobs) {
+                  void deleteActiveJob(j.jobId);
+                }
+                setInterruptedJobs([]);
+              }}
+              className="px-2.5 py-1 rounded bg-white/10 hover:bg-white/20 text-amber-200 font-medium"
+            >
+              Dismiss
+            </button>
+          </div>
+        )}
 
         <main className="flex-1">
           {activePage === 'dashboard' && (
@@ -685,6 +764,61 @@ export default function App() {
                 handleExportCompleted(res);
                 navigateToPage('youtube');
               }}
+            />
+          )}
+
+          {activePage === 'shayari' && (
+            <ShayariReelCreatorPage
+              project={resolvedActiveProject}
+              audioEngine={audioEngine}
+              hasAudioBuffer={hasAudioBuffer}
+              timelineTimeSec={timelineTimeSec}
+              isPlaying={isPlaying}
+              defaultLowMemory={settings.lowMemoryMode}
+              onStartNewShayari={handleCreateShayariProject}
+              onUploadAudio={handleUploadAudio}
+              onUpdateTrim={handleUpdateTrim}
+              onPlayPause={handlePlayPause}
+              onStop={handleStop}
+              onUpdateProject={updateActiveProject}
+              onExportComplete={handleExportCompleted}
+              onSendToYouTube={(res) => {
+                handleExportCompleted(res);
+                navigateToPage('youtube');
+              }}
+            />
+          )}
+
+          {activePage === 'affiliate' && (
+            <AffiliateReelCreatorPage
+              project={resolvedActiveProject}
+              audioEngine={audioEngine}
+              hasAudioBuffer={hasAudioBuffer}
+              timelineTimeSec={timelineTimeSec}
+              isPlaying={isPlaying}
+              defaultLowMemory={settings.lowMemoryMode}
+              onStartNewAffiliate={handleCreateAffiliateProject}
+              onUploadAudio={handleUploadAudio}
+              onPlayPause={handlePlayPause}
+              onStop={handleStop}
+              onUpdateProject={updateActiveProject}
+              onExportComplete={handleExportCompleted}
+              onSendToYouTube={(res) => {
+                handleExportCompleted(res);
+                navigateToPage('youtube');
+              }}
+            />
+          )}
+
+          {activePage === 'instagram' && (
+            <InstagramPublishPage
+              settings={settings}
+              lastExportedVideo={lastExportedVideo}
+              onUpdateSettings={(next) => {
+                setSettings(next);
+                saveSettingsToStorage(next);
+              }}
+              onNavigateToStudio={() => navigateToPage('studio')}
             />
           )}
 

@@ -5,11 +5,16 @@ import {
   Check,
   Download,
   Eye,
+  Monitor,
   Music2,
   Palette,
+  SlidersHorizontal,
+  Smartphone,
+  Sparkles,
 } from 'lucide-react';
 import type {
   AspectFormat,
+  CreatorUiMode,
   ExportedVideoResult,
   StudioProject,
   TrackId,
@@ -87,6 +92,7 @@ export function StudioWorkflow({
 }: StudioWorkflowProps) {
   const [step, setStep] = useState<StudioStep>(1);
   const [designSection, setDesignSection] = useState<DesignSection>('background');
+  const [uiMode, setUiMode] = useState<CreatorUiMode>('simple');
 
   const trimStart = project.audioMeta?.trimStart ?? 0;
 
@@ -95,8 +101,100 @@ export function StudioWorkflow({
     setStep(2);
   };
 
+  const simpleChecklist = [
+    { label: '1. Platform (प्लेटफ़ॉर्म)', done: true, action: () => onUpdateProject((p) => ({ ...p, format: p.format === 'shorts' ? 'landscape' : 'shorts' })) },
+    { label: '2. Song / Audio (गाना)', done: hasAudioBuffer, action: () => setStep(1) },
+    { label: '3. Template (टेम्पलेट)', done: Boolean(project.activeTemplateId), action: () => handleJumpToEdit('background') },
+    { label: '4. Photo / Media (फ़ोटो)', done: project.background.mode !== 'image' || Boolean(project.background.imageUrl), action: () => handleJumpToEdit('background') },
+    { label: '5. Title / Lyrics (टाइटल)', done: Boolean(project.textOverlay.title.trim()), action: () => handleJumpToEdit('lyrics') },
+    { label: '6. Logo / @Username', done: Boolean(project.logo.dataUrl || project.watermark?.username.trim()), action: () => handleJumpToEdit('logo') },
+    { label: '7. Preview (प्रीव्यू)', done: step >= 3, action: () => setStep(3) },
+    { label: '8. Export MP4 (डाउनलोड)', done: step === 4, action: () => setStep(4) },
+  ];
+
   return (
     <div className="p-3.5 sm:p-6 max-w-[1440px] mx-auto space-y-4 sm:space-y-5">
+      {/* Simple Mode / Advanced Mode Bar */}
+      <div className="p-3 rounded-xl bg-[#0D1322] border border-white/[0.08] flex flex-wrap items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="inline-flex p-0.5 rounded-lg bg-[#080C17] border border-white/[0.08]">
+            <button
+              type="button"
+              onClick={() => setUiMode('simple')}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium transition-colors ${
+                uiMode === 'simple'
+                  ? 'bg-amber-400 text-slate-950 font-semibold'
+                  : 'text-slate-400 hover:text-white'
+              }`}
+            >
+              <Sparkles className="h-3.5 w-3.5" />
+              Simple Mode (आसान)
+            </button>
+            <button
+              type="button"
+              onClick={() => setUiMode('advanced')}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium transition-colors ${
+                uiMode === 'advanced'
+                  ? 'bg-amber-400 text-slate-950 font-semibold'
+                  : 'text-slate-400 hover:text-white'
+              }`}
+            >
+              <SlidersHorizontal className="h-3.5 w-3.5" />
+              Advanced Mode
+            </button>
+          </div>
+
+          <div className="inline-flex p-0.5 rounded-lg bg-[#080C17] border border-white/[0.08]">
+            <button
+              type="button"
+              onClick={() => onUpdateProject((p) => ({ ...p, format: 'landscape' }))}
+              className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md text-[11px] font-medium ${
+                project.format === 'landscape' ? 'bg-white/15 text-amber-300' : 'text-slate-400 hover:text-white'
+              }`}
+            >
+              <Monitor className="h-3 w-3" />
+              YouTube 16:9
+            </button>
+            <button
+              type="button"
+              onClick={() => onUpdateProject((p) => ({ ...p, format: 'shorts' }))}
+              className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md text-[11px] font-medium ${
+                project.format === 'shorts' ? 'bg-white/15 text-amber-300' : 'text-slate-400 hover:text-white'
+              }`}
+            >
+              <Smartphone className="h-3 w-3" />
+              Reels / Shorts 9:16
+            </button>
+          </div>
+        </div>
+
+        <span className="text-[11px] text-slate-400">
+          {uiMode === 'simple'
+            ? 'Guided 8-step creator flow — click any step below'
+            : 'Full timeline, audio, lighting & grading controls visible'}
+        </span>
+      </div>
+
+      {uiMode === 'simple' && (
+        <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-1.5">
+          {simpleChecklist.map((item) => (
+            <button
+              key={item.label}
+              type="button"
+              onClick={item.action}
+              className={`px-2 py-2 rounded-lg border text-left text-[10px] leading-tight transition-colors ${
+                item.done
+                  ? 'bg-emerald-500/10 border-emerald-500/25 text-emerald-200'
+                  : 'bg-[#080C17] border-white/[0.08] text-slate-300 hover:border-amber-400/40'
+              }`}
+            >
+              <span className="font-medium block truncate">{item.label}</span>
+              <span className="text-[9px] text-slate-400">{item.done ? 'Ready' : 'Tap to set'}</span>
+            </button>
+          ))}
+        </div>
+      )}
+
       {/* Guided 4-Step Stepper */}
       <nav
         aria-label="Music video creation steps"

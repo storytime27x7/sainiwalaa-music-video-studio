@@ -12,6 +12,8 @@ import {
 import { FORMAT_SPECS, type AspectFormat, type StudioProject } from '../types/studio';
 import type { AudioStudioEngine } from '../utils/audioAnalysis';
 import { renderStudioFrame, type RenderResources } from '../utils/canvasRenderer';
+import { ensureStudioFontsLoaded } from '../utils/fonts';
+import { loadCategorizedMedia } from '../utils/mediaStorage';
 import { findActiveCaption, formatTime } from '../utils/srt';
 import type { DesignSection } from './VideoDesignerPanel';
 
@@ -46,6 +48,7 @@ export function PreviewStage({
   const bgImgRef = useRef<HTMLImageElement | null>(null);
   const logoImgRef = useRef<HTMLImageElement | null>(null);
   const bgVideoRef = useRef<HTMLVideoElement | null>(null);
+  const productImgsRef = useRef<Array<HTMLImageElement | null>>([]);
 
   // Sync background image resource
   useEffect(() => {
@@ -121,6 +124,66 @@ export function PreviewStage({
     }
   }, [isPlaying, timelineTimeSec]);
 
+  // Sync affiliate product images
+  useEffect(() => {
+    let cancelled = false;
+    const createdUrls: string[] = [];
+    const photos = project.mode === 'affiliate-reel' ? project.affiliateConfig?.photos ?? [] : [];
+    if (photos.length === 0) {
+      productImgsRef.current = [];
+      return;
+    }
+    const loadAll = async () => {
+      const loaded: Array<HTMLImageElement | null> = [];
+      for (const p of photos) {
+        let src = p.previewUrl;
+        if (!src && p.mediaKey) {
+          const stored = await loadCategorizedMedia(p.mediaKey);
+          if (stored?.blob) {
+            src = URL.createObjectURL(stored.blob);
+            createdUrls.push(src);
+          }
+        }
+        if (!src) {
+          loaded.push(null);
+          continue;
+        }
+        const img = await new Promise<HTMLImageElement | null>((resolve) => {
+          const el = new Image();
+          el.crossOrigin = 'anonymous';
+          el.onload = () => resolve(el);
+          el.onerror = () => resolve(null);
+          el.src = src!;
+        });
+        loaded.push(img);
+      }
+      if (!cancelled) {
+        productImgsRef.current = loaded;
+      }
+    };
+    void loadAll();
+    return () => {
+      cancelled = true;
+      for (const u of createdUrls) {
+        try {
+          URL.revokeObjectURL(u);
+        } catch {
+          // ignore
+        }
+      }
+    };
+  }, [project.mode, project.affiliateConfig?.photos]);
+
+  // Ensure Hindi/Devanagari and custom studio fonts load before preview draw
+  useEffect(() => {
+    const fams = [
+      project.textOverlay.fontFamily,
+      'Noto Sans Devanagari',
+      ...(project.shayariConfig?.slides.map((s) => s.fontFamily) ?? []),
+    ];
+    void ensureStudioFontsLoaded(fams);
+  }, [project.textOverlay.fontFamily, project.shayariConfig?.slides]);
+
   // Real-time preview render loop
   useEffect(() => {
     let rafId = 0;
@@ -151,6 +214,7 @@ export function PreviewStage({
         bgImage: bgImgRef.current,
         bgVideo: bgVideoRef.current,
         logoImage: logoImgRef.current,
+        productImages: productImgsRef.current,
       };
 
       renderStudioFrame(ctx, previewW, previewH, project, analysis, relTime, resources);

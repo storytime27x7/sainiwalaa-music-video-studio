@@ -1,6 +1,6 @@
 export type MediaSlot = 'audio' | 'bgImage' | 'bgVideo' | 'logo';
 
-export type CategorizedMediaKind = 'library' | 'mixer' | 'exported' | 'temp';
+export type CategorizedMediaKind = 'library' | 'mixer' | 'exported' | 'temp' | 'product';
 
 interface StoredMediaRecord {
   key: string;
@@ -31,6 +31,8 @@ export interface StorageBreakdown {
   projectMediaCount: number;
   mixerMediaBytes: number;
   mixerMediaCount: number;
+  productMediaBytes: number;
+  productMediaCount: number;
   exportedVideosBytes: number;
   exportedVideosCount: number;
   tempFilesBytes: number;
@@ -43,15 +45,16 @@ export interface StorageBreakdown {
 }
 
 const DB_NAME = 'sainiwalaa_studio_media_v1';
-const DB_VERSION = 2;
+const DB_VERSION = 3;
 const STORE_NAME = 'media_blobs';
 const CATEGORIZED_STORE = 'categorized_media';
+const JOBS_STORE = 'active_jobs';
 
 function isIndexedDbAvailable(): boolean {
   return typeof indexedDB !== 'undefined';
 }
 
-function openMediaDb(): Promise<IDBDatabase | null> {
+export function openMediaDb(): Promise<IDBDatabase | null> {
   if (!isIndexedDbAvailable()) return Promise.resolve(null);
   return new Promise((resolve) => {
     try {
@@ -66,6 +69,9 @@ function openMediaDb(): Promise<IDBDatabase | null> {
           const catStore = db.createObjectStore(CATEGORIZED_STORE, { keyPath: 'key' });
           catStore.createIndex('kind', 'kind', { unique: false });
           catStore.createIndex('fingerprint', 'fingerprint', { unique: false });
+        }
+        if (!db.objectStoreNames.contains(JOBS_STORE)) {
+          db.createObjectStore(JOBS_STORE, { keyPath: 'jobId' });
         }
       };
       req.onsuccess = () => resolve(req.result);
@@ -403,6 +409,8 @@ export async function getDetailedStorageBreakdown(
     projectMediaCount: 0,
     mixerMediaBytes: 0,
     mixerMediaCount: 0,
+    productMediaBytes: 0,
+    productMediaCount: 0,
     exportedVideosBytes: 0,
     exportedVideosCount: 0,
     tempFilesBytes: 0,
@@ -458,6 +466,9 @@ export async function getDetailedStorageBreakdown(
     } else if (rec.kind === 'mixer') {
       empty.mixerMediaBytes += size;
       empty.mixerMediaCount += 1;
+    } else if (rec.kind === 'product') {
+      empty.productMediaBytes += size;
+      empty.productMediaCount += 1;
     } else if (rec.kind === 'exported') {
       empty.exportedVideosBytes += size;
       empty.exportedVideosCount += 1;
@@ -476,6 +487,7 @@ export async function getDetailedStorageBreakdown(
     empty.musicLibraryBytes +
     empty.projectMediaBytes +
     empty.mixerMediaBytes +
+    empty.productMediaBytes +
     empty.exportedVideosBytes +
     empty.tempFilesBytes;
 

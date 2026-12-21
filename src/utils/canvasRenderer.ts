@@ -5,6 +5,15 @@ import type {
 } from '../types/studio';
 import type { AudioAnalysisFrame } from './audioAnalysis';
 import { findActiveCaption } from './srt';
+import {
+  buildImageFilterString,
+  computeImageMotionTransform,
+  renderAdvancedLightingAndParticles,
+  renderAffiliateReelScene,
+  renderSafeZoneGuides,
+  renderShayariSlideOverlay,
+  renderWatermarkOverlay,
+} from './canvasEffects';
 
 export interface RenderLayerCache {
   eqGradKey?: string;
@@ -23,9 +32,11 @@ export interface RenderResources {
   bgImage: HTMLImageElement | HTMLCanvasElement | OffscreenCanvas | null;
   bgVideo: HTMLVideoElement | null;
   logoImage: HTMLImageElement | HTMLCanvasElement | OffscreenCanvas | null;
+  productImages?: Array<HTMLImageElement | HTMLCanvasElement | OffscreenCanvas | null>;
   cachedBgCanvas?: HTMLCanvasElement | OffscreenCanvas | null;
   cache?: RenderLayerCache;
   preferFastShadows?: boolean;
+  isExporting?: boolean;
 }
 
 function getImageDimensions(
@@ -71,7 +82,21 @@ export function canUseStaticBackgroundCache(project: StudioProject): boolean {
     if (bgTrack.startTime > 0) return false;
   }
   const fxEnabled = tracks.find((t) => t.id === 'effects')?.enabled ?? true;
-  if (fxEnabled && (effects.movingBg || effects.smoothZoom || (background.mode === 'gradient' && effects.gradientAnimation))) {
+  const hasImageEffects =
+    background.mode === 'image' &&
+    ((effects.imageMotion && effects.imageMotion !== 'none') ||
+      (effects.colorGrade && effects.colorGrade !== 'none') ||
+      (effects.brightness !== undefined && Math.abs(effects.brightness - 1) > 0.01) ||
+      (effects.contrast !== undefined && Math.abs(effects.contrast - 1) > 0.01) ||
+      (effects.saturation !== undefined && Math.abs(effects.saturation - 1) > 0.01) ||
+      (effects.blur !== undefined && effects.blur > 0.1));
+  if (
+    fxEnabled &&
+    (effects.movingBg ||
+      effects.smoothZoom ||
+      hasImageEffects ||
+      (background.mode === 'gradient' && effects.gradientAnimation))
+  ) {
     return false;
   }
   return true;
@@ -327,12 +352,34 @@ export function renderStudioFrame(
       ctx.globalAlpha = bgAlpha;
 
       const fxActive = isTrackActive(tracks, 'effects', timeSec);
+      const motion = fxActive
+        ? computeImageMotionTransform(effects, timeSec, scaleRef, analysis)
+        : { zoom: 1, panX: 0, panY: 0, blurPx: 0, alpha: 1 };
       const zoom =
-        fxActive && effects.smoothZoom
-          ? 1.03 + Math.sin(timeSec * 0.28) * 0.03 + (effects.soundReactive ? analysis.bass * 0.035 * effects.intensity : 0)
-          : 1;
-      const panX = fxActive && effects.movingBg ? Math.sin(timeSec * 0.35) * 18 * scaleRef : 0;
-      const panY = fxActive && effects.movingBg ? Math.cos(timeSec * 0.25) * 12 * scaleRef : 0;
+        fxActive && effects.imageMotion && effects.imageMotion !== 'none'
+          ? motion.zoom
+          : fxActive && effects.smoothZoom
+            ? 1.03 + Math.sin(timeSec * 0.28) * 0.03 + (effects.soundReactive ? analysis.bass * 0.035 * effects.intensity : 0)
+            : 1;
+      const panX =
+        fxActive && effects.imageMotion && effects.imageMotion !== 'none'
+          ? motion.panX
+          : fxActive && effects.movingBg
+            ? Math.sin(timeSec * 0.35) * 18 * scaleRef
+            : 0;
+      const panY =
+        fxActive && effects.imageMotion && effects.imageMotion !== 'none'
+          ? motion.panY
+          : fxActive && effects.movingBg
+            ? Math.cos(timeSec * 0.25) * 12 * scaleRef
+            : 0;
+      const baseFilter = fxActive ? buildImageFilterString(effects) : 'none';
+      const combinedFilter =
+        motion.blurPx > 0.1
+          ? baseFilter === 'none'
+            ? `blur(${motion.blurPx.toFixed(1)}px)`
+            : `${baseFilter} blur(${motion.blurPx.toFixed(1)}px)`
+          : baseFilter;
       const bgDims = resources.bgImage ? getImageDimensions(resources.bgImage) : { w: 0, h: 0, ready: false };
 
       if (resources.cachedBgCanvas) {
@@ -364,6 +411,11 @@ export function renderStudioFrame(
         resources.bgVideo &&
         resources.bgVideo.readyState >= 2
       ) {
+        ctx.save();
+        ctx.globalAlpha = bgAlpha * motion.alpha;
+        if (combinedFilter !== 'none' && 'filter' in ctx) {
+          (ctx as CanvasRenderingContext2D).filter = combinedFilter;
+        }
         drawCoverImageOrVideo(
           ctx as CanvasRenderingContext2D,
           resources.bgVideo,
@@ -378,7 +430,13 @@ export function renderStudioFrame(
           panX,
           panY,
         );
+        ctx.restore();
       } else if (background.mode === 'image' && resources.bgImage && bgDims.ready) {
+        ctx.save();
+        ctx.globalAlpha = bgAlpha * motion.alpha;
+        if (combinedFilter !== 'none' && 'filter' in ctx) {
+          (ctx as CanvasRenderingContext2D).filter = combinedFilter;
+        }
         drawCoverImageOrVideo(
           ctx as CanvasRenderingContext2D,
           resources.bgImage,
@@ -393,6 +451,7 @@ export function renderStudioFrame(
           panX,
           panY,
         );
+        ctx.restore();
       } else {
         const grad = ctx.createRadialGradient(width * 0.5, height * 0.4, 20, width * 0.5, height * 0.5, Math.max(width, height) * 0.8);
         grad.addColorStop(0, '#131D35');
@@ -471,11 +530,26 @@ export function renderStudioFrame(
       }
     }
 
+    renderAdvancedLightingAndParticles(
+      ctx,
+      width,
+      height,
+      effects,
+      analysis,
+      timeSec,
+      scaleRef,
+      fxAlpha,
+    );
+
     ctx.restore();
   }
 
+  const isSpecialMode =
+    (project.mode === 'shayari-reel' && Boolean(project.shayariConfig)) ||
+    (project.mode === 'affiliate-reel' && Boolean(project.affiliateConfig));
+
   // 3. Visualizer Track
-  if (visualizer.enabled && isTrackActive(tracks, 'visualizer', timeSec)) {
+  if (visualizer.enabled && !isSpecialMode && isTrackActive(tracks, 'visualizer', timeSec)) {
     const visAlpha = getTrackFadeAlpha(tracks, 'visualizer', timeSec);
     ctx.save();
     ctx.globalAlpha = visAlpha;
@@ -745,7 +819,7 @@ export function renderStudioFrame(
   }
 
   // 5. Title & Text Overlay Track (cached to offscreen bitmap once intro animation finishes)
-  if (isTrackActive(tracks, 'text', timeSec)) {
+  if (!isSpecialMode && isTrackActive(tracks, 'text', timeSec)) {
     const textTrack = tracks.find((t) => t.id === 'text');
     const relTime = Math.max(0, timeSec - (textTrack?.startTime ?? 0));
     let alpha = getTrackFadeAlpha(tracks, 'text', timeSec);
@@ -809,7 +883,7 @@ export function renderStudioFrame(
   }
 
   // 6. Lyrics / Captions Track (per-cue offscreen bitmap cache)
-  if (isTrackActive(tracks, 'lyrics', timeSec)) {
+  if (!isSpecialMode && isTrackActive(tracks, 'lyrics', timeSec)) {
     const activeCue = findActiveCaption(captions, timeSec);
     if (activeCue) {
       const cueFadeIn = Math.min(1, (timeSec - activeCue.startTime) / 0.2);
@@ -866,6 +940,7 @@ export function renderStudioFrame(
         });
       };
 
+      let drewCached = false;
       if (layerCache) {
         const lyricKey = `${width}x${height}|${activeCue.id}|${activeCue.text}|${lyricFontSize}|${textOverlay.fontFamily}|${textOverlay.position}`;
         if (layerCache.lyricCanvasKey !== lyricKey || !layerCache.lyricCanvas) {
@@ -881,14 +956,43 @@ export function renderStudioFrame(
           ctx.globalAlpha = cueAlpha;
           ctx.drawImage(layerCache.lyricCanvas, 0, 0);
           ctx.restore();
-          return;
+          drewCached = true;
         }
       }
 
-      ctx.save();
-      ctx.globalAlpha = cueAlpha;
-      drawLyricCard(ctx, width, lyricY);
-      ctx.restore();
+      if (!drewCached) {
+        ctx.save();
+        ctx.globalAlpha = cueAlpha;
+        drawLyricCard(ctx, width, lyricY);
+        ctx.restore();
+      }
     }
+  }
+
+  // 7. Special Reel Modes (Shayari Reel & Affiliate Product Reel)
+  if (project.mode === 'shayari-reel' && project.shayariConfig) {
+    renderShayariSlideOverlay(ctx, width, height, project.shayariConfig, timeSec, scaleRef);
+  } else if (project.mode === 'affiliate-reel' && project.affiliateConfig) {
+    renderAffiliateReelScene(
+      ctx,
+      width,
+      height,
+      project.affiliateConfig,
+      resources.productImages ?? [],
+      timeSec,
+      scaleRef,
+    );
+  }
+
+  // 8. @username Watermark Overlay
+  renderWatermarkOverlay(ctx, width, height, project.watermark, scaleRef);
+
+  // 9. Preview-only Reels Safe-Zone Guides (never rendered into exported MP4)
+  if (
+    !resources.isExporting &&
+    ((project.mode === 'shayari-reel' && project.shayariConfig?.showSafeZoneGuides) ||
+      (project.mode === 'affiliate-reel' && project.affiliateConfig?.showSafeZoneGuides))
+  ) {
+    renderSafeZoneGuides(ctx, width, height, scaleRef);
   }
 }

@@ -4,14 +4,21 @@ export type PageId =
   | 'mixer'
   | 'bundle'
   | 'studio'
+  | 'shayari'
+  | 'affiliate'
   | 'projects'
   | 'templates'
   | 'youtube'
+  | 'instagram'
   | 'storage'
   | 'settings'
   | 'help'
   | 'privacy'
   | 'terms';
+
+export type ProjectMode = 'music-video' | 'shayari-reel' | 'affiliate-reel';
+
+export type CreatorUiMode = 'simple' | 'advanced';
 
 export type AspectFormat = 'landscape' | 'shorts' | 'square';
 
@@ -38,6 +45,79 @@ export type TextPosition = 'top' | 'center' | 'bottom';
 
 export type TextAnimation = 'none' | 'fade' | 'slide' | 'pulse';
 
+export type StudioFontFamily =
+  | 'Outfit'
+  | 'Plus Jakarta Sans'
+  | 'JetBrains Mono'
+  | 'Georgia'
+  | 'Noto Sans Devanagari';
+
+export type ColorGradePreset =
+  | 'none'
+  | 'warm'
+  | 'cool'
+  | 'cinematic'
+  | 'golden'
+  | 'moody';
+
+export type ImageMotionType =
+  | 'none'
+  | 'zoom-in'
+  | 'zoom-out'
+  | 'pan-left'
+  | 'pan-right'
+  | 'pan-up'
+  | 'pan-down'
+  | 'ken-burns'
+  | 'crossfade'
+  | 'slide'
+  | 'blur';
+
+export type TemplateCategory =
+  | 'All Templates'
+  | 'Desh Bhakti / Patriotic'
+  | 'Bhajan / Devotional'
+  | 'Rajasthani Folk'
+  | 'Hindi Songs'
+  | 'Romantic'
+  | 'Sad Songs'
+  | 'Attitude'
+  | 'Motivation'
+  | 'Shayari'
+  | 'Festival / Celebration'
+  | 'Affiliate Product Promotion'
+  | 'Business / Product Advertisement'
+  | 'Minimal / Cinematic';
+
+export const TEMPLATE_CATEGORIES: TemplateCategory[] = [
+  'All Templates',
+  'Desh Bhakti / Patriotic',
+  'Bhajan / Devotional',
+  'Rajasthani Folk',
+  'Hindi Songs',
+  'Romantic',
+  'Sad Songs',
+  'Attitude',
+  'Motivation',
+  'Shayari',
+  'Festival / Celebration',
+  'Affiliate Product Promotion',
+  'Business / Product Advertisement',
+  'Minimal / Cinematic',
+];
+
+export type TemplateMotif =
+  | 'none'
+  | 'tricolor'
+  | 'temple'
+  | 'desert'
+  | 'floral'
+  | 'neon'
+  | 'cinematic'
+  | 'product'
+  | 'shayari'
+  | 'festival';
+
 export interface AudioMeta {
   fileName: string;
   fileSize: number;
@@ -58,6 +138,14 @@ export interface LogoConfig {
   size: number; // percentage of frame width (5 - 40)
   opacity: number; // 0 - 1
   margin: number; // px at 1080p scale
+}
+
+export interface WatermarkConfig {
+  enabled: boolean;
+  username: string;
+  placement: LogoPlacement;
+  opacity: number; // 0.1 - 1
+  scale: number; // 0.6 - 1.6
 }
 
 export interface BackgroundConfig {
@@ -96,6 +184,29 @@ export interface EffectsConfig {
   gradientAnimation: boolean;
   soundReactive: boolean;
   intensity: number; // 0.2 - 1.5
+  // Advanced lighting, particles, image grading & motion (all optional for v1 backward compatibility)
+  softGlow?: boolean;
+  neonGlow?: boolean;
+  goldenGlow?: boolean;
+  bloom?: boolean;
+  spotlight?: boolean;
+  lensFlare?: boolean;
+  volumetricLight?: boolean;
+  bokeh?: boolean;
+  lightLeaks?: boolean;
+  dustParticles?: boolean;
+  diyaGlow?: boolean;
+  vignette?: number; // 0 - 0.9
+  brightness?: number; // 0.5 - 1.6
+  contrast?: number; // 0.6 - 1.6
+  saturation?: number; // 0 - 2.0
+  blur?: number; // 0 - 12 px
+  colorGrade?: ColorGradePreset;
+  fxColor?: string;
+  fxSpeed?: number; // 0.3 - 2.5
+  fxOpacity?: number; // 0.1 - 1.0
+  imageMotion?: ImageMotionType;
+  motionDuration?: number; // seconds per cycle (4 - 30)
 }
 
 export interface TextOverlayConfig {
@@ -104,7 +215,7 @@ export interface TextOverlayConfig {
   album: string;
   subtitle: string;
   customText: string;
-  fontFamily: 'Outfit' | 'Plus Jakarta Sans' | 'JetBrains Mono' | 'Georgia';
+  fontFamily: StudioFontFamily;
   color: string;
   accentColor: string;
   size: number; // scale 0.6 - 1.8
@@ -117,6 +228,91 @@ export interface CaptionCue {
   startTime: number; // seconds relative to trimmed timeline
   endTime: number;
   text: string;
+}
+
+export type ShayariAnimation =
+  | 'fade'
+  | 'slide-up'
+  | 'typewriter'
+  | 'blur-in'
+  | 'zoom-fade';
+
+export interface ShayariSlide {
+  id: string;
+  text: string;
+  author?: string;
+  startTime: number;
+  endTime: number;
+  animation: ShayariAnimation;
+  fontFamily: StudioFontFamily;
+  fontSize: number; // scale 0.7 - 1.8
+  fontWeight: 400 | 500 | 600 | 700;
+  color: string;
+  accentColor: string;
+  align: 'left' | 'center' | 'right';
+  shadow: boolean;
+  stroke: boolean;
+  gradientText: boolean;
+  panelEnabled: boolean;
+  panelOpacity: number; // 0.15 - 0.9
+}
+
+export interface ShayariReelConfig {
+  slides: ShayariSlide[];
+  defaultFontFamily: StudioFontFamily;
+  defaultColor: string;
+  defaultAccentColor: string;
+  defaultAnimation: ShayariAnimation;
+  showSafeZoneGuides: boolean;
+  authorTag: string;
+}
+
+export type ProductSlideMotion =
+  | 'zoom-in'
+  | 'zoom-out'
+  | 'pan-left'
+  | 'pan-right'
+  | 'slide'
+  | 'crossfade';
+
+export interface AffiliateProductPhoto {
+  id: string;
+  fileName: string;
+  mediaKey: string | null;
+  previewUrl: string | null;
+  duration: number; // seconds
+  motion: ProductSlideMotion;
+}
+
+export interface AffiliateReelConfig {
+  photos: AffiliateProductPhoto[];
+  productName: string;
+  price: string;
+  mrp: string;
+  discountBadge: string;
+  offerText: string;
+  ctaText: string; // e.g. COMMENT FOR ORDER
+  ctaEnabled: boolean;
+  ctaKeywords: string[]; // e.g. ['YES', 'PP', 'ORDER', 'LINK']
+  ctaAnimation: 'pulse' | 'slide' | 'glow';
+  title: string;
+  caption: string;
+  tags: string;
+  hashtags: string;
+  affiliateLink: string;
+  includeDisclosure: boolean;
+  disclosureText: string;
+  showSafeZoneGuides: boolean;
+  badgeColor: string;
+  accentColor: string;
+}
+
+export interface ProjectExportSettings {
+  resolution: ExportResolution;
+  quality: 'small' | 'balanced' | 'high';
+  targetVideoKbps?: number;
+  ffmpegPreset?: 'ultrafast' | 'superfast' | 'veryfast';
+  useWorker?: boolean;
 }
 
 export type TrackId =
@@ -141,6 +337,12 @@ export interface VideoTemplate {
   id: string;
   name: string;
   category: 'STATIC' | 'ANIMATED';
+  templateCategory?: TemplateCategory;
+  recommendedUse?: string;
+  platforms?: Array<'youtube' | 'instagram'>;
+  aspectHint?: AspectFormat;
+  themeColors?: [string, string, string];
+  motif?: TemplateMotif;
   description: string;
   previewImage: string;
   visualizer: VisualizerConfig;
@@ -151,6 +353,8 @@ export interface VideoTemplate {
 
 export interface StudioProject {
   id: string;
+  schemaVersion?: number;
+  mode?: ProjectMode;
   name: string;
   createdAt: string;
   updatedAt: string;
@@ -159,12 +363,16 @@ export interface StudioProject {
   activeTemplateId: string | null;
   audioMeta: AudioMeta | null;
   logo: LogoConfig;
+  watermark?: WatermarkConfig;
   background: BackgroundConfig;
   visualizer: VisualizerConfig;
   effects: EffectsConfig;
   textOverlay: TextOverlayConfig;
   captions: CaptionCue[];
   tracks: TimelineTrack[];
+  shayariConfig?: ShayariReelConfig;
+  affiliateConfig?: AffiliateReelConfig;
+  exportSettings?: ProjectExportSettings;
 }
 
 export interface StudioSettings {
@@ -173,6 +381,9 @@ export interface StudioSettings {
   lowMemoryMode: boolean;
   autoSaveLocal: boolean;
   googleClientId: string;
+  creatorUiMode?: CreatorUiMode;
+  defaultUsername?: string;
+  instagramBackendUrl?: string;
 }
 
 export type ExportResolution = '480p' | '720p' | '1080p';
@@ -209,6 +420,8 @@ export interface ExportTimingBreakdown {
   finalizeMs: number;
   totalExportMs: number;
   effectiveFps: number;
+  outputBitrateKbps?: number;
+  usedWorker?: boolean;
 }
 
 export interface ExportedVideoResult {
@@ -224,6 +437,24 @@ export interface ExportedVideoResult {
   renderTimeSeconds: number;
   timing?: ExportTimingBreakdown;
 }
+
+export type JobStatus = 'running' | 'completed' | 'failed' | 'cancelled' | 'interrupted';
+
+export interface RenderJobRecord {
+  jobId: string;
+  type: 'render' | 'youtube-upload' | 'instagram-publish';
+  projectId: string;
+  projectName: string;
+  status: JobStatus;
+  percent: number;
+  message: string;
+  startedAt: number;
+  updatedAt: number;
+  igContainerId?: string;
+  resumableRef?: string;
+}
+
+export type SaveStateStatus = 'idle' | 'saving' | 'saved' | 'failed' | 'quota-exceeded';
 
 export interface YouTubeAuthState {
   accessToken: string | null;
@@ -251,6 +482,16 @@ export interface YouTubeUploadHistoryItem {
   uploadedAt: string;
 }
 
+export interface InstagramAccountState {
+  connected: boolean;
+  username: string | null;
+  igUserId: string | null;
+  accountType: 'BUSINESS' | 'CREATOR' | null;
+  manualUsernameFallback: string;
+  connectedAt?: string;
+  backendConfigured: boolean;
+}
+
 export type SongCategory = 'Desh Bhakti' | 'Bhajan' | 'Love' | 'Other Music';
 
 export const SONG_CATEGORIES: SongCategory[] = [
@@ -262,6 +503,7 @@ export const SONG_CATEGORIES: SongCategory[] = [
 
 export const MAX_LIBRARY_SONGS = 5;
 export const MAX_BUNDLE_SONGS = 10;
+export const MAX_AFFILIATE_PHOTOS = 5;
 
 export interface LibrarySong {
   id: string;
@@ -363,7 +605,7 @@ export const FORMAT_SPECS: Record<
     ratioLabel: '16:9',
   },
   shorts: {
-    label: 'YouTube Shorts',
+    label: 'YouTube Shorts / Reels',
     width: 1080,
     height: 1920,
     lowMemWidth: 720,

@@ -137,6 +137,11 @@ export function StorageManagerPage({
             meta: `${breakdown?.mixerMediaCount ?? 0} track stem(s)`,
           },
           {
+            label: 'Product Photos (Affiliate)',
+            bytes: breakdown?.productMediaBytes ?? 0,
+            meta: `${breakdown?.productMediaCount ?? 0} saved photo(s)`,
+          },
+          {
             label: 'Exported Videos',
             bytes: breakdown?.exportedVideosBytes ?? 0,
             meta: `${breakdown?.exportedVideosCount ?? 0} cached MP4 render(s)`,

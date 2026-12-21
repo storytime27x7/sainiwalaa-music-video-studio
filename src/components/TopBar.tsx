@@ -1,5 +1,10 @@
 import { Download, Menu, Plus, Save } from 'lucide-react';
-import { FORMAT_SPECS, type PageId, type StudioProject } from '../types/studio';
+import {
+  FORMAT_SPECS,
+  type PageId,
+  type SaveStateStatus,
+  type StudioProject,
+} from '../types/studio';
 
 interface TopBarProps {
   activePage: PageId;
@@ -10,6 +15,7 @@ interface TopBarProps {
   onNewProject: () => void;
   onOpenExport: () => void;
   saveFeedback: string | null;
+  saveState?: SaveStateStatus;
 }
 
 const PAGE_TITLES: Record<PageId, string> = {
@@ -18,9 +24,12 @@ const PAGE_TITLES: Record<PageId, string> = {
   mixer: 'Audio Mixer',
   bundle: 'Music Bundle Maker',
   studio: 'Video Studio',
+  shayari: 'Shayari Reel',
+  affiliate: 'Affiliate Reel',
   projects: 'My Projects',
   templates: 'Video Templates',
   youtube: 'YouTube Upload',
+  instagram: 'Instagram Reels',
   storage: 'Storage Manager',
   settings: 'Settings',
   help: 'Help & Guide',
@@ -36,8 +45,26 @@ export function TopBar({
   onNewProject,
   onOpenExport,
   saveFeedback,
+  saveState = 'idle',
 }: TopBarProps) {
   const formatInfo = FORMAT_SPECS[activeProject.format];
+  const saveBadge =
+    saveFeedback ??
+    (saveState === 'saving'
+      ? 'Saving…'
+      : saveState === 'saved'
+        ? 'Saved locally'
+        : saveState === 'quota-exceeded'
+          ? 'Quota Exceeded'
+          : saveState === 'failed'
+            ? 'Save Failed'
+            : null);
+  const saveColor =
+    saveState === 'quota-exceeded' || saveState === 'failed'
+      ? 'text-rose-400'
+      : saveState === 'saved'
+        ? 'text-emerald-400'
+        : 'text-amber-400';
 
   return (
     <header className="sticky top-0 z-30 flex items-center justify-between gap-2.5 sm:gap-4 px-3.5 sm:px-6 py-3 sm:py-3.5 bg-[#070B14]/88 backdrop-blur-md border-b border-white/[0.08]">
@@ -68,10 +95,10 @@ export function TopBar({
             <span>{formatInfo.width}×{formatInfo.height}</span>
             <span aria-hidden="true">·</span>
             <span>{activeProject.fps} FPS</span>
-            {saveFeedback && (
+            {saveBadge && (
               <>
                 <span aria-hidden="true">·</span>
-                <span className="text-amber-400">{saveFeedback}</span>
+                <span className={saveColor}>{saveBadge}</span>
               </>
             )}
           </div>
