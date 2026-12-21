@@ -10,6 +10,10 @@ import type {
 import type { AudioAnalysisFrame } from './audioAnalysis';
 import { renderInstagramAdvancedFx } from './canvasInstagramStyles';
 import { renderAdvanced2026Effects } from './canvasEffects2026';
+import {
+  renderAffiliateBusinessScene,
+  type AffiliateRenderOptions,
+} from './affiliateRenderer';
 
 function resolveFontStack(family: StudioFontFamily | string): string {
   if (family === 'Georgia') return 'Georgia, "Noto Sans Devanagari", serif';
@@ -560,7 +564,21 @@ export function renderAffiliateReelScene(
   productImages: Array<HTMLImageElement | HTMLCanvasElement | OffscreenCanvas | null>,
   timeSec: number,
   scaleRef: number,
+  options?: AffiliateRenderOptions,
 ): void {
+  if (config.templateId) {
+    renderAffiliateBusinessScene(
+      ctx,
+      width,
+      height,
+      config,
+      productImages,
+      timeSec,
+      scaleRef,
+      options,
+    );
+    return;
+  }
   const photos = config.photos;
   // Determine active product slide by duration
   let activeIdx = 0;
@@ -634,7 +652,7 @@ export function renderAffiliateReelScene(
         dh,
       );
     }
-  } else {
+  } else if (!options?.isExporting) {
     ctx.fillStyle = 'rgba(245, 158, 11, 0.15)';
     ctx.fillRect(cardX, cardY, cardW, cardH);
     ctx.fillStyle = '#FDE68A';

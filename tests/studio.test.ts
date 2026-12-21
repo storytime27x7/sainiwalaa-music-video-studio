@@ -34,6 +34,19 @@ import {
   hasAny2026Effect,
 } from '../src/utils/canvasEffects2026.ts';
 import { HOT_SLIDE_TEMPLATES } from '../src/data/hotTemplates.ts';
+import {
+  AFFILIATE_BUSINESS_TEMPLATES,
+  AFFILIATE_CTA_PRESETS,
+  AFFILIATE_ICON_CATEGORIES,
+  AFFILIATE_ICON_LIBRARY,
+  applyAffiliateTemplatePreservingDetails,
+  createDefaultAffiliateScenes,
+  getAffiliateTemplateById,
+} from '../src/data/affiliateTemplates.ts';
+import {
+  resolveActiveAffiliatePhoto,
+  resolveActiveAffiliateScene,
+} from '../src/utils/affiliateRenderer.ts';
 import { HOT_TEMPLATE_CATEGORIES, MAX_SLIDE_ITEMS } from '../src/types/studio.ts';
 import {
   SLIDE_TRANSITION_OPTIONS,
@@ -1841,5 +1854,107 @@ test('slideUtils & slideRenderer: 1-20 slide limits, reorder, duplicate, delete,
   assert.equal(sanitized?.slides[0].mediaKey, 'product:a');
 });
 
+test('affiliateTemplates: 15 unique business templates, 11 icon niches, 7 CTA presets, zero ID collisions across all 136 templates', () => {
+  assert.equal(AFFILIATE_BUSINESS_TEMPLATES.length, 15);
+  assert.equal(AFFILIATE_ICON_CATEGORIES.length, 11);
+  assert.equal(AFFILIATE_CTA_PRESETS.length, 7);
 
+  // Check all 11 icon libraries are populated with non-empty options
+  for (const cat of AFFILIATE_ICON_CATEGORIES) {
+    assert.ok(AFFILIATE_ICON_LIBRARY[cat].length >= 4, `Expected >=4 icons in ${cat}`);
+  }
 
+  // Zero ID collisions across YouTube (40) + Instagram (42) + Hot (39) + Affiliate (15) = 136
+  const allIds = [
+    ...STUDIO_TEMPLATES.map((t) => t.id),
+    ...INSTAGRAM_2026_TEMPLATES.map((t) => t.id),
+    ...HOT_SLIDE_TEMPLATES.map((t) => t.id),
+    ...AFFILIATE_BUSINESS_TEMPLATES.map((t) => t.id),
+  ];
+  assert.equal(new Set(allIds).size, allIds.length);
+  assert.equal(new Set(AFFILIATE_BUSINESS_TEMPLATES.map((t) => t.layoutKind)).size, 15);
+
+  // Switching templates preserves user photos, pricing, brand, CTA, link, caption, tags, hashtags, disclosure
+  const proj = createAffiliateProject('My Watch Ad');
+  const orig = proj.affiliateConfig!;
+  const customized = {
+    ...orig,
+    brandName: 'SAINI STORE',
+    productName: 'Classic Chrono Watch',
+    price: '₹1,299',
+    mrp: '₹2,999',
+    discountBadge: '56% OFF',
+    ctaText: 'BUY NOW',
+    affiliateLink: 'https://example.com/watch?ref=123',
+    caption: 'Check out this sleek dial!',
+    tags: 'watch, men, gift',
+    hashtags: '#Watch #Deal',
+    includeDisclosure: true,
+    disclosureText: 'Affiliate link (#ad).',
+    photos: [
+      {
+        id: 'p1',
+        fileName: 'watch-1.png',
+        mediaKey: 'product:p1',
+        previewUrl: 'blob:http://local/1',
+        duration: 4,
+        motion: 'zoom-in' as const,
+        fit: 'contain' as const,
+        cropX: 10,
+        cropY: -5,
+        rotation: 2,
+      },
+    ],
+  };
+
+  const luxury = getAffiliateTemplateById('aff-luxury-showcase')!;
+  const applied1 = applyAffiliateTemplatePreservingDetails(customized, luxury);
+  assert.equal(applied1.templateId, 'aff-luxury-showcase');
+  assert.equal(applied1.productName, 'Classic Chrono Watch');
+  assert.equal(applied1.brandName, 'SAINI STORE');
+  assert.equal(applied1.price, '₹1,299');
+  assert.equal(applied1.mrp, '₹2,999');
+  assert.equal(applied1.discountBadge, '56% OFF');
+  assert.equal(applied1.ctaText, 'BUY NOW');
+  assert.equal(applied1.affiliateLink, 'https://example.com/watch?ref=123');
+  assert.equal(applied1.caption, 'Check out this sleek dial!');
+  assert.equal(applied1.photos.length, 1);
+  assert.equal(applied1.photos[0].fit, 'contain');
+
+  const flash = getAffiliateTemplateById('aff-flash-sale')!;
+  const applied2 = applyAffiliateTemplatePreservingDetails(applied1, flash);
+  assert.equal(applied2.templateId, 'aff-flash-sale');
+  assert.equal(applied2.productName, 'Classic Chrono Watch');
+  assert.equal(applied2.features?.length, applied1.features?.length);
+  assert.equal(applied2.photos[0].mediaKey, 'product:p1');
+
+  // Duration presets & active photo/scene resolvers
+  for (const preset of [10, 15, 20, 30] as const) {
+    const sc = createDefaultAffiliateScenes(preset);
+    assert.equal(sc.length, 5);
+    const total = sc.reduce((s, item) => s + item.duration, 0);
+    assert.ok(Math.abs(total - preset) <= 0.5, `Preset ${preset}s sum was ${total}`);
+    const active = resolveActiveAffiliateScene(sc, 0.5);
+    assert.equal(active.scene?.type, 'intro');
+  }
+
+  const activePhoto = resolveActiveAffiliatePhoto(
+    [
+      { id: 'a', fileName: 'a.png', mediaKey: null, previewUrl: null, duration: 2, motion: 'zoom-in' },
+      { id: 'b', fileName: 'b.png', mediaKey: null, previewUrl: null, duration: 3, motion: 'float' },
+    ],
+    2.5,
+  );
+  assert.equal(activePhoto.activeIdx, 1);
+  assert.equal(activePhoto.prevIdx, 0);
+
+  // Backward-compatible normalizeProject retains new fields
+  const normalized = normalizeProject({
+    ...proj,
+    affiliateConfig: applied2,
+  });
+  assert.equal(normalized.affiliateConfig?.templateId, 'aff-flash-sale');
+  assert.equal(normalized.affiliateConfig?.brandName, 'SAINI STORE');
+  assert.equal(normalized.affiliateConfig?.scenes?.length, 5);
+  assert.ok((normalized.affiliateConfig?.features?.length ?? 0) > 0);
+});

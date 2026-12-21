@@ -359,6 +359,12 @@ export function normalizeProject(raw: Partial<StudioProject> & { id: string; nam
           ctaKeywords: Array.isArray(raw.affiliateConfig.ctaKeywords)
             ? raw.affiliateConfig.ctaKeywords
             : createDefaultAffiliateConfig().ctaKeywords,
+          features: Array.isArray(raw.affiliateConfig.features)
+            ? raw.affiliateConfig.features
+            : undefined,
+          scenes: Array.isArray(raw.affiliateConfig.scenes)
+            ? raw.affiliateConfig.scenes
+            : undefined,
         }
       : undefined,
     layers: Array.isArray(raw.layers) && raw.layers.length > 0
@@ -430,6 +436,15 @@ function stripTransientFields(project: StudioProject): StudioProject {
           ...ph,
           previewUrl: sanitizePersistedUrl(ph.previewUrl),
         })),
+        brandName: project.affiliateConfig.brandName
+          ? sanitizeText(project.affiliateConfig.brandName, 60)
+          : undefined,
+        features: Array.isArray(project.affiliateConfig.features)
+          ? project.affiliateConfig.features.map((f) => ({
+              ...f,
+              label: sanitizeText(f.label, 40),
+            }))
+          : undefined,
       }
     : undefined;
 

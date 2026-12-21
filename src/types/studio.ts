@@ -773,7 +773,120 @@ export type ProductSlideMotion =
   | 'pan-left'
   | 'pan-right'
   | 'slide'
-  | 'crossfade';
+  | 'crossfade'
+  | '3d-zoom'
+  | 'float'
+  | 'parallax'
+  | 'rotate-3d'
+  | 'reveal-mask'
+  | 'camera-push';
+
+export type AffiliateTemplateId =
+  | 'aff-luxury-showcase'
+  | 'aff-flash-sale'
+  | 'aff-electronics-hud'
+  | 'aff-fashion-editorial'
+  | 'aff-beauty-skincare'
+  | 'aff-home-kitchen'
+  | 'aff-food-snacks'
+  | 'aff-fitness-sports'
+  | 'aff-watches-accessories'
+  | 'aff-kids-toys'
+  | 'aff-automotive'
+  | 'aff-travel-essentials'
+  | 'aff-indian-ethnic'
+  | 'aff-minimal-clean'
+  | 'aff-multi-collection';
+
+export type AffiliateIconCategory =
+  | 'Electronics'
+  | 'Fashion'
+  | 'Beauty'
+  | 'Home'
+  | 'Food'
+  | 'Fitness'
+  | 'Automotive'
+  | 'Travel'
+  | 'Baby Products'
+  | 'Jewellery'
+  | 'General Shopping';
+
+export type AffiliateFeatureAnimation = 'fade' | 'pop' | 'slide' | 'pulse';
+
+export interface AffiliateFeatureItem {
+  id: string;
+  label: string;
+  iconKey: string;
+  color: string;
+  size: number; // 0.7 - 1.4
+  animation: AffiliateFeatureAnimation;
+  enabled: boolean;
+}
+
+export type AffiliateSceneType = 'intro' | 'showcase' | 'features' | 'price' | 'cta';
+
+export interface AffiliateSceneItem {
+  id: string;
+  type: AffiliateSceneType;
+  label: string;
+  duration: number; // seconds
+  transition: SlideTransitionId;
+  textAnimation: TextSlideAnimationId;
+}
+
+export type AffiliateBgMode = 'template' | 'gradient' | 'solid';
+
+export interface AffiliateEffectsConfig {
+  intensity: number; // 0.2 - 1.5
+  spotlight: boolean;
+  zoom3d: boolean;
+  floatMotion: boolean;
+  parallax: boolean;
+  studioShadow: boolean;
+  glassReflection: boolean;
+  neonEdge: boolean;
+  goldenSweep: boolean;
+  volumetricRays: boolean;
+  particleBurst: boolean;
+  liquidBg: boolean;
+  revealMask: boolean;
+  cameraPush: boolean;
+  glowBloom: boolean;
+  featureIconReveal: boolean;
+  collageTransition: boolean;
+  bgMode: AffiliateBgMode;
+  bgColor1: string;
+  bgColor2: string;
+}
+
+export type AffiliatePriceAnimation = 'none' | 'pop' | 'slide' | 'glow';
+export type AffiliateDiscountAnimation = 'none' | 'pulse' | 'shake' | 'bounce';
+export type AffiliateFeaturePlacement = 'under-photo' | 'overlay-chips' | 'vertical-list';
+
+export interface AffiliateBusinessTemplate {
+  id: AffiliateTemplateId;
+  name: string;
+  shortTag: string;
+  category: AffiliateIconCategory;
+  description: string;
+  layoutKind: AffiliateTemplateId;
+  palette: [string, string, string]; // [bgPrimary, bgSecondary, accent]
+  badgeColor: string;
+  accentColor: string;
+  textColor: string;
+  fontFamily: StudioFontFamily;
+  defaultMotion: ProductSlideMotion;
+  defaultTransition: SlideTransitionId;
+  defaultPriceAnimation: AffiliatePriceAnimation;
+  defaultDiscountAnimation: AffiliateDiscountAnimation;
+  defaultCtaAnimation: 'pulse' | 'slide' | 'glow';
+  defaultCtaText: string;
+  defaultOfferText: string;
+  defaultFeaturePlacement: AffiliateFeaturePlacement;
+  defaultDurationPreset: 10 | 15 | 20 | 30;
+  defaultEffects: AffiliateEffectsConfig;
+  defaultFeatures: Array<{ label: string; iconKey: string }>;
+}
 
 export interface AffiliateProductPhoto {
   id: string;
@@ -782,6 +895,11 @@ export interface AffiliateProductPhoto {
   previewUrl: string | null;
   duration: number; // seconds
   motion: ProductSlideMotion;
+  fit?: BackgroundFit;
+  cropX?: number; // -50 to 50
+  cropY?: number; // -50 to 50
+  rotation?: number; // -15 to 15 deg
+  transition?: SlideTransitionId;
 }
 
 export interface AffiliateReelConfig {
@@ -805,6 +923,19 @@ export interface AffiliateReelConfig {
   showSafeZoneGuides: boolean;
   badgeColor: string;
   accentColor: string;
+  // Optional Business Template upgrade fields (backward-compatible)
+  templateId?: AffiliateTemplateId;
+  brandName?: string;
+  featureIconCategory?: AffiliateIconCategory;
+  featurePlacement?: AffiliateFeaturePlacement;
+  features?: AffiliateFeatureItem[];
+  scenes?: AffiliateSceneItem[];
+  totalDurationPreset?: 10 | 15 | 20 | 30;
+  beatSync?: boolean;
+  bpmHint?: number;
+  effects?: AffiliateEffectsConfig;
+  priceAnimation?: AffiliatePriceAnimation;
+  discountAnimation?: AffiliateDiscountAnimation;
 }
 
 export interface ProjectExportSettings {

@@ -1158,6 +1158,7 @@ export function renderStudioFrame(
       resources.productImages ?? [],
       timeSec,
       scaleRef,
+      { isExporting: resources.isExporting, bassEnergy: analysis.bass },
     );
   }
 
