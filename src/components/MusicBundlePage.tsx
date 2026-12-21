@@ -752,6 +752,11 @@ export function MusicBundlePage({ onSendBundleToStudio }: MusicBundlePageProps) 
                 Create MP4 Video from Bundle
               </button>
             </div>
+            {bundleOutput.duration > 600 && (
+              <p className="text-[11px] text-emerald-200/80">
+                Long bundle ({formatTime(bundleOutput.duration, true)}): Video Studio exports this automatically using memory-safe segmented rendering with no 10-minute limit. Use <strong>720p Recommended</strong> or <strong>1080p Long Video / Optimized</strong> for fastest results.
+              </p>
+            )}
           </div>
         )}
       </section>

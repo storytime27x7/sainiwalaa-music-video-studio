@@ -116,12 +116,18 @@ import {
 import { computeCameraShakeOffset } from '../src/utils/canvasInstagramStyles.ts';
 import { markInterruptedRenderJobsList } from '../src/utils/jobStorage.ts';
 import {
+  LONG_VIDEO_EXPORT_PRESETS,
+  buildConcatListFile,
   buildExportPlan,
+  buildExportSegments,
+  classifyExportError,
   computeAudioChunkTimestampUs,
   computeVideoFrameTiming,
   createMp4BlobFromBytes,
   exportProjectToMp4,
+  generateSegmentFileName,
   getExportCapabilities,
+  getRecommendedPresetId,
   isFfmpegCached,
   revokeObjectUrlSafely,
   selectWebCodecsConfig,
@@ -665,9 +671,14 @@ test('videoExporter: handles Blob creation, memory warning for long 1080p, cance
   assert.equal(blob.size, bytes.byteLength);
   assert.equal(blob.type, 'video/mp4');
 
-  const long1080 = buildExportPlan('landscape', 30, 300, '1080p', 'balanced');
-  assert.equal(long1080.totalFrames, 9000);
-  assert.ok(long1080.memoryWarning !== null);
+  const short1080 = buildExportPlan('landscape', 30, 300, '1080p', 'balanced');
+  assert.equal(short1080.totalFrames, 9000);
+  assert.ok(short1080.estimatedMemoryBytes < 450 * 1024 * 1024);
+
+  const long1080Hq = buildExportPlan('landscape', 30, 2700, '1080p', 'high', { deviceMemoryGb: 4 });
+  assert.equal(long1080Hq.totalFrames, 81000);
+  assert.ok(long1080Hq.memoryWarning !== null);
+  assert.equal(long1080Hq.canAutoMergeInBrowser, false);
 
   const caps = getExportCapabilities();
   assert.equal(typeof caps.webCodecsVideo, 'boolean');
@@ -2014,4 +2025,159 @@ test('cinematicEngine: tailored design languages across all 136 templates, Devan
   assert.equal(midTrans.isTransitioning, true);
   assert.ok(midTrans.transitionProgress > 0 && midTrans.transitionProgress < 1);
 });
+
+test('longVideoExport: 10-song bundle durations, mixed sample rates, segmentation, realistic RAM, presets, and error classification', () => {
+  // 1. All 4 required export presets exist and have valid specs
+  assert.equal(LONG_VIDEO_EXPORT_PRESETS.length, 4);
+  const presetLabels = LONG_VIDEO_EXPORT_PRESETS.map((p) => p.label);
+  assert.ok(presetLabels.includes('480p Low Memory'));
+  assert.ok(presetLabels.includes('720p Recommended'));
+  assert.ok(presetLabels.includes('1080p High Quality'));
+  assert.ok(presetLabels.includes('1080p Long Video / Optimized'));
+
+  // 2. Verify realistic peak working-set RAM (NOT inflated 6+ GB linear formula!) across 10, 15, 20, 30, 45, 60 min
+  const testDurationsMin = [10, 15, 20, 30, 45, 60];
+  for (const mins of testDurationsMin) {
+    const durSec = mins * 60;
+    const plan720 = buildExportPlan('landscape', 24, durSec, '720p', 'balanced', {
+      targetVideoKbps: 1200,
+      targetAudioKbps: 160,
+      deviceMemoryGb: 8,
+    });
+    const plan1080Opt = buildExportPlan('landscape', 24, durSec, '1080p', 'balanced', {
+      targetVideoKbps: 1350,
+      targetAudioKbps: 160,
+      deviceMemoryGb: 8,
+    });
+    const plan1080Hq = buildExportPlan('landscape', 30, durSec, '1080p', 'high', {
+      deviceMemoryGb: 8,
+    });
+
+    // Peak working-set RAM must remain bounded under 550 MB per active segment (never 6 GB!)
+    assert.ok(plan720.estimatedMemoryBytes < 450 * 1024 * 1024, `${mins}m 720p RAM too high`);
+    assert.ok(plan1080Opt.estimatedMemoryBytes < 450 * 1024 * 1024, `${mins}m 1080p Opt RAM too high`);
+    assert.ok(plan1080Hq.estimatedMemoryBytes < 550 * 1024 * 1024, `${mins}m 1080p HQ RAM too high`);
+
+    // Exact gapless frame alignment across all segments
+    const sumFrames = plan1080Opt.segments.reduce((s, seg) => s + seg.frameCount, 0);
+    assert.equal(sumFrames, plan1080Opt.totalFrames);
+    for (let i = 0; i < plan1080Opt.segments.length; i++) {
+      const seg = plan1080Opt.segments[i];
+      if (i === 0) {
+        assert.equal(seg.startFrame, 0);
+        assert.equal(seg.startSec, 0);
+      } else {
+        const prev = plan1080Opt.segments[i - 1];
+        assert.equal(seg.startFrame, prev.endFrame);
+        assert.equal(seg.startSec, prev.endSec);
+      }
+    }
+    const lastSeg = plan1080Opt.segments[plan1080Opt.segments.length - 1];
+    assert.equal(lastSeg.endFrame, plan1080Opt.totalFrames);
+    assert.ok(Math.abs(lastSeg.endSec - durSec) < 0.05);
+  }
+
+  // Verify 45-minute 10-song bundle preset & auto-merge decision
+  assert.equal(getRecommendedPresetId(2700, 8), 'recommended-720p');
+  assert.equal(getRecommendedPresetId(2700, 4), 'low-mem-480p');
+  assert.equal(getRecommendedPresetId(900, 8), 'long-1080p');
+  const plan45Min720 = buildExportPlan('landscape', 24, 2700, '720p', 'balanced', {
+    targetVideoKbps: 1200,
+    targetAudioKbps: 160,
+    deviceMemoryGb: 8,
+  });
+  assert.equal(plan45Min720.totalSegments, 9);
+  assert.equal(plan45Min720.canAutoMergeInBrowser, true);
+
+  const plan45Min1080Opt = buildExportPlan('landscape', 24, 2700, '1080p', 'balanced', {
+    targetVideoKbps: 1350,
+    targetAudioKbps: 160,
+    deviceMemoryGb: 8,
+  });
+  assert.equal(plan45Min1080Opt.totalSegments, 15);
+  assert.equal(plan45Min1080Opt.canAutoMergeInBrowser, true);
+
+  // 3. Concat list & numbered segment filename formatting
+  const seg0 = generateSegmentFileName('jukebox_10_songs', 1920, 1080, 0, 15);
+  const seg14 = generateSegmentFileName('jukebox_10_songs', 1920, 1080, 14, 15);
+  assert.equal(seg0, 'jukebox_10_songs_part_01_of_15_1920x1080.mp4');
+  assert.equal(seg14, 'jukebox_10_songs_part_15_of_15_1920x1080.mp4');
+  const concatTxt = buildConcatListFile(['seg_000.mp4', 'seg_001.mp4', 'seg_002.mp4']);
+  assert.equal(concatTxt, "file 'seg_000.mp4'\nfile 'seg_001.mp4'\nfile 'seg_002.mp4'");
+
+  // 4. Simulate a real 10-song bundle with different durations & mixed sample rates (44100/48000/22050)
+  // Using fast low-rate scaled buffers in Node to verify exact combined duration & zero truncation/skipping
+  const rates = [400, 500, 440, 400, 300, 500, 440, 400, 300, 500];
+  const durations = [1.8, 2.4, 2.1, 3.0, 1.5, 2.7, 2.2, 2.9, 1.6, 2.5]; // 10 distinct songs = 22.7s total
+  const targetRate = 400;
+  const expectedGaplessSum = durations.reduce((a, b) => a + b, 0);
+
+  const songInputs = durations.map((dur, idx) => {
+    const sr = rates[idx];
+    const len = Math.round(dur * sr);
+    const left = new Float32Array(len);
+    const right = new Float32Array(len);
+    for (let i = 0; i < len; i++) {
+      // Unique tone frequency per song so we can confirm every track is present in order
+      const amp = Math.sin((2 * Math.PI * (2 + idx) * i) / sr) * 0.45;
+      left[i] = amp;
+      right[i] = amp;
+    }
+    return {
+      pcm: { left, right, sampleRate: sr, duration: dur },
+      trimStart: 0,
+      trimEnd: dur,
+      volume: 1,
+      fadeIn: 0.05,
+      fadeOut: 0.05,
+    };
+  });
+
+  const gapless = concatenateBundlePcm(songInputs, 0, targetRate);
+  assert.ok(Math.abs(gapless.duration - expectedGaplessSum) < 0.05);
+
+  const crossfaded = concatenateBundlePcm(songInputs, 0.2, targetRate);
+  const expectedCrossfadeSum = expectedGaplessSum - 9 * 0.2;
+  assert.ok(Math.abs(crossfaded.duration - expectedCrossfadeSum) < 0.08);
+
+  // Confirm mixMultiTrackPcm no longer silently truncates at 1800s (30 min)!
+  const tinyPcm = {
+    left: new Float32Array(100),
+    right: new Float32Array(100),
+    sampleRate: 10,
+    duration: 10,
+  };
+  const longMixCheck = mixMultiTrackPcm(
+    [
+      {
+        pcm: tinyPcm,
+        volume: 1,
+        muted: false,
+        startTime: 2400, // 40 min mark — previously truncated at 1800s!
+        endTime: 2405,
+        trimStart: 0,
+        trimEnd: 5,
+        fadeIn: 0,
+        fadeOut: 0,
+        loop: false,
+      },
+    ],
+    10,
+  );
+  assert.equal(longMixCheck.duration, 2405);
+
+  // 5. Verify all 5 error classification buckets + unknown
+  assert.equal(classifyExportError(new RangeError('Array buffer allocation failed')).kind, 'insufficient-memory');
+  assert.equal(classifyExportError(new Error('WebCodecs AVC codec not supported')).kind, 'unsupported-format');
+  assert.equal(classifyExportError(new Error('Audio decoding failed for song.mp3')).kind, 'audio-decode');
+  assert.equal(classifyExportError(new Error('VideoEncoder encoding failed')).kind, 'video-encode');
+  assert.equal(classifyExportError(new Error('Segment merge failed with exit code 1')).kind, 'segment-merge');
+  assert.equal(classifyExportError(new Error('Something unexpected')).kind, 'unknown');
+
+  // 6. Verify single-segment short plan matches directly
+  const shortSegs = buildExportSegments(120, 24, 300);
+  assert.equal(shortSegs.length, 1);
+  assert.equal(shortSegs[0].frameCount, 2880);
+});
+
 

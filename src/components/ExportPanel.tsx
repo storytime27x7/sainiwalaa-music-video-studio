@@ -17,8 +17,10 @@ import {
 import {
   FORMAT_SPECS,
   type AspectFormat,
+  type ExportPresetId,
   type ExportQuality,
   type ExportResolution,
+  type ExportSegmentResult,
   type ExportStage,
   type ExportedVideoResult,
   type ExportProgress,
@@ -27,11 +29,15 @@ import {
 import { formatBytes } from '../utils/security';
 import { formatTime } from '../utils/srt';
 import {
+  LONG_VIDEO_EXPORT_PRESETS,
   buildExportPlan,
+  classifyExportError,
   exportProjectToMp4,
   getExportCapabilities,
+  getExportPresetById,
   isFfmpegCached,
   normalizeExportQuality,
+  revokeObjectUrlSafely,
   triggerMp4Download,
   type FfmpegSpeedPreset,
 } from '../utils/videoExporter';
@@ -52,9 +58,9 @@ interface ExportPanelProps {
 const EXPORT_STAGES: Array<{ id: ExportStage; label: string }> = [
   { id: 'preparing-audio', label: 'Preparing audio' },
   { id: 'preparing-visuals', label: 'Preparing visuals' },
-  { id: 'rendering-video', label: 'Rendering video' },
+  { id: 'rendering-video', label: 'Rendering segments' },
   { id: 'encoding-mp4', label: 'Encoding MP4' },
-  { id: 'finalizing', label: 'Finalizing file' },
+  { id: 'merging-segments', label: 'Combining / Finalizing' },
   { id: 'ready', label: 'Download ready' },
 ];
 
@@ -64,6 +70,7 @@ const STAGE_ORDER: Record<ExportStage, number> = {
   'preparing-visuals': 1,
   'rendering-video': 2,
   'encoding-mp4': 3,
+  'merging-segments': 4,
   finalizing: 4,
   ready: 5,
   error: -1,
@@ -96,6 +103,10 @@ export function ExportPanel({
   const [targetVideoKbps, setTargetVideoKbps] = useState<number>(
     project.exportSettings?.targetVideoKbps ?? 2300,
   );
+  const [targetAudioKbps, setTargetAudioKbps] = useState<number | undefined>(undefined);
+  const [activePresetId, setActivePresetId] = useState<ExportPresetId | null>(
+    project.exportSettings?.presetId ?? null,
+  );
   const [ffmpegPreset, setFfmpegPreset] = useState<FfmpegSpeedPreset>(
     project.exportSettings?.ffmpegPreset ?? 'ultrafast',
   );
@@ -111,10 +122,25 @@ export function ExportPanel({
   const [liveElapsed, setLiveElapsed] = useState(0);
   const [result, setResult] = useState<ExportedVideoResult | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [errorSuggestion, setErrorSuggestion] = useState<string | null>(null);
+  const [savedSegmentCount, setSavedSegmentCount] = useState(0);
+  const [savedSegmentTotal, setSavedSegmentTotal] = useState(0);
   const [downloadState, setDownloadState] = useState<'idle' | 'auto-started' | 'manual'>('idle');
 
   const abortRef = useRef<AbortController | null>(null);
   const exportStartedAtRef = useRef<number | null>(null);
+  const savedSegmentsRef = useRef<ExportSegmentResult[]>([]);
+  const savedConfigKeyRef = useRef<string>('');
+
+  const clearSavedSegments = () => {
+    for (const seg of savedSegmentsRef.current) {
+      revokeObjectUrlSafely(seg.url);
+    }
+    savedSegmentsRef.current = [];
+    savedConfigKeyRef.current = '';
+    setSavedSegmentCount(0);
+    setSavedSegmentTotal(0);
+  };
 
   useEffect(() => {
     setFormat(project.format);
@@ -129,8 +155,10 @@ export function ExportPanel({
       abortRef.current.abort();
       abortRef.current = null;
     }
+    clearSavedSegments();
     setResult(null);
     setErrorMsg(null);
+    setErrorSuggestion(null);
     setDownloadState('idle');
     setLiveElapsed(0);
     setProgress({
@@ -146,6 +174,7 @@ export function ExportPanel({
     progress.phase === 'preparing-visuals' ||
     progress.phase === 'rendering-video' ||
     progress.phase === 'encoding-mp4' ||
+    progress.phase === 'merging-segments' ||
     progress.phase === 'finalizing';
 
   useEffect(() => {
@@ -170,18 +199,43 @@ export function ExportPanel({
   const normalizedQuality = normalizeExportQuality(quality);
   const plan = buildExportPlan(format, fps, duration, resolution, normalizedQuality, {
     targetVideoKbps: customBitrateEnabled ? targetVideoKbps : undefined,
+    targetAudioKbps,
     ffmpegPreset,
   });
   const spec = FORMAT_SPECS[format];
   const capabilities = getExportCapabilities();
+  const configKey = `${project.id}_${format}_${resolution}_${fps}_${normalizedQuality}_${plan.estimatedVideoKbps}_${plan.audioKbps}_${plan.totalSegments}`;
+  const canResume =
+    savedSegmentCount > 0 &&
+    savedSegmentCount < savedSegmentTotal &&
+    savedConfigKeyRef.current === configKey;
 
-  const handleStartExport = async () => {
+  const applyExportPreset = (presetId: ExportPresetId) => {
+    const preset = getExportPresetById(presetId);
+    setActivePresetId(preset.id);
+    setResolution(preset.resolution);
+    setFps(preset.fps);
+    onChangeFps?.(preset.fps);
+    setQuality(preset.quality);
+    setCustomBitrateEnabled(true);
+    setTargetVideoKbps(preset.targetVideoKbps);
+    setTargetAudioKbps(preset.audioKbps);
+  };
+
+  const handleStartExport = async (resumeFromCache = false) => {
     if (!audioBuffer || duration < 0.5) {
       setErrorMsg('Please load an MP3 or WAV audio file (at least 0.5s trimmed duration) in Step 1 before exporting.');
+      setErrorSuggestion(null);
       return;
     }
 
+    if (!resumeFromCache || savedConfigKeyRef.current !== configKey) {
+      clearSavedSegments();
+      savedConfigKeyRef.current = configKey;
+    }
+
     setErrorMsg(null);
+    setErrorSuggestion(null);
     setDownloadState('idle');
     setLiveElapsed(0);
     setResult(null);
@@ -199,15 +253,32 @@ export function ExportPanel({
         fps,
         quality: normalizedQuality,
         targetVideoKbps: customBitrateEnabled ? targetVideoKbps : undefined,
+        targetAudioKbps,
         ffmpegPreset,
+        resumeSegments: resumeFromCache ? savedSegmentsRef.current : [],
+        onSegmentComplete: (seg) => {
+          const idx = savedSegmentsRef.current.findIndex((s) => s.index === seg.index);
+          if (idx >= 0) {
+            savedSegmentsRef.current[idx] = seg;
+          } else {
+            savedSegmentsRef.current.push(seg);
+          }
+          savedConfigKeyRef.current = configKey;
+          setSavedSegmentCount(savedSegmentsRef.current.length);
+          setSavedSegmentTotal(seg.total);
+        },
         signal: controller.signal,
         onProgress: (p) => {
           setProgress(p);
           setLiveElapsed(p.elapsedSeconds);
         },
       });
+      // Once merged or finished, detach saved segments list from resume cache (keep URLs alive inside result)
+      savedSegmentsRef.current = [];
+      setSavedSegmentCount(0);
+      setSavedSegmentTotal(0);
       setResult(exported);
-      if (autoDownload) {
+      if (autoDownload && exported.mergedSingleFile !== false) {
         triggerMp4Download(exported.url, exported.fileName);
         setDownloadState('auto-started');
       }
@@ -217,16 +288,21 @@ export function ExportPanel({
         setProgress({
           phase: 'cancelled',
           percent: 0,
-          message: 'Export cancelled. Temporary render memory released.',
+          message:
+            savedSegmentsRef.current.length > 0
+              ? `Export paused/cancelled. ${savedSegmentsRef.current.length} completed segment(s) kept ready to resume.`
+              : 'Export cancelled. Temporary render memory released.',
           elapsedSeconds: liveElapsed,
         });
       } else {
-        const msg = err instanceof Error ? err.message : 'MP4 export failed.';
-        setErrorMsg(msg);
+        const classified = classifyExportError(err);
+        setErrorMsg(classified.userMessage);
+        setErrorSuggestion(classified.suggestion);
         setProgress({
           phase: 'error',
           percent: 0,
-          message: msg,
+          message: classified.userMessage,
+          errorKind: classified.kind,
           elapsedSeconds: liveElapsed,
         });
       }
@@ -245,11 +321,18 @@ export function ExportPanel({
     setDownloadState('manual');
   };
 
+  const handleDownloadAllSegments = () => {
+    if (!result?.segments) return;
+    result.segments.forEach((seg, idx) => {
+      window.setTimeout(() => {
+        triggerMp4Download(seg.url, seg.fileName);
+      }, idx * 400);
+    });
+    setDownloadState('manual');
+  };
+
   const applyLowMemoryPreset = () => {
-    setResolution('480p');
-    setFps(24);
-    onChangeFps?.(24);
-    setQuality('small');
+    applyExportPreset('low-mem-480p');
   };
 
   const activeStageIndex = STAGE_ORDER[progress.phase];
@@ -265,6 +348,76 @@ export function ExportPanel({
           </span>
         </div>
       )}
+
+      {/* 4 Long-Video / Standard Export Presets */}
+      <div className="p-3.5 rounded-xl bg-[#080C17] border border-white/[0.08] space-y-2.5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <span className="text-xs font-medium text-slate-200">
+            Quick Export Presets {duration > 600 ? '(Long Video / 10-Song Bundle Ready)' : ''}
+          </span>
+          {activePresetId !== plan.recommendedPresetId && (
+            <button
+              type="button"
+              disabled={isRunning}
+              onClick={() => applyExportPreset(plan.recommendedPresetId)}
+              className="text-[11px] font-medium text-amber-300 hover:text-amber-200 underline underline-offset-2 disabled:opacity-40"
+            >
+              Apply Recommended: {getExportPresetById(plan.recommendedPresetId).label}
+            </button>
+          )}
+        </div>
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2">
+          {LONG_VIDEO_EXPORT_PRESETS.map((preset) => {
+            const isSelected =
+              activePresetId === preset.id ||
+              (!activePresetId &&
+                resolution === preset.resolution &&
+                fps === preset.fps &&
+                normalizedQuality === preset.quality);
+            const isRecommended = plan.recommendedPresetId === preset.id;
+            return (
+              <button
+                key={preset.id}
+                type="button"
+                disabled={isRunning}
+                onClick={() => applyExportPreset(preset.id)}
+                className={`p-2.5 rounded-lg text-left border transition-colors min-w-0 ${
+                  isSelected
+                    ? 'bg-amber-400 text-slate-950 border-amber-400'
+                    : 'bg-[#0D1322] text-slate-200 border-white/[0.08] hover:border-white/25'
+                }`}
+              >
+                <div className="flex items-center justify-between gap-1">
+                  <span className="text-xs font-semibold truncate">{preset.label}</span>
+                  {isRecommended && (
+                    <span
+                      className={`text-[9px] uppercase tracking-wider font-bold px-1.5 py-0.5 rounded shrink-0 ${
+                        isSelected ? 'bg-slate-950 text-amber-300' : 'bg-amber-400/20 text-amber-300'
+                      }`}
+                    >
+                      Rec
+                    </span>
+                  )}
+                </div>
+                <span
+                  className={`block text-[10px] font-mono mt-0.5 truncate ${
+                    isSelected ? 'text-slate-900' : 'text-slate-400'
+                  }`}
+                >
+                  {preset.fps} FPS · {preset.targetVideoKbps}k · AAC {preset.audioKbps}k
+                </span>
+                <span
+                  className={`block text-[10px] mt-0.5 truncate ${
+                    isSelected ? 'text-slate-800' : 'text-slate-500'
+                  }`}
+                >
+                  {preset.bestFor}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      </div>
 
       {/* Resolution, FPS, Format & 3 Quality Presets */}
       <div className={`grid grid-cols-1 ${compact ? 'sm:grid-cols-2' : 'lg:grid-cols-12'} gap-3`}>
@@ -373,32 +526,53 @@ export function ExportPanel({
       </div>
 
       {/* Pre-Export Estimate Bar */}
-      <div className="p-3.5 rounded-xl bg-[#080C17] border border-white/[0.08] flex flex-wrap items-center justify-between gap-3 text-xs">
-        <div className="flex flex-wrap items-center gap-x-5 gap-y-1.5 font-mono tabular-nums text-slate-300">
-          <span>
-            Est. MP4 Size:{' '}
-            <strong className="text-amber-300">
-              {duration > 0 ? `~${formatBytes(plan.estimatedOutputBytes)}` : '—'}
-            </strong>
-          </span>
-          <span>
-            Duration: <strong className="text-white">{formatTime(duration, true)}</strong>
-          </span>
-          <span>
-            Codec: <strong className="text-slate-200">H.264 + AAC ({plan.audioKbps} kbps)</strong>
-          </span>
-        </div>
+      <div className="p-3.5 rounded-xl bg-[#080C17] border border-white/[0.08] space-y-2 text-xs">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-x-5 gap-y-1.5 font-mono tabular-nums text-slate-300">
+            <span>
+              Est. MP4 Size:{' '}
+              <strong className="text-amber-300">
+                {duration > 0 ? `~${formatBytes(plan.estimatedOutputBytes)}` : '—'}
+              </strong>
+            </span>
+            <span>
+              Est. Peak RAM:{' '}
+              <strong className="text-emerald-300">
+                ~{formatBytes(plan.estimatedMemoryBytes)}
+              </strong>
+            </span>
+            <span>
+              Segments:{' '}
+              <strong className="text-white">
+                {plan.totalSegments}
+                {plan.totalSegments > 1 ? ` (~${Math.round(plan.segmentDurationSec / 60)}m each)` : ''}
+              </strong>
+            </span>
+            <span>
+              Duration: <strong className="text-white">{formatTime(duration, true)}</strong>
+            </span>
+            <span>
+              Codec: <strong className="text-slate-200">H.264 + AAC ({plan.audioKbps} kbps)</strong>
+            </span>
+          </div>
 
-        <div className="flex items-center gap-2 text-[11px] text-slate-400">
-          <Cpu className="h-3.5 w-3.5 text-amber-400" />
-          <span>
-            {capabilities.webCodecsVideo && capabilities.webCodecsAudio
-              ? 'WebCodecs Hardware + FFmpeg Fallback'
-              : capabilities.offscreenCanvas
-                ? 'OffscreenCanvas + FFmpeg.wasm'
-                : 'Standard 2D Canvas'}
-          </span>
+          <div className="flex items-center gap-2 text-[11px] text-slate-400">
+            <Cpu className="h-3.5 w-3.5 text-amber-400" />
+            <span>
+              {capabilities.webCodecsVideo && capabilities.webCodecsAudio
+                ? 'WebCodecs Hardware + Segmented FFmpeg Merge'
+                : capabilities.offscreenCanvas
+                  ? 'OffscreenCanvas + FFmpeg.wasm'
+                  : 'Standard 2D Canvas'}
+            </span>
+          </div>
         </div>
+        <p className="text-[10px] text-slate-500">
+          {plan.ramEstimateNote}
+          {plan.totalSegments > 1 && plan.canAutoMergeInBrowser
+            ? ' Completed segments are automatically merged into one MP4 via lossless stream copy.'
+            : ''}
+        </p>
       </div>
 
       {/* Collapsible Advanced Settings */}
@@ -591,7 +765,7 @@ export function ExportPanel({
           )}
         </div>
 
-        <div className="flex items-center gap-2.5 w-full xs:w-auto xs:ml-auto">
+        <div className="flex flex-wrap items-center gap-2.5 w-full xs:w-auto xs:ml-auto">
           {isRunning ? (
             <button
               type="button"
@@ -602,24 +776,41 @@ export function ExportPanel({
               Cancel Export
             </button>
           ) : (
-            <button
-              type="button"
-              disabled={!audioBuffer}
-              onClick={() => void handleStartExport()}
-              className="w-full xs:w-auto inline-flex items-center justify-center gap-2 px-6 py-2.5 min-h-[42px] rounded-lg text-sm font-semibold bg-amber-400 text-slate-950 hover:bg-amber-300 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
-            >
-              {progress.phase === 'error' || progress.phase === 'cancelled' ? (
-                <>
+            <>
+              {canResume && (
+                <button
+                  type="button"
+                  disabled={!audioBuffer}
+                  onClick={() => void handleStartExport(true)}
+                  className="w-full xs:w-auto inline-flex items-center justify-center gap-2 px-5 py-2.5 min-h-[42px] rounded-lg text-xs font-semibold bg-emerald-500 text-slate-950 hover:bg-emerald-400 disabled:opacity-40 transition-colors"
+                >
                   <RotateCcw className="h-4 w-4" />
-                  Retry Export
-                </>
-              ) : (
-                <>
-                  <Film className="h-4 w-4" />
-                  {result ? 'Re-export MP4' : 'Export MP4'}
-                </>
+                  Resume from Segment {savedSegmentCount + 1}/{savedSegmentTotal}
+                </button>
               )}
-            </button>
+              <button
+                type="button"
+                disabled={!audioBuffer}
+                onClick={() => void handleStartExport(false)}
+                className="w-full xs:w-auto inline-flex items-center justify-center gap-2 px-6 py-2.5 min-h-[42px] rounded-lg text-sm font-semibold bg-amber-400 text-slate-950 hover:bg-amber-300 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
+              >
+                {progress.phase === 'error' || progress.phase === 'cancelled' ? (
+                  <>
+                    <RotateCcw className="h-4 w-4" />
+                    {canResume ? 'Retry From Start' : 'Retry Export'}
+                  </>
+                ) : (
+                  <>
+                    <Film className="h-4 w-4" />
+                    {result
+                      ? 'Re-export MP4'
+                      : plan.totalSegments > 1
+                        ? `Export MP4 (${plan.totalSegments} Segments)`
+                        : 'Export MP4'}
+                  </>
+                )}
+              </button>
+            </>
           )}
         </div>
       </div>
@@ -640,6 +831,11 @@ export function ExportPanel({
               {progress.message}
             </span>
             <div className="flex items-center gap-3 font-mono tabular-nums">
+              {progress.totalSegments != null && progress.totalSegments > 1 && (
+                <span className="text-amber-300">
+                  Seg {progress.currentSegment ?? 1}/{progress.totalSegments}
+                </span>
+              )}
               <span className="inline-flex items-center gap-1 text-slate-400">
                 <Clock className="h-3.5 w-3.5" />
                 Elapsed {displayElapsed}s
@@ -698,9 +894,10 @@ export function ExportPanel({
         </div>
       )}
 
-      {errorMsg && progress.phase !== 'error' && (
-        <div className="p-3 rounded-lg bg-rose-500/10 border border-rose-500/30 text-xs text-rose-200">
-          {errorMsg}
+      {errorMsg && (
+        <div className="p-3.5 rounded-lg bg-rose-500/10 border border-rose-500/30 text-xs text-rose-200 space-y-1">
+          <p className="font-semibold">{errorMsg}</p>
+          {errorSuggestion && <p className="text-rose-200/80">{errorSuggestion}</p>}
         </div>
       )}
 
@@ -709,18 +906,23 @@ export function ExportPanel({
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
               <p className="text-xs font-semibold text-emerald-300">
-                Export Complete — {result.timing?.engine === 'webcodecs'
-                  ? result.timing.hardwareAccelerated
-                    ? 'WebCodecs (Hardware H.264)'
-                    : 'WebCodecs (H.264)'
-                  : 'FFmpeg.wasm'}
+                {result.mergedSingleFile === false
+                  ? `Export Complete — ${result.segments?.length ?? 1} Numbered MP4 Segments Ready`
+                  : `Export Complete — ${
+                      result.timing?.engine === 'webcodecs'
+                        ? result.timing.hardwareAccelerated
+                          ? 'WebCodecs (Hardware H.264)'
+                          : 'WebCodecs (H.264)'
+                        : 'FFmpeg.wasm'
+                    }${result.totalSegments && result.totalSegments > 1 ? ` · ${result.totalSegments} Segments Merged` : ''}`}
               </p>
               <p className="text-[11px] font-mono tabular-nums text-slate-300 mt-0.5">
-                {result.fileName} · {formatBytes(result.sizeBytes)} · {result.width}×{result.height} @ {result.fps} FPS · Total {result.renderTimeSeconds}s
+                {result.mergedSingleFile === false ? 'Total Combined Size' : result.fileName} · {formatBytes(result.sizeBytes)} · {result.width}×{result.height} @ {result.fps} FPS · Total {result.renderTimeSeconds}s
               </p>
               {result.timing && (
                 <p className="text-[11px] font-mono tabular-nums text-slate-400 mt-0.5">
-                  Audio {(result.timing.audioProcessingMs / 1000).toFixed(2)}s · Render {(result.timing.frameRenderMs / 1000).toFixed(2)}s · Encode {(result.timing.videoEncodeMs / 1000).toFixed(2)}s · Finalize {(result.timing.finalizeMs / 1000).toFixed(2)}s · {result.timing.effectiveFps} fps
+                  Audio {(result.timing.audioProcessingMs / 1000).toFixed(2)}s · Render {(result.timing.frameRenderMs / 1000).toFixed(2)}s · Encode {(result.timing.videoEncodeMs / 1000).toFixed(2)}s
+                  {result.timing.mergeMs ? ` · Merge ${(result.timing.mergeMs / 1000).toFixed(2)}s` : ''} · {result.timing.effectiveFps} fps
                 </p>
               )}
             </div>
@@ -728,10 +930,17 @@ export function ExportPanel({
               {downloadState === 'auto-started'
                 ? 'Download started automatically'
                 : downloadState === 'manual'
-                  ? 'Download triggered again'
+                  ? 'Download triggered'
                   : 'Ready to download'}
             </span>
           </div>
+
+          {result.mergedSingleFile === false && result.mergeFallbackReason && (
+            <div className="p-3 rounded-lg bg-amber-500/10 border border-amber-500/30 text-xs text-amber-200 flex items-start gap-2">
+              <AlertTriangle className="h-4 w-4 text-amber-400 shrink-0 mt-0.5" />
+              <span>{result.mergeFallbackReason}</span>
+            </div>
+          )}
 
           <video
             src={result.url}
@@ -739,29 +948,62 @@ export function ExportPanel({
             className="w-full max-h-60 rounded-lg bg-black border border-white/10"
           />
 
-          <div className="flex flex-col sm:flex-row sm:flex-wrap gap-2.5">
-            <button
-              type="button"
-              onClick={handleDownload}
-              className="w-full sm:flex-1 sm:min-w-[180px] inline-flex items-center justify-center gap-2 px-4 py-2.5 min-h-[42px] rounded-lg text-xs font-semibold bg-amber-400 text-slate-950 hover:bg-amber-300"
-            >
-              <Download className="h-4 w-4 shrink-0" />
-              <span className="truncate">
-                {downloadState === 'idle' ? 'Download MP4' : 'Re-download MP4'} ({formatBytes(result.sizeBytes)})
-              </span>
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                onSendToYouTube(result);
-                onCloseModal?.();
-              }}
-              className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-4 py-2.5 min-h-[42px] rounded-lg text-xs font-medium bg-white/[0.08] hover:bg-white/[0.14] text-white border border-white/[0.1]"
-            >
-              <UploadCloud className="h-4 w-4 text-amber-400 shrink-0" />
-              Send to YouTube Upload
-            </button>
-          </div>
+          {result.mergedSingleFile === false && result.segments && result.segments.length > 0 ? (
+            <div className="space-y-2.5">
+              <button
+                type="button"
+                onClick={handleDownloadAllSegments}
+                className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 min-h-[42px] rounded-lg text-xs font-semibold bg-amber-400 text-slate-950 hover:bg-amber-300"
+              >
+                <Download className="h-4 w-4 shrink-0" />
+                Download All {result.segments.length} Segments ({formatBytes(result.sizeBytes)})
+              </button>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-56 overflow-y-auto pr-1">
+                {result.segments.map((seg) => (
+                  <button
+                    key={seg.index}
+                    type="button"
+                    onClick={() => triggerMp4Download(seg.url, seg.fileName)}
+                    className="flex items-center justify-between gap-2 px-3 py-2 rounded-lg bg-[#080C17] border border-white/[0.1] hover:border-amber-400/60 text-left text-xs text-slate-200"
+                  >
+                    <div className="min-w-0">
+                      <p className="font-semibold truncate">
+                        Part {seg.index + 1} of {seg.total}
+                      </p>
+                      <p className="text-[10px] font-mono text-slate-400">
+                        {formatTime(seg.startSec, true)}–{formatTime(seg.endSec, true)} · {formatBytes(seg.sizeBytes)}
+                      </p>
+                    </div>
+                    <Download className="h-3.5 w-3.5 text-amber-400 shrink-0" />
+                  </button>
+                ))}
+              </div>
+            </div>
+          ) : (
+            <div className="flex flex-col sm:flex-row sm:flex-wrap gap-2.5">
+              <button
+                type="button"
+                onClick={handleDownload}
+                className="w-full sm:flex-1 sm:min-w-[180px] inline-flex items-center justify-center gap-2 px-4 py-2.5 min-h-[42px] rounded-lg text-xs font-semibold bg-amber-400 text-slate-950 hover:bg-amber-300"
+              >
+                <Download className="h-4 w-4 shrink-0" />
+                <span className="truncate">
+                  {downloadState === 'idle' ? 'Download MP4' : 'Re-download MP4'} ({formatBytes(result.sizeBytes)})
+                </span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  onSendToYouTube(result);
+                  onCloseModal?.();
+                }}
+                className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-4 py-2.5 min-h-[42px] rounded-lg text-xs font-medium bg-white/[0.08] hover:bg-white/[0.14] text-white border border-white/[0.1]"
+              >
+                <UploadCloud className="h-4 w-4 text-amber-400 shrink-0" />
+                Send to YouTube Upload
+              </button>
+            </div>
+          )}
         </div>
       )}
     </div>

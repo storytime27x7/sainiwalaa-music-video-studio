@@ -638,6 +638,7 @@ export function encodeStereoPcmToWav(
 export function mixMultiTrackPcm(
   tracks: MixableTrackPcmInput[],
   sampleRate = 44100,
+  maxDurationSec = 3600,
 ): PcmStereoData {
   const active = tracks.filter((t) => !t.muted && t.volume > 0 && t.pcm.left.length > 0);
   if (active.length === 0) {
@@ -654,8 +655,8 @@ export function mixMultiTrackPcm(
         : t.startTime + trimSpan;
     totalDurationSec = Math.max(totalDurationSec, clipEnd);
   }
-  // Cap mix length at 30 minutes for browser RAM safety
-  totalDurationSec = Math.min(1800, totalDurationSec);
+  // Support long-form YouTube 10-song bundles up to 60 minutes (caller may pass explicit limit)
+  totalDurationSec = Math.min(Math.max(1, maxDurationSec), totalDurationSec);
   const totalSamples = Math.max(1, Math.ceil(totalDurationSec * sampleRate));
   const outLeft = new Float32Array(totalSamples);
   const outRight = new Float32Array(totalSamples);
@@ -780,26 +781,27 @@ export function concatenateBundlePcm(
         ? 0
         : Math.min(cfSamples, Math.floor(sliced[i - 1].len / 2), Math.floor(item.len / 2));
     const startPos = Math.max(0, cursor - overlap);
-    const fadeInS = Math.max(overlap, Math.floor(item.seg.fadeIn * sampleRate));
+    const fadeInS = Math.floor(item.seg.fadeIn * sampleRate);
     const fadeOutS = Math.floor(item.seg.fadeOut * sampleRate);
     const vol = Math.max(0, Math.min(1.5, item.seg.volume));
+    const nextOverlap =
+      i < sliced.length - 1
+        ? Math.min(cfSamples, Math.floor(item.len / 2), Math.floor(sliced[i + 1].len / 2))
+        : 0;
 
     for (let k = 0; k < item.len; k++) {
       let env = 1;
       if (overlap > 0 && k < overlap) {
         // Equal-power fade in on overlap
         env *= Math.sin(((k / overlap) * Math.PI) / 2);
-      } else if (fadeInS > 0 && k < fadeInS) {
+      } else if (overlap === 0 && fadeInS > 0 && k < fadeInS) {
         env *= k / fadeInS;
       }
-      const nextOverlap =
-        i < sliced.length - 1
-          ? Math.min(cfSamples, Math.floor(item.len / 2), Math.floor(sliced[i + 1].len / 2))
-          : 0;
       const rem = item.len - 1 - k;
       if (nextOverlap > 0 && rem < nextOverlap) {
+        // Equal-power fade out on overlap
         env *= Math.sin(((rem / nextOverlap) * Math.PI) / 2);
-      } else if (fadeOutS > 0 && rem < fadeOutS) {
+      } else if (nextOverlap === 0 && fadeOutS > 0 && rem < fadeOutS) {
         env *= Math.max(0, rem / fadeOutS);
       }
 
@@ -862,10 +864,14 @@ export async function processBundleFilesSequentially(params: {
   const ctx = new AudioCtx({ sampleRate: targetRate });
 
   const decodeSingleFile = async (file: File): Promise<PcmStereoData> => {
-    const arr = await file.arrayBuffer();
-    const decoded = await ctx.decodeAudioData(arr);
-    const pcm = extractPcmFromAudioBuffer(decoded, targetRate);
-    return pcm;
+    try {
+      const arr = await file.arrayBuffer();
+      const decoded = await ctx.decodeAudioData(arr);
+      return extractPcmFromAudioBuffer(decoded, targetRate);
+    } catch (err) {
+      const reason = err instanceof Error ? err.message : 'unsupported or corrupted audio data';
+      throw new Error(`Audio decoding failed for "${file.name}": ${reason}. Try converting it to standard MP3 or WAV.`);
+    }
   };
 
   try {
@@ -914,6 +920,8 @@ export async function processBundleFilesSequentially(params: {
     }
 
     let combined = concatenateBundlePcm(allSegments, crossfadeSeconds, targetRate);
+    // Release individual decoded song arrays immediately to lower peak browser RAM
+    allSegments.length = 0;
 
     if (bgInstrumentalFile) {
       onProgress?.(++step, totalSteps, `Mixing background instrumental: ${bgInstrumentalFile.name}`);
@@ -945,13 +953,12 @@ export async function processBundleFilesSequentially(params: {
           },
         ],
         targetRate,
+        Math.max(3600, Math.ceil(combined.duration + 1)),
       );
     }
 
     const wavBytes = encodeStereoPcmToWav(combined.left, combined.right, targetRate);
-    const safeBytes = new Uint8Array(wavBytes.byteLength);
-    safeBytes.set(wavBytes);
-    const wavBlob = new Blob([safeBytes.buffer], { type: 'audio/wav' });
+    const wavBlob = new Blob([wavBytes.buffer as ArrayBuffer], { type: 'audio/wav' });
     return {
       wavBlob,
       duration: combined.duration,

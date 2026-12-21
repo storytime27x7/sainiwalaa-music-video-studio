@@ -938,9 +938,38 @@ export interface AffiliateReelConfig {
   discountAnimation?: AffiliateDiscountAnimation;
 }
 
+export type ExportPresetId =
+  | 'low-mem-480p'
+  | 'recommended-720p'
+  | 'hq-1080p'
+  | 'long-1080p';
+
+export type ExportErrorKind =
+  | 'insufficient-memory'
+  | 'unsupported-format'
+  | 'audio-decode'
+  | 'video-encode'
+  | 'segment-merge'
+  | 'unknown';
+
+export interface ExportSegmentResult {
+  index: number; // 0-based
+  total: number;
+  startSec: number;
+  endSec: number;
+  durationSec: number;
+  blob: Blob;
+  url: string;
+  fileName: string;
+  sizeBytes: number;
+  engine: 'webcodecs' | 'ffmpeg-wasm';
+}
+
 export interface ProjectExportSettings {
   resolution: ExportResolution;
   quality: 'small' | 'balanced' | 'high';
+  presetId?: ExportPresetId;
+  segmentDurationSec?: number;
   targetVideoKbps?: number;
   ffmpegPreset?: 'ultrafast' | 'superfast' | 'veryfast';
   useWorker?: boolean;
@@ -1048,6 +1077,7 @@ export type ExportStage =
   | 'preparing-visuals'
   | 'rendering-video'
   | 'encoding-mp4'
+  | 'merging-segments'
   | 'finalizing'
   | 'ready'
   | 'error'
@@ -1060,6 +1090,10 @@ export interface ExportProgress {
   elapsedSeconds: number;
   currentFrame?: number;
   totalFrames?: number;
+  currentSegment?: number; // 1-based for display
+  totalSegments?: number;
+  segmentPercent?: number;
+  errorKind?: ExportErrorKind;
   estimatedSecondsRemaining?: number | null;
 }
 
@@ -1070,6 +1104,7 @@ export interface ExportTimingBreakdown {
   frameRenderMs: number;
   videoEncodeMs: number;
   finalizeMs: number;
+  mergeMs?: number;
   totalExportMs: number;
   effectiveFps: number;
   outputBitrateKbps?: number;
@@ -1088,6 +1123,11 @@ export interface ExportedVideoResult {
   codecValidated: boolean;
   renderTimeSeconds: number;
   timing?: ExportTimingBreakdown;
+  segments?: ExportSegmentResult[];
+  mergedSingleFile?: boolean;
+  mergeFallbackReason?: string;
+  peakEstimatedRamBytes?: number;
+  totalSegments?: number;
 }
 
 export type JobStatus = 'running' | 'completed' | 'failed' | 'cancelled' | 'interrupted';

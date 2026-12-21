@@ -4,9 +4,12 @@ import {
   FORMAT_SPECS,
   type AspectFormat,
   type ExportedVideoResult,
+  type ExportErrorKind,
+  type ExportPresetId,
   type ExportProgress,
   type ExportQuality,
   type ExportResolution,
+  type ExportSegmentResult,
   type ExportTimingBreakdown,
   type RenderJobRecord,
   type StudioProject,
@@ -32,6 +35,117 @@ import { formatBytes, sanitizeText } from './security';
 export type ExportEnginePreference = 'auto' | 'webcodecs' | 'ffmpeg';
 export type FfmpegSpeedPreset = 'ultrafast' | 'superfast' | 'veryfast';
 
+export interface LongVideoExportPreset {
+  id: ExportPresetId;
+  label: string;
+  shortLabel: string;
+  description: string;
+  resolution: ExportResolution;
+  fps: 24 | 30;
+  quality: 'small' | 'balanced' | 'high';
+  targetVideoKbps: number;
+  audioKbps: number;
+  segmentDurationSec: number;
+  bestFor: string;
+}
+
+export const LONG_VIDEO_EXPORT_PRESETS: LongVideoExportPreset[] = [
+  {
+    id: 'low-mem-480p',
+    label: '480p Low Memory',
+    shortLabel: '480p Eco',
+    description: 'Smallest RAM & file size for mobile or older laptops.',
+    resolution: '480p',
+    fps: 24,
+    quality: 'small',
+    targetVideoKbps: 420,
+    audioKbps: 128,
+    segmentDurationSec: 420,
+    bestFor: 'Low-RAM devices & quick drafts',
+  },
+  {
+    id: 'recommended-720p',
+    label: '720p Recommended',
+    shortLabel: '720p Best',
+    description: 'Smooth YouTube HD balance for 10-song bundles (15–60 min).',
+    resolution: '720p',
+    fps: 24,
+    quality: 'balanced',
+    targetVideoKbps: 1200,
+    audioKbps: 160,
+    segmentDurationSec: 300,
+    bestFor: '10-song bundles & fast reliable exports',
+  },
+  {
+    id: 'long-1080p',
+    label: '1080p Long Video / Optimized',
+    shortLabel: '1080p Opt',
+    description: 'Full HD 1080p tuned bitrate & 3-min segments for long uploads.',
+    resolution: '1080p',
+    fps: 24,
+    quality: 'balanced',
+    targetVideoKbps: 1350,
+    audioKbps: 160,
+    segmentDurationSec: 180,
+    bestFor: '15–60 min Full HD YouTube jukeboxes',
+  },
+  {
+    id: 'hq-1080p',
+    label: '1080p High Quality',
+    shortLabel: '1080p HQ',
+    description: 'Maximum sharpness, 30 FPS & 256k AAC (larger MP4 output).',
+    resolution: '1080p',
+    fps: 30,
+    quality: 'high',
+    targetVideoKbps: 4400,
+    audioKbps: 256,
+    segmentDurationSec: 180,
+    bestFor: 'Short songs & high-RAM desktop PCs',
+  },
+];
+
+export function getExportPresetById(id: ExportPresetId): LongVideoExportPreset {
+  return (
+    LONG_VIDEO_EXPORT_PRESETS.find((p) => p.id === id) ??
+    LONG_VIDEO_EXPORT_PRESETS[1]
+  );
+}
+
+export function getRecommendedPresetId(
+  durationSeconds: number,
+  deviceMemoryGb?: number,
+): ExportPresetId {
+  const ram =
+    deviceMemoryGb ??
+    (typeof navigator !== 'undefined' && 'deviceMemory' in navigator
+      ? Number((navigator as unknown as { deviceMemory?: number }).deviceMemory) || 4
+      : 4);
+  if (durationSeconds >= 1800) {
+    return ram <= 4 ? 'low-mem-480p' : 'recommended-720p';
+  }
+  if (durationSeconds > 600) {
+    return ram >= 8 ? 'long-1080p' : 'recommended-720p';
+  }
+  return ram <= 2 ? 'low-mem-480p' : ram >= 8 ? 'hq-1080p' : 'recommended-720p';
+}
+
+export interface ExportSegmentSpec {
+  index: number; // 0-based
+  total: number;
+  startFrame: number;
+  endFrame: number; // exclusive
+  frameCount: number;
+  startSec: number;
+  endSec: number;
+  durationSec: number;
+}
+
+export interface ClassifiedExportError {
+  kind: ExportErrorKind;
+  userMessage: string;
+  suggestion: string;
+}
+
 export interface ExportOptions {
   project: StudioProject;
   audioBuffer: AudioBuffer;
@@ -40,9 +154,13 @@ export interface ExportOptions {
   fps: 24 | 30;
   quality?: ExportQuality;
   targetVideoKbps?: number;
+  targetAudioKbps?: number;
+  segmentDurationSec?: number;
   ffmpegPreset?: FfmpegSpeedPreset;
   lowMemoryMode?: boolean;
   preferredEngine?: ExportEnginePreference;
+  resumeSegments?: ExportSegmentResult[];
+  onSegmentComplete?: (segment: ExportSegmentResult) => void;
   signal: AbortSignal;
   onProgress: (progress: ExportProgress) => void;
 }
@@ -62,6 +180,13 @@ export interface ExportPlan {
   estimatedVideoKbps: number;
   estimatedOutputBytes: number;
   estimatedMemoryBytes: number;
+  segmentDurationSec: number;
+  totalSegments: number;
+  segments: ExportSegmentSpec[];
+  recommendedPresetId: ExportPresetId;
+  canAutoMergeInBrowser: boolean;
+  estimatedMergePeakBytes: number;
+  ramEstimateNote: string;
   memoryWarning: string | null;
 }
 
@@ -369,13 +494,156 @@ export function normalizeExportQuality(q: ExportQuality = 'balanced'): 'small' |
   return 'balanced';
 }
 
+export function getDefaultSegmentDurationSec(
+  resolution: ExportResolution,
+  deviceMemoryGb?: number,
+): number {
+  const ram =
+    deviceMemoryGb ??
+    (typeof navigator !== 'undefined' && 'deviceMemory' in navigator
+      ? Number((navigator as unknown as { deviceMemory?: number }).deviceMemory) || 4
+      : 4);
+  if (resolution === '480p') return ram <= 2 ? 240 : 420;
+  if (resolution === '720p') return ram <= 4 ? 240 : 300;
+  return ram <= 4 ? 150 : 180;
+}
+
+/**
+ * Splits any video duration into contiguous, gapless, frame-aligned rendering segments.
+ */
+export function buildExportSegments(
+  durationSeconds: number,
+  fps: 24 | 30,
+  segmentDurationSec: number,
+): ExportSegmentSpec[] {
+  const safeDuration = Math.max(0.5, durationSeconds);
+  const totalFrames = Math.max(1, Math.round(safeDuration * fps));
+  const safeSegSec = Math.max(30, Math.min(600, Math.round(segmentDurationSec)));
+  const segFrames = Math.max(fps, safeSegSec * fps);
+
+  if (totalFrames <= segFrames) {
+    return [
+      {
+        index: 0,
+        total: 1,
+        startFrame: 0,
+        endFrame: totalFrames,
+        frameCount: totalFrames,
+        startSec: 0,
+        endSec: totalFrames / fps,
+        durationSec: totalFrames / fps,
+      },
+    ];
+  }
+
+  const raw: Array<{ startFrame: number; endFrame: number }> = [];
+  for (let start = 0; start < totalFrames; start += segFrames) {
+    const end = Math.min(totalFrames, start + segFrames);
+    raw.push({ startFrame: start, endFrame: end });
+  }
+  const total = raw.length;
+  return raw.map((item, idx) => {
+    const startSec = item.startFrame / fps;
+    const endSec = item.endFrame / fps;
+    return {
+      index: idx,
+      total,
+      startFrame: item.startFrame,
+      endFrame: item.endFrame,
+      frameCount: item.endFrame - item.startFrame,
+      startSec,
+      endSec,
+      durationSec: endSec - startSec,
+    };
+  });
+}
+
+export function generateSegmentFileName(
+  baseName: string,
+  width: number,
+  height: number,
+  index: number,
+  total: number,
+): string {
+  const pad = String(Math.max(2, String(total).length));
+  const partStr = String(index + 1).padStart(Number(pad), '0');
+  const totalStr = String(total).padStart(Number(pad), '0');
+  return `${baseName}_part_${partStr}_of_${totalStr}_${width}x${height}.mp4`;
+}
+
+export function buildConcatListFile(fileNames: string[]): string {
+  return fileNames
+    .map((name) => `file '${name.replace(/'/g, "'\\''")}'`)
+    .join('\n');
+}
+
+export function classifyExportError(err: unknown): ClassifiedExportError {
+  const raw = err instanceof Error ? err.message : String(err ?? 'Unknown export error');
+  const lower = raw.toLowerCase();
+
+  if (
+    err instanceof RangeError ||
+    /out of memory|oom|allocation failed|array buffer|could not allocate|not enough memory|memory/i.test(lower)
+  ) {
+    return {
+      kind: 'insufficient-memory',
+      userMessage: 'Insufficient browser memory for this export configuration.',
+      suggestion:
+        'Try "480p Low Memory" or "720p Recommended", close extra browser tabs, or resume from the failed segment.',
+    };
+  }
+  if (/concat|merge|combine segments|merged mp4/i.test(lower)) {
+    return {
+      kind: 'segment-merge',
+      userMessage: 'Could not merge all segments into a single MP4 inside the browser.',
+      suggestion:
+        'Your rendered segments are safe and can be downloaded individually as numbered MP4 parts.',
+    };
+  }
+  if (/audio decod|decodeaudio|audio buffer|corrupt audio|invalid audio|audio track/i.test(lower)) {
+    return {
+      kind: 'audio-decode',
+      userMessage: 'Audio decoding failed for one or more tracks.',
+      suggestion:
+        'Verify the song file is a valid MP3 or WAV and re-export.',
+    };
+  }
+  if (/unsupported|not supported|unavailable in this browser|avc|mp4a|mime|codec/i.test(lower)) {
+    return {
+      kind: 'unsupported-format',
+      userMessage: 'This browser or media format does not support the selected encoder settings.',
+      suggestion:
+        'Switch to 720p Recommended or update to the latest Chrome/Edge desktop browser.',
+    };
+  }
+  if (/videoencoder|videoframe|encoding failed|encode error|libx264|muxer|ftyp|moov|mdat/i.test(lower)) {
+    return {
+      kind: 'video-encode',
+      userMessage: 'Video encoding failed while rendering a segment.',
+      suggestion:
+        'Use Resume Failed Segment or switch to 720p Recommended / 24 FPS.',
+    };
+  }
+  return {
+    kind: 'unknown',
+    userMessage: raw || 'MP4 export failed.',
+    suggestion: 'Try retrying or switching to 720p Recommended for better stability.',
+  };
+}
+
 export function buildExportPlan(
   format: AspectFormat,
   fps: 24 | 30,
   durationSeconds: number,
   lowMemoryModeOrRes: boolean | ExportResolution,
   quality: ExportQuality = 'balanced',
-  overrides?: { targetVideoKbps?: number; ffmpegPreset?: FfmpegSpeedPreset },
+  overrides?: {
+    targetVideoKbps?: number;
+    targetAudioKbps?: number;
+    segmentDurationSec?: number;
+    ffmpegPreset?: FfmpegSpeedPreset;
+    deviceMemoryGb?: number;
+  },
 ): ExportPlan {
   const spec = FORMAT_SPECS[format];
   const isLegacyLowMem = lowMemoryModeOrRes === true;
@@ -409,21 +677,18 @@ export function buildExportPlan(
       jpegQuality: 0.78,
       audioKbps: 128,
       videoKbpsByRes: { '480p': 420, '720p': 680, '1080p': 1050 },
-      ramKbPerFrame: { '480p': 24, '720p': 34, '1080p': 58 },
     },
     balanced: {
       crfValue: '23',
       jpegQuality: 0.86,
       audioKbps: 192,
-      videoKbpsByRes: { '480p': 800, '720p': 1400, '1080p': 2300 },
-      ramKbPerFrame: { '480p': 28, '720p': 42, '1080p': 80 },
+      videoKbpsByRes: { '480p': 800, '720p': 1200, '1080p': 2300 },
     },
     high: {
       crfValue: '18',
       jpegQuality: 0.94,
       audioKbps: 256,
       videoKbpsByRes: { '480p': 1400, '720p': 2600, '1080p': 4400 },
-      ramKbPerFrame: { '480p': 38, '720p': 62, '1080p': 120 },
     },
   }[normalizedQuality];
 
@@ -436,20 +701,66 @@ export function buildExportPlan(
     overrides?.ffmpegPreset === 'superfast' || overrides?.ffmpegPreset === 'veryfast'
       ? overrides.ffmpegPreset
       : 'ultrafast';
-  const audioKbps = presetSpecs.audioKbps;
-  const estimatedOutputBytes = Math.round(((estimatedVideoKbps + audioKbps) * 1000 / 8) * duration);
-
-  const bytesPerFrame = presetSpecs.ramKbPerFrame[resolution] * 1024;
-  const estimatedMemoryBytes = 160 * 1024 * 1024 + totalFrames * bytesPerFrame;
+  const audioKbps =
+    overrides?.targetAudioKbps && Number.isFinite(overrides.targetAudioKbps)
+      ? Math.max(96, Math.min(320, Math.round(overrides.targetAudioKbps)))
+      : presetSpecs.audioKbps;
 
   const deviceMemoryGb =
-    typeof navigator !== 'undefined' && 'deviceMemory' in navigator
+    overrides?.deviceMemoryGb ??
+    (typeof navigator !== 'undefined' && 'deviceMemory' in navigator
       ? Number((navigator as unknown as { deviceMemory?: number }).deviceMemory) || 4
-      : 4;
+      : 4);
+
+  const segmentDurationSec =
+    overrides?.segmentDurationSec && Number.isFinite(overrides.segmentDurationSec)
+      ? Math.max(30, Math.min(600, Math.round(overrides.segmentDurationSec)))
+      : getDefaultSegmentDurationSec(resolution, deviceMemoryGb);
+
+  const segments = buildExportSegments(duration, effectiveFps, segmentDurationSec);
+  const totalSegments = segments.length;
+  const activeSegmentSec = Math.max(...segments.map((s) => s.durationSec));
+
+  const estimatedOutputBytes = Math.round(((estimatedVideoKbps + audioKbps) * 1000 / 8) * duration);
+
+  // Realistic peak working-set RAM model for streaming segmented WebCodecs encoding:
+  // encoder baseline + active canvas surfaces + bounded 6-frame encode queue + single-segment audio slice + single-segment MP4 buffer
+  const runtimeBaselineBytes = 110 * 1024 * 1024;
+  const rgbaFrameBytes = width * height * 4;
+  const canvasSurfacesBytes = rgbaFrameBytes * 3;
+  const encodeQueueBytes = rgbaFrameBytes * 6;
+  const segmentAudioPcmBytes = Math.round(activeSegmentSec * 48000 * 2 * 4);
+  const segmentOutputBytes = Math.round(
+    (((estimatedVideoKbps + audioKbps) * 1000) / 8) * activeSegmentSec * 1.15,
+  );
+  const estimatedMemoryBytes =
+    runtimeBaselineBytes +
+    canvasSurfacesBytes +
+    encodeQueueBytes +
+    segmentAudioPcmBytes +
+    segmentOutputBytes;
+
+  // Browser single-file concat merge limit (FFmpeg.wasm MEMFS holds segment bytes + output bytes briefly)
+  const safeMergeBytes =
+    deviceMemoryGb <= 4 ? 420 * 1024 * 1024 : 750 * 1024 * 1024;
+  const estimatedMergePeakBytes =
+    totalSegments <= 1
+      ? estimatedMemoryBytes
+      : Math.round(estimatedOutputBytes * 1.35 + 128 * 1024 * 1024);
+  const canAutoMergeInBrowser =
+    totalSegments <= 1 || estimatedOutputBytes <= safeMergeBytes;
+
+  const recommendedPresetId = getRecommendedPresetId(duration, deviceMemoryGb);
+  const ramEstimateNote =
+    'Estimated peak RAM per active segment (streaming encoder). Actual usage depends on GPU drivers, open tabs, and OS.';
 
   let memoryWarning: string | null = null;
-  if (resolution === '1080p' && (estimatedMemoryBytes > 900 * 1024 * 1024 || (deviceMemoryGb <= 4 && duration > 180))) {
-    memoryWarning = `Long 1080p export (~${formatBytes(estimatedMemoryBytes)} estimated browser RAM). Switch Resolution to 720p or 480p if your device slows down.`;
+  if (duration > 3600) {
+    memoryWarning = `Very long export (${Math.round(duration / 60)} min). Rendering uses ${totalSegments} memory-safe segments. If single-file browser merge exceeds safe RAM (~${formatBytes(safeMergeBytes)}), numbered MP4 parts will be provided.`;
+  } else if (totalSegments > 1 && !canAutoMergeInBrowser) {
+    memoryWarning = `Combined MP4 (~${formatBytes(estimatedOutputBytes)}) exceeds safe single-file browser merge limit (~${formatBytes(safeMergeBytes)}). Render will save ${totalSegments} numbered MP4 parts cleanly — or choose "1080p Long Video / Optimized" / "720p Recommended" for a single combined MP4.`;
+  } else if (resolution === '1080p' && quality === 'high' && duration > 600) {
+    memoryWarning = `Long 1080p HQ export (${totalSegments} segments, ~${formatBytes(estimatedOutputBytes)} total). Consider "1080p Long Video / Optimized" or "720p Recommended" for faster encoding and smaller files.`;
   }
 
   return {
@@ -467,6 +778,13 @@ export function buildExportPlan(
     estimatedVideoKbps,
     estimatedOutputBytes,
     estimatedMemoryBytes,
+    segmentDurationSec,
+    totalSegments,
+    segments,
+    recommendedPresetId,
+    canAutoMergeInBrowser,
+    estimatedMergePeakBytes,
+    ramEstimateNote,
     memoryWarning,
   };
 }
@@ -683,6 +1001,8 @@ async function exportWithWebCodecs(params: {
   exportStartMs: number;
   signal: AbortSignal;
   onProgress: (progress: ExportProgress) => void;
+  segmentSpec?: ExportSegmentSpec;
+  fileNameOverride?: string;
 }): Promise<ExportedVideoResult> {
   const {
     project,
@@ -699,7 +1019,18 @@ async function exportWithWebCodecs(params: {
     exportStartMs,
     signal,
     onProgress,
+    segmentSpec,
+    fileNameOverride,
   } = params;
+
+  const segIndex = segmentSpec?.index ?? 0;
+  const segTotal = segmentSpec?.total ?? 1;
+  const segFrameCount = segmentSpec?.frameCount ?? plan.totalFrames;
+  const timelineOffsetSec = segmentSpec?.startSec ?? 0;
+  const segTrimStart = segmentSpec ? trimStart + segmentSpec.startSec : trimStart;
+  const segTrimEnd = segmentSpec ? trimStart + segmentSpec.endSec : trimEnd;
+  const segDuration = segmentSpec?.durationSec ?? plan.duration;
+  const segLabel = segTotal > 1 ? `Segment ${segIndex + 1}/${segTotal}: ` : '';
 
   const getElapsed = () => Math.max(0, Math.round((performance.now() - exportStartMs) / 1000));
   const checkAbort = () => {
@@ -739,15 +1070,18 @@ async function exportWithWebCodecs(params: {
     onProgress({
       phase: 'preparing-audio',
       percent: 4,
-      message: `Preparing & encoding AAC audio (${targetAudioRate / 1000} kHz)...`,
+      message: `${segLabel}Preparing & encoding AAC audio (${targetAudioRate / 1000} kHz)...`,
       elapsedSeconds: getElapsed(),
+      currentSegment: segIndex + 1,
+      totalSegments: segTotal,
+      segmentPercent: 4,
     });
     checkAbort();
 
     const stereo = extractTrimmedStereoPlanar(
       audioBuffer,
-      trimStart,
-      trimEnd,
+      segTrimStart,
+      segTrimEnd,
       effectiveVolume,
       targetAudioRate,
     );
@@ -865,19 +1199,20 @@ async function exportWithWebCodecs(params: {
     const keyframeInterval = plan.fps * 2;
     const PROGRESS_STRIDE = 15;
 
-    for (let frameIdx = 0; frameIdx < plan.totalFrames; frameIdx++) {
+    for (let frameIdx = 0; frameIdx < segFrameCount; frameIdx++) {
       checkAbort();
       if (fatalEncoderError) throw fatalEncoderError;
 
-      // Controlled backpressure prevents unbounded GPU/RAM queue buildup on 5-min 1080p renders
+      // Controlled backpressure prevents unbounded GPU/RAM queue buildup on long 1080p renders
       while (videoEncoder.encodeQueueSize >= 6) {
         checkAbort();
         if (fatalEncoderError) throw fatalEncoderError;
         await yieldToMain();
       }
 
-      const { timestampUs, durationUs, timelineSec } = computeVideoFrameTiming(frameIdx, plan.fps);
-      const absoluteAudioSec = trimStart + timelineSec;
+      const { timestampUs, durationUs, timelineSec: localTimelineSec } = computeVideoFrameTiming(frameIdx, plan.fps);
+      const timelineSec = timelineOffsetSec + localTimelineSec;
+      const absoluteAudioSec = segTrimStart + localTimelineSec;
 
       if (bgVideo && bgVideo.readyState >= 2) {
         await seekVideoTo(bgVideo, timelineSec);
@@ -917,21 +1252,25 @@ async function exportWithWebCodecs(params: {
         videoFrame.close();
       }
 
-      if (frameIdx % PROGRESS_STRIDE === PROGRESS_STRIDE - 1 || frameIdx === plan.totalFrames - 1) {
-        const ratio = (frameIdx + 1) / plan.totalFrames;
+      if (frameIdx % PROGRESS_STRIDE === PROGRESS_STRIDE - 1 || frameIdx === segFrameCount - 1) {
+        const ratio = (frameIdx + 1) / segFrameCount;
         const elapsedStreamSec = (performance.now() - streamStartMs) / 1000;
         const etaSec =
           ratio >= 0.04
             ? Math.max(1, Math.round((elapsedStreamSec / ratio) * (1 - ratio)))
             : null;
+        const segPct = 15 + Math.round(ratio * 78);
 
         onProgress({
-          phase: frameIdx < plan.totalFrames - 1 ? 'rendering-video' : 'encoding-mp4',
-          percent: 15 + Math.round(ratio * 78),
-          message: `Rendering & hardware encoding frame ${frameIdx + 1} of ${plan.totalFrames}...`,
+          phase: frameIdx < segFrameCount - 1 ? 'rendering-video' : 'encoding-mp4',
+          percent: segPct,
+          message: `${segLabel}Rendering & encoding frame ${frameIdx + 1} of ${segFrameCount}...`,
           elapsedSeconds: getElapsed(),
-          currentFrame: frameIdx + 1,
+          currentFrame: (segmentSpec?.startFrame ?? 0) + frameIdx + 1,
           totalFrames: plan.totalFrames,
+          currentSegment: segIndex + 1,
+          totalSegments: segTotal,
+          segmentPercent: segPct,
           estimatedSecondsRemaining: etaSec,
         });
         await yieldToMain();
@@ -942,8 +1281,11 @@ async function exportWithWebCodecs(params: {
     onProgress({
       phase: 'encoding-mp4',
       percent: 94,
-      message: 'Flushing H.264 video stream...',
+      message: `${segLabel}Flushing H.264 video stream...`,
       elapsedSeconds: getElapsed(),
+      currentSegment: segIndex + 1,
+      totalSegments: segTotal,
+      segmentPercent: 94,
     });
 
     await videoEncoder.flush();
@@ -980,7 +1322,7 @@ async function exportWithWebCodecs(params: {
 
     const totalExportMs = Math.max(1, Math.round(performance.now() - exportStartMs));
     const totalSeconds = Math.max(0.1, Math.round(totalExportMs / 100) / 10);
-    const effectiveFps = Math.round((plan.totalFrames / (totalExportMs / 1000)) * 10) / 10;
+    const effectiveFps = Math.round((segFrameCount / (totalExportMs / 1000)) * 10) / 10;
 
     const timing: ExportTimingBreakdown = {
       engine: 'webcodecs',
@@ -993,21 +1335,23 @@ async function exportWithWebCodecs(params: {
       effectiveFps,
     };
 
-    onProgress({
-      phase: 'ready',
-      percent: 100,
-      message: `MP4 ready (${formatBytes(mp4Blob.size)} · WebCodecs ${effectiveFps} fps)`,
-      elapsedSeconds: getElapsed(),
-    });
+    if (segTotal <= 1) {
+      onProgress({
+        phase: 'ready',
+        percent: 100,
+        message: `MP4 ready (${formatBytes(mp4Blob.size)} · WebCodecs ${effectiveFps} fps)`,
+        elapsedSeconds: getElapsed(),
+      });
+    }
 
     return {
       blob: mp4Blob,
       url,
-      fileName: `${baseName}_${plan.width}x${plan.height}.mp4`,
+      fileName: fileNameOverride ?? `${baseName}_${plan.width}x${plan.height}.mp4`,
       width: plan.width,
       height: plan.height,
       fps: plan.fps,
-      duration: plan.duration,
+      duration: segDuration,
       sizeBytes: mp4Blob.size,
       codecValidated: true,
       renderTimeSeconds: totalSeconds,
@@ -1048,6 +1392,8 @@ async function exportWithFfmpegWasm(params: {
   exportStartMs: number;
   signal: AbortSignal;
   onProgress: (progress: ExportProgress) => void;
+  segmentSpec?: ExportSegmentSpec;
+  fileNameOverride?: string;
 }): Promise<ExportedVideoResult> {
   const {
     project,
@@ -1063,7 +1409,18 @@ async function exportWithFfmpegWasm(params: {
     exportStartMs,
     signal,
     onProgress,
+    segmentSpec,
+    fileNameOverride,
   } = params;
+
+  const segIndex = segmentSpec?.index ?? 0;
+  const segTotal = segmentSpec?.total ?? 1;
+  const segFrameCount = segmentSpec?.frameCount ?? plan.totalFrames;
+  const timelineOffsetSec = segmentSpec?.startSec ?? 0;
+  const segTrimStart = segmentSpec ? trimStart + segmentSpec.startSec : trimStart;
+  const segTrimEnd = segmentSpec ? trimStart + segmentSpec.endSec : trimEnd;
+  const segDuration = segmentSpec?.durationSec ?? plan.duration;
+  const segLabel = segTotal > 1 ? `Segment ${segIndex + 1}/${segTotal}: ` : '';
 
   const getElapsed = () => Math.max(0, Math.round((performance.now() - exportStartMs) / 1000));
   const checkAbort = () => {
@@ -1072,17 +1429,20 @@ async function exportWithFfmpegWasm(params: {
     }
   };
 
-  // Stage 1: Preparing WAV audio
+  // Stage 1: Preparing WAV audio (only active segment slice)
   const audioStartMs = performance.now();
   onProgress({
     phase: 'preparing-audio',
     percent: 3,
-    message: 'Preparing trimmed audio track...',
+    message: `${segLabel}Preparing trimmed audio track...`,
     elapsedSeconds: getElapsed(),
+    currentSegment: segIndex + 1,
+    totalSegments: segTotal,
+    segmentPercent: 3,
   });
   checkAbort();
 
-  const wavBytes = encodeAudioBufferToWav(audioBuffer, trimStart, trimEnd, effectiveVolume);
+  const wavBytes = encodeAudioBufferToWav(audioBuffer, segTrimStart, segTrimEnd, effectiveVolume);
   const audioProcessingMs = Math.round(performance.now() - audioStartMs);
 
   // Stage 2: Load FFmpeg & prepare visuals
@@ -1169,11 +1529,12 @@ async function exportWithFfmpegWasm(params: {
     const WRITE_BATCH_SIZE = 12;
     let pendingWrites: Promise<unknown>[] = [];
 
-    for (let frameIdx = 0; frameIdx < plan.totalFrames; frameIdx++) {
+    for (let frameIdx = 0; frameIdx < segFrameCount; frameIdx++) {
       checkAbort();
 
-      const timelineSec = frameIdx / plan.fps;
-      const absoluteAudioSec = trimStart + timelineSec;
+      const localTimelineSec = frameIdx / plan.fps;
+      const timelineSec = timelineOffsetSec + localTimelineSec;
+      const absoluteAudioSec = segTrimStart + localTimelineSec;
 
       if (bgVideo && bgVideo.readyState >= 2) {
         await seekVideoTo(bgVideo, timelineSec);
@@ -1203,24 +1564,28 @@ async function exportWithFfmpegWasm(params: {
       createdFiles.push(frameName);
       pendingWrites.push(ffmpeg.writeFile(frameName, frameBytes));
 
-      if (pendingWrites.length >= WRITE_BATCH_SIZE || frameIdx === plan.totalFrames - 1) {
+      if (pendingWrites.length >= WRITE_BATCH_SIZE || frameIdx === segFrameCount - 1) {
         await Promise.all(pendingWrites);
         pendingWrites = [];
 
-        const ratio = (frameIdx + 1) / plan.totalFrames;
+        const ratio = (frameIdx + 1) / segFrameCount;
         const renderElapsed = (performance.now() - renderStartMs) / 1000;
         const etaSec =
           ratio >= 0.08
             ? Math.max(1, Math.round((renderElapsed / ratio) * (1 - ratio)))
             : null;
+        const segPct = 10 + Math.round(ratio * 54);
 
         onProgress({
           phase: 'rendering-video',
-          percent: 10 + Math.round(ratio * 54),
-          message: `Rendering video frame ${frameIdx + 1} of ${plan.totalFrames}...`,
+          percent: segPct,
+          message: `${segLabel}Rendering video frame ${frameIdx + 1} of ${segFrameCount}...`,
           elapsedSeconds: getElapsed(),
-          currentFrame: frameIdx + 1,
+          currentFrame: (segmentSpec?.startFrame ?? 0) + frameIdx + 1,
           totalFrames: plan.totalFrames,
+          currentSegment: segIndex + 1,
+          totalSegments: segTotal,
+          segmentPercent: segPct,
           estimatedSecondsRemaining: etaSec,
         });
         await yieldToMain();
@@ -1235,8 +1600,11 @@ async function exportWithFfmpegWasm(params: {
     onProgress({
       phase: 'encoding-mp4',
       percent: 65,
-      message: 'Encoding MP4 (H.264 + AAC)...',
+      message: `${segLabel}Encoding MP4 (H.264 + AAC)...`,
       elapsedSeconds: getElapsed(),
+      currentSegment: segIndex + 1,
+      totalSegments: segTotal,
+      segmentPercent: 65,
     });
 
     ffmpeg.on('progress', progressHandler);
@@ -1315,7 +1683,7 @@ async function exportWithFfmpegWasm(params: {
 
     const totalExportMs = Math.max(1, Math.round(performance.now() - exportStartMs));
     const totalSeconds = Math.max(0.1, Math.round(totalExportMs / 100) / 10);
-    const effectiveFps = Math.round((plan.totalFrames / (totalExportMs / 1000)) * 10) / 10;
+    const effectiveFps = Math.round((segFrameCount / (totalExportMs / 1000)) * 10) / 10;
 
     const timing: ExportTimingBreakdown = {
       engine: 'ffmpeg-wasm',
@@ -1328,21 +1696,23 @@ async function exportWithFfmpegWasm(params: {
       effectiveFps,
     };
 
-    onProgress({
-      phase: 'ready',
-      percent: 100,
-      message: `MP4 ready for download (${formatBytes(mp4Blob.size)})`,
-      elapsedSeconds: getElapsed(),
-    });
+    if (segTotal <= 1) {
+      onProgress({
+        phase: 'ready',
+        percent: 100,
+        message: `MP4 ready for download (${formatBytes(mp4Blob.size)})`,
+        elapsedSeconds: getElapsed(),
+      });
+    }
 
     return {
       blob: mp4Blob,
       url,
-      fileName: `${baseName}_${plan.width}x${plan.height}.mp4`,
+      fileName: fileNameOverride ?? `${baseName}_${plan.width}x${plan.height}.mp4`,
       width: plan.width,
       height: plan.height,
       fps: plan.fps,
-      duration: plan.duration,
+      duration: segDuration,
       sizeBytes: mp4Blob.size,
       codecValidated: true,
       renderTimeSeconds: totalSeconds,
@@ -1422,6 +1792,132 @@ async function loadSlideMediaImages(
   return { images, tempUrls };
 }
 
+async function mergeSegmentsWithFfmpeg(params: {
+  segments: ExportSegmentResult[];
+  outputFileName: string;
+  exportStartMs: number;
+  signal: AbortSignal;
+  onProgress: (progress: ExportProgress) => void;
+}): Promise<{ blob: Blob; sizeBytes: number; mergeMs: number }> {
+  const { segments, outputFileName, exportStartMs, signal, onProgress } = params;
+  const mergeStartMs = performance.now();
+  const getElapsed = () => Math.max(0, Math.round((performance.now() - exportStartMs) / 1000));
+  const checkAbort = () => {
+    if (signal.aborted) {
+      throw new DOMException('Export cancelled by user.', 'AbortError');
+    }
+  };
+
+  onProgress({
+    phase: 'merging-segments',
+    percent: 93,
+    message: `Preparing FFmpeg stream-copy merger for ${segments.length} segments...`,
+    elapsedSeconds: getElapsed(),
+    totalSegments: segments.length,
+    currentSegment: segments.length,
+  });
+
+  const ffmpeg = await getOrLoadFfmpeg(checkAbort, (msg) =>
+    onProgress({
+      phase: 'merging-segments',
+      percent: 93,
+      message: msg,
+      elapsedSeconds: getElapsed(),
+      totalSegments: segments.length,
+    }),
+  );
+
+  const createdFiles: string[] = [];
+  const segNames: string[] = [];
+  const outName = 'merged_bundle.mp4';
+  const listName = 'concat_list.txt';
+
+  try {
+    for (let i = 0; i < segments.length; i++) {
+      checkAbort();
+      const segName = `seg_${String(i).padStart(3, '0')}.mp4`;
+      segNames.push(segName);
+      createdFiles.push(segName);
+      const bytes = new Uint8Array(await segments[i].blob.arrayBuffer());
+      await ffmpeg.writeFile(segName, bytes);
+      onProgress({
+        phase: 'merging-segments',
+        percent: 93 + Math.round(((i + 1) / segments.length) * 3),
+        message: `Loading segment ${i + 1} of ${segments.length} into merger...`,
+        elapsedSeconds: getElapsed(),
+        currentSegment: i + 1,
+        totalSegments: segments.length,
+      });
+      await yieldToMain();
+    }
+
+    const listText = buildConcatListFile(segNames);
+    const listBytes = new TextEncoder().encode(listText);
+    await ffmpeg.writeFile(listName, listBytes);
+    createdFiles.push(listName);
+
+    onProgress({
+      phase: 'merging-segments',
+      percent: 97,
+      message: `Merging ${segments.length} segments into one MP4 (lossless stream copy)...`,
+      elapsedSeconds: getElapsed(),
+      currentSegment: segments.length,
+      totalSegments: segments.length,
+    });
+
+    const exitCode = await ffmpeg.exec([
+      '-f',
+      'concat',
+      '-safe',
+      '0',
+      '-i',
+      listName,
+      '-c',
+      'copy',
+      '-fflags',
+      '+genpts',
+      '-avoid_negative_ts',
+      'make_zero',
+      '-movflags',
+      '+faststart',
+      outName,
+    ]);
+    createdFiles.push(outName);
+
+    if (exitCode !== 0) {
+      throw new Error(`Segment merge failed with exit code ${exitCode} (${outputFileName}).`);
+    }
+
+    checkAbort();
+    const rawOut = await ffmpeg.readFile(outName);
+    const mergedBytes = rawOut instanceof Uint8Array ? rawOut : new Uint8Array();
+    const validation = validatePlayableMp4Bytes(mergedBytes);
+    if (!validation.valid) {
+      throw new Error(`Merged MP4 failed validation: ${validation.reason || 'missing container atoms'}.`);
+    }
+
+    const mergedBlob = createMp4BlobFromBytes(mergedBytes);
+    return {
+      blob: mergedBlob,
+      sizeBytes: mergedBlob.size,
+      mergeMs: Math.round(performance.now() - mergeStartMs),
+    };
+  } catch (err) {
+    if (!(err instanceof DOMException && err.name === 'AbortError')) {
+      resetFfmpegInstance();
+    }
+    throw err;
+  } finally {
+    if (sharedFfmpegLoaded && sharedFfmpeg === ffmpeg) {
+      for (const f of createdFiles) {
+        await ffmpeg.deleteFile(f).catch(() => {
+          // ignore cleanup errors
+        });
+      }
+    }
+  }
+}
+
 export async function exportProjectToMp4(options: ExportOptions): Promise<ExportedVideoResult> {
   const {
     project,
@@ -1431,9 +1927,13 @@ export async function exportProjectToMp4(options: ExportOptions): Promise<Export
     fps,
     quality = 'standard',
     targetVideoKbps,
+    targetAudioKbps,
+    segmentDurationSec,
     ffmpegPreset,
     lowMemoryMode = false,
     preferredEngine = 'auto',
+    resumeSegments = [],
+    onSegmentComplete,
     signal,
     onProgress,
   } = options;
@@ -1445,26 +1945,29 @@ export async function exportProjectToMp4(options: ExportOptions): Promise<Export
   const volume = project.audioMeta?.volume ?? 0.9;
   const duration = Math.max(0.5, trimEnd - trimStart);
 
-  if (duration > 600) {
-    throw new Error(
-      'Browser MP4 export supports up to 10 minutes per render. Please trim your song under 10 minutes.',
-    );
-  }
-
+  // No artificial 10-minute restriction: long videos (10, 15, 20, 30, 45, 60+ min)
+  // render via memory-safe frame-aligned segments with automatic single-file concat merge.
   const effectiveResOrFlag: boolean | ExportResolution =
     resolution ?? (lowMemoryMode ? true : '1080p');
   const plan = buildExportPlan(format, fps, duration, effectiveResOrFlag, quality, {
     targetVideoKbps: targetVideoKbps ?? project.exportSettings?.targetVideoKbps,
+    targetAudioKbps,
+    segmentDurationSec: segmentDurationSec ?? project.exportSettings?.segmentDurationSec,
     ffmpegPreset: ffmpegPreset ?? project.exportSettings?.ffmpegPreset,
   });
 
   const exportStartMs = performance.now();
+  const getElapsed = () => Math.max(0, Math.round((performance.now() - exportStartMs) / 1000));
   const checkAbort = () => {
     if (signal.aborted) {
       throw new DOMException('Export cancelled by user.', 'AbortError');
     }
   };
   checkAbort();
+
+  const baseName =
+    sanitizeText(project.name, 60).replace(/[^a-zA-Z0-9_-]+/g, '_') || 'sainiwalaa_music_video';
+  const finalFileName = `${baseName}_${plan.width}x${plan.height}.mp4`;
 
   // Persist honest browser render job record so refresh interruption is clearly reported
   const jobRecord: RenderJobRecord = {
@@ -1474,7 +1977,10 @@ export async function exportProjectToMp4(options: ExportOptions): Promise<Export
     projectName: project.name,
     status: 'running',
     percent: 1,
-    message: `Exporting ${plan.width}×${plan.height} MP4 (${plan.fps} FPS)...`,
+    message:
+      plan.totalSegments > 1
+        ? `Exporting ${plan.width}×${plan.height} MP4 in ${plan.totalSegments} segments...`
+        : `Exporting ${plan.width}×${plan.height} MP4 (${plan.fps} FPS)...`,
     startedAt: Date.now(),
     updatedAt: Date.now(),
   };
@@ -1525,40 +2031,47 @@ export async function exportProjectToMp4(options: ExportOptions): Promise<Export
   try {
     checkAbort();
 
-    let exported: ExportedVideoResult | null = null;
-    if (webCodecsProbe.supported) {
-      try {
-        exported = await exportWithWebCodecs({
-          project,
-          audioBuffer,
-          plan,
-          codecConfig: webCodecsProbe,
-          trimStart,
-          trimEnd,
-          effectiveVolume,
-          bgImage,
-          logoImage,
-          productImages: productRes.images,
-          slideImages: slideRes.images,
-          exportStartMs,
-          signal,
-          onProgress,
-        });
-      } catch (err) {
-        if (err instanceof DOMException && err.name === 'AbortError') {
-          throw err;
+    const renderSingleSegment = async (
+      segmentSpec: ExportSegmentSpec,
+      fileNameOverride: string,
+      segmentOnProgress: (p: ExportProgress) => void,
+    ): Promise<ExportedVideoResult> => {
+      if (webCodecsProbe.supported) {
+        try {
+          return await exportWithWebCodecs({
+            project,
+            audioBuffer,
+            plan,
+            codecConfig: webCodecsProbe,
+            trimStart,
+            trimEnd,
+            effectiveVolume,
+            bgImage,
+            logoImage,
+            productImages: productRes.images,
+            slideImages: slideRes.images,
+            exportStartMs,
+            signal,
+            onProgress: segmentOnProgress,
+            segmentSpec,
+            fileNameOverride,
+          });
+        } catch (err) {
+          if (err instanceof DOMException && err.name === 'AbortError') {
+            throw err;
+          }
+          if (preferredEngine === 'webcodecs') {
+            throw err;
+          }
+          // Auto fallback to FFmpeg.wasm if WebCodecs fails at runtime (e.g., GPU driver quirk)
         }
-        if (preferredEngine === 'webcodecs') {
-          throw err;
-        }
-        // Auto fallback to FFmpeg.wasm if WebCodecs fails at runtime (e.g., GPU driver quirk)
+      } else if (preferredEngine === 'webcodecs') {
+        throw new Error(
+          webCodecsProbe.reason || 'WebCodecs H.264/AAC encoding is not supported in this browser.',
+        );
       }
-    } else if (preferredEngine === 'webcodecs') {
-      throw new Error(webCodecsProbe.reason || 'WebCodecs H.264/AAC encoding is not supported in this browser.');
-    }
 
-    if (!exported) {
-      exported = await exportWithFfmpegWasm({
+      return await exportWithFfmpegWasm({
         project,
         audioBuffer,
         plan,
@@ -1571,30 +2084,227 @@ export async function exportProjectToMp4(options: ExportOptions): Promise<Export
         slideImages: slideRes.images,
         exportStartMs,
         signal,
-        onProgress,
+        onProgress: segmentOnProgress,
+        segmentSpec,
+        fileNameOverride,
       });
+    };
+
+    // Fast path: short/single-segment export (zero merge overhead)
+    if (plan.totalSegments <= 1) {
+      const exported = await renderSingleSegment(plan.segments[0], finalFileName, onProgress);
+      const enriched: ExportedVideoResult = {
+        ...exported,
+        mergedSingleFile: true,
+        totalSegments: 1,
+        peakEstimatedRamBytes: plan.estimatedMemoryBytes,
+      };
+      void saveActiveJob({
+        ...jobRecord,
+        status: 'completed',
+        percent: 100,
+        message: `MP4 ready (${formatBytes(enriched.sizeBytes)})`,
+        updatedAt: Date.now(),
+      });
+      return enriched;
     }
+
+    // Multi-segment path for long 10-song bundles (15, 20, 30, 45, 60+ min)
+    const resumeByIndex = new Map<number, ExportSegmentResult>();
+    for (const seg of resumeSegments) {
+      if (seg.total === plan.totalSegments && seg.sizeBytes > 0) {
+        resumeByIndex.set(seg.index, seg);
+      }
+    }
+
+    const completedSegments: ExportSegmentResult[] = [];
+    let accAudioMs = 0;
+    let accRenderMs = 0;
+    let accEncodeMs = 0;
+    let accFinalizeMs = 0;
+    let usedHwAccel = false;
+    let usedEngine: 'webcodecs' | 'ffmpeg-wasm' = 'webcodecs';
+
+    const RENDER_OVERALL_SPAN = 92; // 0..92% rendering segments, 93..99% merging
+
+    for (let i = 0; i < plan.segments.length; i++) {
+      checkAbort();
+      const segSpec = plan.segments[i];
+      const existing = resumeByIndex.get(i);
+
+      if (existing) {
+        completedSegments.push(existing);
+        usedEngine = existing.engine;
+        const pct = Math.round(((i + 1) / plan.totalSegments) * RENDER_OVERALL_SPAN);
+        onProgress({
+          phase: 'rendering-video',
+          percent: pct,
+          message: `Skipped completed segment ${i + 1} of ${plan.totalSegments} (${formatBytes(existing.sizeBytes)})`,
+          elapsedSeconds: getElapsed(),
+          currentSegment: i + 1,
+          totalSegments: plan.totalSegments,
+          segmentPercent: 100,
+        });
+        continue;
+      }
+
+      const segFileName = generateSegmentFileName(
+        baseName,
+        plan.width,
+        plan.height,
+        i,
+        plan.totalSegments,
+      );
+
+      const segProgressStart = (i / plan.totalSegments) * RENDER_OVERALL_SPAN;
+      const segProgressSpan = RENDER_OVERALL_SPAN / plan.totalSegments;
+
+      const segResult = await renderSingleSegment(segSpec, segFileName, (p) => {
+        const localRatio = Math.max(0, Math.min(1, p.percent / 100));
+        onProgress({
+          ...p,
+          percent: Math.min(92, Math.max(1, Math.round(segProgressStart + localRatio * segProgressSpan))),
+          currentSegment: i + 1,
+          totalSegments: plan.totalSegments,
+          segmentPercent: p.percent,
+        });
+      });
+
+      const segEntry: ExportSegmentResult = {
+        index: i,
+        total: plan.totalSegments,
+        startSec: segSpec.startSec,
+        endSec: segSpec.endSec,
+        durationSec: segSpec.durationSec,
+        blob: segResult.blob,
+        url: segResult.url,
+        fileName: segFileName,
+        sizeBytes: segResult.sizeBytes,
+        engine: segResult.timing?.engine ?? 'webcodecs',
+      };
+
+      completedSegments.push(segEntry);
+      onSegmentComplete?.(segEntry);
+
+      if (segResult.timing) {
+        accAudioMs += segResult.timing.audioProcessingMs;
+        accRenderMs += segResult.timing.frameRenderMs;
+        accEncodeMs += segResult.timing.videoEncodeMs;
+        accFinalizeMs += segResult.timing.finalizeMs;
+        usedHwAccel = usedHwAccel || segResult.timing.hardwareAccelerated;
+        usedEngine = segResult.timing.engine;
+      }
+
+      // Give GC a clean tick between segments to reclaim encoder/canvas memory
+      await yieldToMain();
+    }
+
+    const totalEncodedBytes = completedSegments.reduce((sum, s) => sum + s.sizeBytes, 0);
+    const deviceMemoryGb =
+      typeof navigator !== 'undefined' && 'deviceMemory' in navigator
+        ? Number((navigator as unknown as { deviceMemory?: number }).deviceMemory) || 4
+        : 4;
+    const safeMergeBytes =
+      deviceMemoryGb <= 4 ? 420 * 1024 * 1024 : 750 * 1024 * 1024;
+
+    let mergedSingleFile = false;
+    let mergeFallbackReason: string | undefined;
+    let finalBlob = completedSegments[0].blob;
+    let finalUrl = completedSegments[0].url;
+    let finalSizeBytes = totalEncodedBytes;
+    let mergeMs = 0;
+
+    if (totalEncodedBytes <= safeMergeBytes) {
+      try {
+        const merged = await mergeSegmentsWithFfmpeg({
+          segments: completedSegments,
+          outputFileName: finalFileName,
+          exportStartMs,
+          signal,
+          onProgress,
+        });
+        finalBlob = merged.blob;
+        finalUrl = URL.createObjectURL(merged.blob);
+        finalSizeBytes = merged.sizeBytes;
+        mergeMs = merged.mergeMs;
+        mergedSingleFile = true;
+      } catch (mergeErr) {
+        if (mergeErr instanceof DOMException && mergeErr.name === 'AbortError') {
+          throw mergeErr;
+        }
+        const classified = classifyExportError(mergeErr);
+        mergeFallbackReason = `${classified.userMessage} (${mergeErr instanceof Error ? mergeErr.message : 'browser merge limit'}). All ${completedSegments.length} numbered MP4 parts are ready to download safely.`;
+      }
+    } else {
+      mergeFallbackReason = `Combined MP4 (${formatBytes(totalEncodedBytes)}) exceeds safe browser single-file merge limit (~${formatBytes(safeMergeBytes)}). All ${completedSegments.length} numbered MP4 parts are ready to download without losing progress.`;
+    }
+
+    const totalExportMs = Math.max(1, Math.round(performance.now() - exportStartMs));
+    const totalSeconds = Math.max(0.1, Math.round(totalExportMs / 100) / 10);
+    const effectiveFps = Math.round((plan.totalFrames / (totalExportMs / 1000)) * 10) / 10;
+
+    const timing: ExportTimingBreakdown = {
+      engine: usedEngine,
+      hardwareAccelerated: usedHwAccel,
+      audioProcessingMs: accAudioMs,
+      frameRenderMs: accRenderMs,
+      videoEncodeMs: accEncodeMs,
+      finalizeMs: accFinalizeMs,
+      mergeMs,
+      totalExportMs,
+      effectiveFps,
+    };
+
+    onProgress({
+      phase: 'ready',
+      percent: 100,
+      message: mergedSingleFile
+        ? `Combined MP4 ready (${formatBytes(finalSizeBytes)} · ${completedSegments.length} segments merged)`
+        : `${completedSegments.length} MP4 segments ready (${formatBytes(totalEncodedBytes)} total · single-file merge skipped for RAM safety)`,
+      elapsedSeconds: getElapsed(),
+      currentSegment: completedSegments.length,
+      totalSegments: completedSegments.length,
+      segmentPercent: 100,
+    });
+
+    const result: ExportedVideoResult = {
+      blob: finalBlob,
+      url: finalUrl,
+      fileName: mergedSingleFile ? finalFileName : completedSegments[0].fileName,
+      width: plan.width,
+      height: plan.height,
+      fps: plan.fps,
+      duration: plan.duration,
+      sizeBytes: finalSizeBytes,
+      codecValidated: true,
+      renderTimeSeconds: totalSeconds,
+      timing,
+      segments: completedSegments,
+      mergedSingleFile,
+      mergeFallbackReason,
+      peakEstimatedRamBytes: plan.estimatedMemoryBytes,
+      totalSegments: completedSegments.length,
+    };
 
     void saveActiveJob({
       ...jobRecord,
       status: 'completed',
       percent: 100,
-      message: `MP4 ready (${formatBytes(exported.sizeBytes)})`,
+      message: mergedSingleFile
+        ? `Combined MP4 ready (${formatBytes(finalSizeBytes)})`
+        : `${completedSegments.length} MP4 segments ready (${formatBytes(totalEncodedBytes)})`,
       updatedAt: Date.now(),
     });
 
-    return exported;
+    return result;
   } catch (err) {
     const isAbort = err instanceof DOMException && err.name === 'AbortError';
+    const classified = classifyExportError(err);
     void saveActiveJob({
       ...jobRecord,
       status: isAbort ? 'cancelled' : 'failed',
       percent: 0,
-      message: isAbort
-        ? 'Export cancelled by user.'
-        : err instanceof Error
-          ? err.message
-          : 'MP4 export failed.',
+      message: isAbort ? 'Export cancelled by user.' : classified.userMessage,
       updatedAt: Date.now(),
     });
     throw err;
