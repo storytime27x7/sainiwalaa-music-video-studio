@@ -29,9 +29,12 @@ import type { MediaSlot } from '../utils/mediaStorage';
 import { sanitizeText } from '../utils/security';
 import { AudioEditorPanel } from './AudioEditorPanel';
 import { ExportPanel } from './ExportPanel';
+import { HookEnginePanel } from './HookEnginePanel';
+import { LayerEditorPanel } from './LayerEditorPanel';
 import { PreviewStage } from './PreviewStage';
 import { TimelinePanel } from './TimelinePanel';
 import { VideoDesignerPanel, type DesignSection } from './VideoDesignerPanel';
+import { createDefaultHookConfig, inferHookCategoryFromTemplate } from '../utils/hookEngine';
 
 export type StudioStep = 1 | 2 | 3 | 4;
 
@@ -57,6 +60,8 @@ interface StudioWorkflowProps {
   onApplyTemplate: (template: VideoTemplate) => void;
   onExportComplete: (res: ExportedVideoResult) => void;
   onSendToYouTube: (res: ExportedVideoResult) => void;
+  onReplayHook?: () => void;
+  onPlayFullReel?: () => void;
 }
 
 const STEPS: Array<{
@@ -93,12 +98,54 @@ export function StudioWorkflow({
   onApplyTemplate,
   onExportComplete,
   onSendToYouTube,
+  onReplayHook,
+  onPlayFullReel,
 }: StudioWorkflowProps) {
   const [step, setStep] = useState<StudioStep>(1);
   const [designSection, setDesignSection] = useState<DesignSection>('background');
   const [uiMode, setUiMode] = useState<CreatorUiMode>('simple');
+  const [isHookSimPlaying, setIsHookSimPlaying] = useState(false);
 
   const trimStart = project.audioMeta?.trimStart ?? 0;
+
+  const handleReplayHookLocal = () => {
+    if (onReplayHook && hasAudioBuffer) {
+      onReplayHook();
+      return;
+    }
+    onSeekAbsolute(trimStart);
+    if (hasAudioBuffer) {
+      onPreviewTrim();
+      return;
+    }
+    // Visual-only preview loop for 0–10s Hook when no audio file is loaded yet
+    setIsHookSimPlaying(true);
+    const startWall = performance.now();
+    const targetDurMs = (project.hookConfig?.durationSec ?? 10) * 1000;
+    const tick = () => {
+      const elapsed = performance.now() - startWall;
+      if (elapsed >= targetDurMs) {
+        onSeekAbsolute(trimStart + targetDurMs / 1000);
+        setIsHookSimPlaying(false);
+        return;
+      }
+      onSeekAbsolute(trimStart + elapsed / 1000);
+      requestAnimationFrame(tick);
+    };
+    requestAnimationFrame(tick);
+  };
+
+  const handlePlayFullReelLocal = () => {
+    if (onPlayFullReel && hasAudioBuffer) {
+      onPlayFullReel();
+      return;
+    }
+    if (hasAudioBuffer) {
+      onPreviewTrim();
+    } else {
+      handleReplayHookLocal();
+    }
+  };
 
   const handleJumpToEdit = (section: DesignSection) => {
     setDesignSection(section);
@@ -371,6 +418,84 @@ export function StudioWorkflow({
               />
             </div>
           </div>
+
+          {/* Simple Mode: compact 10s Hook quick-toggle */}
+          {uiMode === 'simple' && (
+            <div className="rounded-xl border border-amber-500/25 bg-[#0D1322] p-3.5 flex flex-wrap items-center justify-between gap-3">
+              <div className="text-xs">
+                <p className="font-semibold text-white">10-Second Stop-Scroll Hook Engine</p>
+                <p className="text-[11px] text-slate-400">
+                  {project.hookConfig?.enabled
+                    ? `Active (${project.hookConfig.categoryStyle}) · 0–2s Hook, 2–4s Reveal, 4–7s Intro, 7–10s Smooth Transition`
+                    : 'Optional opening hook for Instagram Reels (switch to Advanced Mode to customize all 20 FX & layers)'}
+                </p>
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() =>
+                    onUpdateProject((p) => {
+                      if (p.hookConfig) {
+                        return { ...p, hookConfig: { ...p.hookConfig, enabled: !p.hookConfig.enabled } };
+                      }
+                      const cat = inferHookCategoryFromTemplate(p.activeTemplateId, p.instagramStyleId);
+                      return { ...p, hookConfig: createDefaultHookConfig(cat, true) };
+                    })
+                  }
+                  className={`rounded-lg border px-3 py-1.5 text-xs font-semibold transition-colors cursor-pointer ${
+                    project.hookConfig?.enabled
+                      ? 'border-amber-500 bg-amber-500/20 text-amber-200'
+                      : 'border-slate-700 bg-slate-900 text-slate-300 hover:border-amber-500/40'
+                  }`}
+                >
+                  {project.hookConfig?.enabled ? 'Hook ON' : 'Enable Hook'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setUiMode('advanced')}
+                  className="rounded-lg bg-amber-400 px-3 py-1.5 text-xs font-semibold text-slate-950 hover:bg-amber-300 cursor-pointer"
+                >
+                  Customize in Advanced
+                </button>
+              </div>
+            </div>
+          )}
+
+          {/* Advanced Mode: Full 10s Hook Engine + 20 2026 Effects + Drag & Drop Layer Editor */}
+          {uiMode === 'advanced' && (
+            <div className="grid grid-cols-1 xl:grid-cols-12 gap-4 items-start pt-1">
+              <div className="xl:col-span-7">
+                <HookEnginePanel
+                  hookConfig={project.hookConfig}
+                  effects={project.effects}
+                  currentTimeSec={timelineTimeSec}
+                  onChangeHook={(next) => onUpdateProject((p) => ({ ...p, hookConfig: next }))}
+                  onChangeEffects={(patch) =>
+                    onUpdateProject((p) => ({ ...p, effects: { ...p.effects, ...patch } }))
+                  }
+                  onReplayHook={handleReplayHookLocal}
+                  onPlayFullReel={handlePlayFullReelLocal}
+                />
+              </div>
+              <div className="xl:col-span-5">
+                <LayerEditorPanel
+                  layers={project.layers}
+                  durationSec={Math.max(15, trimmedDuration)}
+                  currentTimeSec={timelineTimeSec}
+                  hookMarkers={project.hookConfig?.markers ?? [2, 4, 7, 10]}
+                  hookEnabled={Boolean(project.hookConfig?.enabled)}
+                  onChangeLayers={(next) => onUpdateProject((p) => ({ ...p, layers: next }))}
+                  onSeek={(relSec) => onSeekAbsolute(trimStart + relSec)}
+                />
+              </div>
+            </div>
+          )}
+
+          {isHookSimPlaying && (
+            <p className="text-[11px] text-amber-300">
+              Playing 0–{project.hookConfig?.durationSec ?? 10}s Hook preview (visual simulation; add a song in Step 1 for audio sync).
+            </p>
+          )}
 
           <div className="flex flex-wrap items-center justify-between gap-2.5 sm:gap-3 pt-1">
             <button

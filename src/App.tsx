@@ -32,6 +32,7 @@ import type {
   YouTubeAuthState,
 } from './types/studio';
 import { AudioStudioEngine, extractWaveformPeaks } from './utils/audioAnalysis';
+import { createDefaultHookConfig, inferHookCategoryFromTemplate } from './utils/hookEngine';
 import { deleteActiveJob, reconcileInterruptedJobsOnBoot } from './utils/jobStorage';
 import { loadMusicLibrary, saveMusicLibrary } from './utils/libraryStorage';
 import {
@@ -505,16 +506,25 @@ export default function App() {
 
   const handleApplyInstagramTemplate = (template: InstagramReelTemplate) => {
     handleApplyTemplate(template);
+    const inferredCategory = inferHookCategoryFromTemplate(
+      template.id,
+      template.instagramStyleId,
+      template.igCategories.join(' '),
+    );
     const sample = template.sampleHindiText || template.sampleEnglishText;
-    if (sample) {
-      updateActiveProject((p) => ({
+    updateActiveProject((p) => {
+      const nextHook = p.hookConfig
+        ? { ...p.hookConfig, categoryStyle: inferredCategory }
+        : createDefaultHookConfig(inferredCategory, true);
+      return {
         ...p,
+        hookConfig: nextHook,
         textOverlay: {
           ...p.textOverlay,
-          title: p.textOverlay.title === 'Midnight Echoes' ? sample : p.textOverlay.title,
+          title: sample && p.textOverlay.title === 'Midnight Echoes' ? sample : p.textOverlay.title,
         },
-      }));
-    }
+      };
+    });
   };
 
   const handleToggleFavoriteIgTemplate = (templateId: string) => {
@@ -796,6 +806,8 @@ export default function App() {
                 handleExportCompleted(res);
                 navigateToPage('youtube');
               }}
+              onReplayHook={handlePreviewTrim}
+              onPlayFullReel={handlePreviewTrim}
             />
           )}
 

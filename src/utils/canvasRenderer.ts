@@ -18,6 +18,12 @@ import {
   computeCameraShakeOffset,
   renderInstagramStyleArtwork,
 } from './canvasInstagramStyles';
+import { hasAny2026Effect } from './canvasEffects2026';
+import { getLayerTimingState, normalizeLayerOrder } from './easing';
+import {
+  computeHookCameraTransform,
+  renderHookEngineOverlay,
+} from './hookEngine';
 
 export interface RenderLayerCache {
   eqGradKey?: string;
@@ -87,6 +93,8 @@ export function canUseStaticBackgroundCache(project: StudioProject): boolean {
   }
   const fxEnabled = tracks.find((t) => t.id === 'effects')?.enabled ?? true;
   if (project.instagramStyleId) return false;
+  if (project.hookConfig?.enabled) return false;
+  if (fxEnabled && hasAny2026Effect(effects)) return false;
   const hasImageEffects =
     background.mode === 'image' &&
     ((effects.imageMotion && effects.imageMotion !== 'none') ||
@@ -304,8 +312,10 @@ function renderTitleTextBlock(
 
   const fontFace =
     textOverlay.fontFamily === 'Georgia'
-      ? 'Georgia, serif'
-      : `"${textOverlay.fontFamily}", sans-serif`;
+      ? 'Georgia, "Noto Sans Devanagari", serif'
+      : textOverlay.fontFamily === 'Noto Sans Devanagari'
+        ? '"Noto Sans Devanagari", "Plus Jakarta Sans", sans-serif'
+        : `"${textOverlay.fontFamily}", "Noto Sans Devanagari", sans-serif`;
 
   const titlePx = Math.round(58 * scaleRef * textOverlay.size);
   const artistPx = Math.round(28 * scaleRef * textOverlay.size);
@@ -356,16 +366,48 @@ export function renderStudioFrame(
   const shake = isTrackActive(tracks, 'effects', timeSec)
     ? computeCameraShakeOffset(effects, timeSec, scaleRef, analysis)
     : { x: 0, y: 0 };
-  const hasShake = Math.abs(shake.x) > 0.05 || Math.abs(shake.y) > 0.05;
-  if (hasShake) {
+  const hookCam = computeHookCameraTransform(project.hookConfig, timeSec, scaleRef, analysis);
+  const beatZoom =
+    isTrackActive(tracks, 'effects', timeSec) && effects.beatSyncedFlashZoom
+      ? 1 + (effects.soundReactive ? analysis.bass * 0.045 : 0.015) * (effects.fx2026Intensity ?? 0.9)
+      : 1;
+  const totalCamZoom = hookCam.zoom * beatZoom;
+  const hasCameraTransform =
+    Math.abs(shake.x) > 0.05 ||
+    Math.abs(shake.y) > 0.05 ||
+    Math.abs(totalCamZoom - 1) > 0.002 ||
+    Math.abs(hookCam.panX) > 0.05 ||
+    Math.abs(hookCam.panY) > 0.05 ||
+    Math.abs(hookCam.rotate) > 0.0005;
+  if (hasCameraTransform) {
     ctx.save();
-    ctx.translate(shake.x, shake.y);
+    ctx.translate(width / 2 + shake.x + hookCam.panX, height / 2 + shake.y + hookCam.panY);
+    if (Math.abs(hookCam.rotate) > 0.0005) {
+      ctx.rotate(hookCam.rotate);
+    }
+    if (Math.abs(totalCamZoom - 1) > 0.002) {
+      ctx.scale(totalCamZoom, totalCamZoom);
+    }
+    ctx.translate(-width / 2, -height / 2);
   }
 
+  // Helper: map optional StudioLayer config by kind (undefined preserves legacy behavior)
+  const sortedLayers = Array.isArray(project.layers) && project.layers.length > 0
+    ? normalizeLayerOrder(project.layers)
+    : null;
+  const findFirstLayer = (kind: string) =>
+    sortedLayers ? sortedLayers.find((l) => l.kind === kind) : undefined;
+  const bgLayer = findFirstLayer('background');
+  const bgLayerState = getLayerTimingState(bgLayer, timeSec);
+  const mediaLayer = background.mode === 'video' ? findFirstLayer('video') : background.mode === 'image' ? findFirstLayer('image') : undefined;
+  const mediaLayerState = getLayerTimingState(mediaLayer, timeSec);
+  const shouldRenderBg = bgLayer ? bgLayerState.active : true;
+  const shouldRenderMedia = mediaLayer ? mediaLayerState.active : true;
+
   // 1. Background Track
-  if (isTrackActive(tracks, 'background', timeSec)) {
-    const bgAlpha = getTrackFadeAlpha(tracks, 'background', timeSec);
-    if (resources.cachedBgCanvas && bgAlpha >= 0.99) {
+  if (shouldRenderBg && isTrackActive(tracks, 'background', timeSec)) {
+    const bgAlpha = getTrackFadeAlpha(tracks, 'background', timeSec) * bgLayerState.alpha;
+    if (resources.cachedBgCanvas && bgAlpha >= 0.99 && shouldRenderMedia) {
       ctx.drawImage(resources.cachedBgCanvas, 0, 0);
     } else {
       ctx.fillStyle = '#070B14';
@@ -434,12 +476,13 @@ export function renderStudioFrame(
         ctx.fillStyle = grad;
         ctx.fillRect(0, 0, width, height);
       } else if (
+        shouldRenderMedia &&
         background.mode === 'video' &&
         resources.bgVideo &&
         resources.bgVideo.readyState >= 2
       ) {
         ctx.save();
-        ctx.globalAlpha = bgAlpha * motion.alpha;
+        ctx.globalAlpha = bgAlpha * motion.alpha * mediaLayerState.alpha;
         if (combinedFilter !== 'none' && 'filter' in ctx) {
           (ctx as CanvasRenderingContext2D).filter = combinedFilter;
         }
@@ -458,9 +501,9 @@ export function renderStudioFrame(
           panY,
         );
         ctx.restore();
-      } else if (background.mode === 'image' && resources.bgImage && bgDims.ready) {
+      } else if (shouldRenderMedia && background.mode === 'image' && resources.bgImage && bgDims.ready) {
         ctx.save();
-        ctx.globalAlpha = bgAlpha * motion.alpha;
+        ctx.globalAlpha = bgAlpha * motion.alpha * mediaLayerState.alpha;
         if (combinedFilter !== 'none' && 'filter' in ctx) {
           (ctx as CanvasRenderingContext2D).filter = combinedFilter;
         }
@@ -514,10 +557,21 @@ export function renderStudioFrame(
     );
   }
 
-  // 2. Effects Track (Light Rays & Particles behind visualizer)
-  if (isTrackActive(tracks, 'effects', timeSec)) {
-    const fxAlpha = getTrackFadeAlpha(tracks, 'effects', timeSec) * effects.intensity;
+  const isSpecialMode =
+    (project.mode === 'shayari-reel' && Boolean(project.shayariConfig)) ||
+    (project.mode === 'affiliate-reel' && Boolean(project.affiliateConfig));
+
+  const renderEffectsLayer = (layerAlpha = 1, blendMode?: GlobalCompositeOperation) => {
+    if (!isTrackActive(tracks, 'effects', timeSec)) return;
+    const fxAlpha = getTrackFadeAlpha(tracks, 'effects', timeSec) * effects.intensity * layerAlpha;
     ctx.save();
+    if (blendMode && blendMode !== 'source-over') {
+      try {
+        ctx.globalCompositeOperation = blendMode;
+      } catch {
+        ctx.globalCompositeOperation = 'source-over';
+      }
+    }
 
     if (effects.lightRays) {
       const rayCount = 5;
@@ -581,19 +635,23 @@ export function renderStudioFrame(
       timeSec,
       scaleRef,
       fxAlpha,
+      textOverlay.title,
     );
 
     ctx.restore();
-  }
+  };
 
-  const isSpecialMode =
-    (project.mode === 'shayari-reel' && Boolean(project.shayariConfig)) ||
-    (project.mode === 'affiliate-reel' && Boolean(project.affiliateConfig));
-
-  // 3. Visualizer Track
-  if (visualizer.enabled && !isSpecialMode && isTrackActive(tracks, 'visualizer', timeSec)) {
-    const visAlpha = getTrackFadeAlpha(tracks, 'visualizer', timeSec);
+  const renderVisualizerLayer = (layerAlpha = 1, blendMode?: GlobalCompositeOperation) => {
+    if (!visualizer.enabled || isSpecialMode || !isTrackActive(tracks, 'visualizer', timeSec)) return;
+    const visAlpha = getTrackFadeAlpha(tracks, 'visualizer', timeSec) * layerAlpha;
     ctx.save();
+    if (blendMode && blendMode !== 'source-over') {
+      try {
+        ctx.globalCompositeOperation = blendMode;
+      } catch {
+        ctx.globalCompositeOperation = 'source-over';
+      }
+    }
     ctx.globalAlpha = visAlpha;
 
     const useGlow = effects.glow && isTrackActive(tracks, 'effects', timeSec);
@@ -806,9 +864,10 @@ export function renderStudioFrame(
     }
 
     ctx.restore();
-  }
+  };
 
-  // 4. Logo Track (pre-scaled once when layerCache is active)
+  // Logo helper (rendered in default slot above visualizer or after dynamic layers)
+  const renderLogoLayer = () => {
   const logoDims = resources.logoImage ? getImageDimensions(resources.logoImage) : { w: 0, h: 0, ready: false };
   if (
     logo.dataUrl &&
@@ -859,14 +918,23 @@ export function renderStudioFrame(
     ctx.drawImage(drawLogo as CanvasImageSource, lx, ly, targetW, targetH);
     ctx.restore();
   }
+  };
 
-  // 5. Title & Text Overlay Track (cached to offscreen bitmap once intro animation finishes)
-  if (!isSpecialMode && isTrackActive(tracks, 'text', timeSec)) {
+  const renderTextLayer = (layerAlpha = 1, blendMode?: GlobalCompositeOperation) => {
+    if (isSpecialMode || !isTrackActive(tracks, 'text', timeSec)) return;
     const textTrack = tracks.find((t) => t.id === 'text');
     const relTime = Math.max(0, timeSec - (textTrack?.startTime ?? 0));
-    let alpha = getTrackFadeAlpha(tracks, 'text', timeSec);
+    let alpha = getTrackFadeAlpha(tracks, 'text', timeSec) * layerAlpha;
     let offsetY = 0;
     let scaleAnim = 1;
+    if (blendMode && blendMode !== 'source-over') {
+      ctx.save();
+      try {
+        ctx.globalCompositeOperation = blendMode;
+      } catch {
+        ctx.globalCompositeOperation = 'source-over';
+      }
+    }
 
     if (textOverlay.animation === 'fade') {
       alpha *= Math.min(1, relTime / 0.8);
@@ -922,21 +990,34 @@ export function renderStudioFrame(
         ctx.restore();
       }
     }
-  }
+    if (blendMode && blendMode !== 'source-over') {
+      ctx.restore();
+    }
+  };
 
-  // 6. Lyrics / Captions Track (per-cue offscreen bitmap cache)
-  if (!isSpecialMode && isTrackActive(tracks, 'lyrics', timeSec)) {
+  const renderLyricsLayer = (layerAlpha = 1, blendMode?: GlobalCompositeOperation) => {
+    if (isSpecialMode || !isTrackActive(tracks, 'lyrics', timeSec)) return;
     const activeCue = findActiveCaption(captions, timeSec);
     if (activeCue) {
       const cueFadeIn = Math.min(1, (timeSec - activeCue.startTime) / 0.2);
       const cueFadeOut = Math.min(1, (activeCue.endTime - timeSec) / 0.2);
-      const cueAlpha = Math.max(0, Math.min(1, Math.min(cueFadeIn, cueFadeOut))) * getTrackFadeAlpha(tracks, 'lyrics', timeSec);
+      const cueAlpha = Math.max(0, Math.min(1, Math.min(cueFadeIn, cueFadeOut))) * getTrackFadeAlpha(tracks, 'lyrics', timeSec) * layerAlpha;
+      if (blendMode && blendMode !== 'source-over') {
+        ctx.save();
+        try {
+          ctx.globalCompositeOperation = blendMode;
+        } catch {
+          ctx.globalCompositeOperation = 'source-over';
+        }
+      }
 
       const lyricFontSize = Math.round(34 * scaleRef * Math.max(0.85, textOverlay.size * 0.95));
       const fontFace =
         textOverlay.fontFamily === 'Georgia'
-          ? 'Georgia, serif'
-          : `"${textOverlay.fontFamily}", sans-serif`;
+          ? 'Georgia, "Noto Sans Devanagari", serif'
+          : textOverlay.fontFamily === 'Noto Sans Devanagari'
+            ? '"Noto Sans Devanagari", "Plus Jakarta Sans", sans-serif'
+            : `"${textOverlay.fontFamily}", "Noto Sans Devanagari", sans-serif`;
       const lyricY = textOverlay.position === 'bottom' ? height * 0.56 : height * 0.87;
 
       const drawLyricCard = (
@@ -1008,7 +1089,44 @@ export function renderStudioFrame(
         drawLyricCard(ctx, width, lyricY);
         ctx.restore();
       }
+      if (blendMode && blendMode !== 'source-over') {
+        ctx.restore();
+      }
     }
+  };
+
+  // Dispatch foreground layers in user-defined StudioLayer order (or legacy fixed order)
+  if (sortedLayers) {
+    let effectsRenderedOnce = false;
+    let logoRendered = false;
+    for (const layer of sortedLayers) {
+      const timing = getLayerTimingState(layer, timeSec);
+      if (!timing.active || timing.alpha <= 0.005) continue;
+      const mode = layer.blendMode as GlobalCompositeOperation;
+      if (layer.kind === 'effects' || layer.kind === 'lighting' || layer.kind === 'particles') {
+        if (!effectsRenderedOnce) {
+          effectsRenderedOnce = true;
+          renderEffectsLayer(timing.alpha, mode);
+        }
+      } else if (layer.kind === 'visualizer') {
+        renderVisualizerLayer(timing.alpha, mode);
+      } else if (layer.kind === 'text') {
+        if (!logoRendered) {
+          renderLogoLayer();
+          logoRendered = true;
+        }
+        renderTextLayer(timing.alpha, mode);
+      } else if (layer.kind === 'lyrics') {
+        renderLyricsLayer(timing.alpha, mode);
+      }
+    }
+    if (!logoRendered) renderLogoLayer();
+  } else {
+    renderEffectsLayer(1);
+    renderVisualizerLayer(1);
+    renderLogoLayer();
+    renderTextLayer(1);
+    renderLyricsLayer(1);
   }
 
   // 7. Special Reel Modes (Shayari Reel & Affiliate Product Reel)
@@ -1026,10 +1144,13 @@ export function renderStudioFrame(
     );
   }
 
+  // 7b. 10-Second Stop-Scroll Hook Engine Overlay (identical in preview, replay & MP4 export)
+  renderHookEngineOverlay(ctx, width, height, project.hookConfig, timeSec, scaleRef, analysis);
+
   // 8. @username Watermark Overlay
   renderWatermarkOverlay(ctx, width, height, project.watermark, scaleRef);
 
-  if (hasShake) {
+  if (hasCameraTransform) {
     ctx.restore();
   }
 

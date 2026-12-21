@@ -9,6 +9,7 @@ import type {
 } from '../types/studio';
 import type { AudioAnalysisFrame } from './audioAnalysis';
 import { renderInstagramAdvancedFx } from './canvasInstagramStyles';
+import { renderAdvanced2026Effects } from './canvasEffects2026';
 
 function resolveFontStack(family: StudioFontFamily | string): string {
   if (family === 'Georgia') return 'Georgia, "Noto Sans Devanagari", serif';
@@ -161,6 +162,7 @@ export function renderAdvancedLightingAndParticles(
   timeSec: number,
   scaleRef: number,
   fxAlpha: number,
+  headlineText?: string,
 ): void {
   const speed = Math.max(0.3, Math.min(2.5, effects.fxSpeed ?? 1));
   const fxOpacity = Math.max(0.1, Math.min(1, effects.fxOpacity ?? 0.85));
@@ -337,6 +339,9 @@ export function renderAdvancedLightingAndParticles(
 
   // Instagram 2026 advanced FX layers (smoke, sparks, embers, fireflies, streaks, neon edge, rgb split, motion blur, grain)
   renderInstagramAdvancedFx(ctx, width, height, effects, analysis, timeSec, scaleRef, fxAlpha);
+
+  // 20 Advanced 2026 Effects (individually toggleable & intensity-scaled)
+  renderAdvanced2026Effects(ctx, width, height, effects, analysis, timeSec, scaleRef, fxAlpha, headlineText);
 
   // Vignette
   const vignette = Math.max(0, Math.min(0.9, effects.vignette ?? 0));

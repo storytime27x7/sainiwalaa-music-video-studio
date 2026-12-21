@@ -12,6 +12,28 @@ import {
   isSafeMediaUrl,
 } from '../src/utils/security.ts';
 import {
+  EASING_OPTIONS,
+  createDefaultLayers,
+  deleteLayer,
+  duplicateLayer,
+  evaluateEasing,
+  getLayerTimingState,
+  moveLayer,
+  reorderLayers,
+} from '../src/utils/easing.ts';
+import {
+  HOOK_CATEGORY_LIST,
+  computeHookCameraTransform,
+  createDefaultHookConfig,
+  getHookPhaseState,
+  inferHookCategoryFromTemplate,
+  normalizeHookConfig,
+} from '../src/utils/hookEngine.ts';
+import {
+  ADVANCED_2026_EFFECT_LIST,
+  hasAny2026Effect,
+} from '../src/utils/canvasEffects2026.ts';
+import {
   findActiveCaption,
   parseLrcOrTimedLyrics,
   parseSrtContent,
@@ -1587,4 +1609,129 @@ test('Instagram Reels 2026: color grades, hue/temp/shadows/highlights filters, 3
   assert.equal(canUseStaticBackgroundCache({ ...staticProj, instagramStyleId: 'aurora-dreams' }), false);
   assert.equal(canUseStaticBackgroundCache({ ...staticProj, effects: { ...staticProj.effects, cameraShake: true } }), false);
 });
+
+test('easing & layers: all 6 curves, timing fade envelope, reorder/lock/duplicate/delete', () => {
+  assert.equal(EASING_OPTIONS.length, 6);
+  for (const opt of EASING_OPTIONS) {
+    assert.equal(evaluateEasing(opt.id, 0), 0, `${opt.id} at 0 should be 0`);
+    assert.equal(Math.round(evaluateEasing(opt.id, 1) * 100) / 100, 1, `${opt.id} at 1 should be 1`);
+    const mid = evaluateEasing(opt.id, 0.5);
+    assert.ok(Number.isFinite(mid) && mid > 0 && mid <= 1.2, `${opt.id} mid valid`);
+  }
+
+  const layers = createDefaultLayers(30);
+  assert.equal(layers.length, 9);
+  assert.equal(layers[0].kind, 'background');
+  assert.equal(layers[0].locked, true);
+
+  // Cannot reorder or delete locked background layer
+  assert.deepEqual(reorderLayers(layers, 0, 3).map((l) => l.id), layers.map((l) => l.id));
+  assert.equal(deleteLayer(layers, layers[0].id).length, layers.length);
+
+  // Can reorder unlocked visualizer layer above text
+  const visIdx = layers.findIndex((l) => l.kind === 'visualizer');
+  const txtIdx = layers.findIndex((l) => l.kind === 'text');
+  const reordered = reorderLayers(layers, visIdx, txtIdx);
+  assert.equal(reordered[txtIdx].kind, 'visualizer');
+  assert.equal(reordered.every((l, i) => l.order === i), true);
+
+  // Move up/down, duplicate, delete
+  const movedUp = moveLayer(layers, 'layer-effects', 'up');
+  assert.ok(movedUp.findIndex((l) => l.id === 'layer-effects') > layers.findIndex((l) => l.id === 'layer-effects'));
+  const duped = duplicateLayer(layers, 'layer-text');
+  assert.equal(duped.length, layers.length + 1);
+  const removed = deleteLayer(duped, duped.find((l) => l.name.endsWith('Copy'))!.id);
+  assert.equal(removed.length, layers.length);
+
+  // Timing state checks
+  const timedLayer = { ...layers[6], startTime: 2, endTime: 10, animationDuration: 1, easing: 'ease-out' as const };
+  assert.equal(getLayerTimingState(timedLayer, 1.5).active, false);
+  assert.equal(getLayerTimingState(timedLayer, 10.5).active, false);
+  assert.equal(getLayerTimingState(timedLayer, 5).alpha, 1);
+  assert.ok(getLayerTimingState(timedLayer, 2.2).alpha > 0 && getLayerTimingState(timedLayer, 2.2).alpha < 1);
+  assert.equal(getLayerTimingState({ ...timedLayer, visible: false }, 5).active, false);
+});
+
+test('hookEngine: 9 categories, 4 phases (0-2-4-7-10s), zero-jump settle after 10s, all 42 IG templates mapped', () => {
+  assert.equal(HOOK_CATEGORY_LIST.length, 9);
+  const expectedCats = ['bhajan', 'desh-bhakti', 'rajasthani', 'hindi-songs', 'romantic', 'sad', 'attitude', 'shayari', 'product'];
+  for (const cat of expectedCats) {
+    assert.ok(HOOK_CATEGORY_LIST.some((c) => c.id === cat), `missing category ${cat}`);
+  }
+
+  const hook = createDefaultHookConfig('bhajan', true);
+  assert.equal(hook.durationSec, 10);
+  assert.deepEqual(hook.markers, [2, 4, 7, 10]);
+
+  assert.equal(getHookPhaseState(hook, 0.5).phase, 'stop-scroll');
+  assert.equal(getHookPhaseState(hook, 2.5).phase, 'surprise-reveal');
+  assert.equal(getHookPhaseState(hook, 5.2).phase, 'content-intro');
+  assert.equal(getHookPhaseState(hook, 8.5).phase, 'transition');
+  assert.equal(getHookPhaseState(hook, 10.0).phase, 'complete');
+  assert.equal(getHookPhaseState(hook, 12.0).active, false);
+
+  // Camera transform settles to exact identity after 10s (no jump cut)
+  const settled = computeHookCameraTransform(hook, 10.2, 1);
+  assert.equal(settled.zoom, 1);
+  assert.equal(settled.panX, 0);
+  assert.equal(settled.panY, 0);
+  assert.equal(settled.rotate, 0);
+
+  // All 42 IG templates infer a valid HookCategoryStyle
+  assert.equal(INSTAGRAM_2026_TEMPLATES.length, 42);
+  for (const tpl of INSTAGRAM_2026_TEMPLATES) {
+    const inferred = inferHookCategoryFromTemplate(tpl.id, tpl.instagramStyleId, tpl.igCategories.join(' '));
+    assert.ok(expectedCats.includes(inferred), `invalid inferred hook cat for ${tpl.id}`);
+  }
+
+  // Normalization clamps out-of-range values safely
+  const norm = normalizeHookConfig({ enabled: true, durationSec: 12, markers: [9, 2, 15, 25] as [number, number, number, number], fontSize: 99 });
+  assert.ok(norm);
+  assert.equal(norm.fontSize, 1.6);
+  assert.ok(norm.markers[0] < norm.markers[1] && norm.markers[1] < norm.markers[2] && norm.markers[2] < norm.markers[3]);
+});
+
+test('canvasEffects2026 & regression: 20 unique FX, cache invalidation, legacy project migration, 40+42 templates preserved', () => {
+  assert.equal(ADVANCED_2026_EFFECT_LIST.length, 20);
+  const uniqueKeys = new Set(ADVANCED_2026_EFFECT_LIST.map((f) => f.key));
+  assert.equal(uniqueKeys.size, 20);
+
+  const proj = createNewProject('Hook FX Test');
+  proj.background.mode = 'solid';
+  proj.effects = {
+    ...proj.effects,
+    movingBg: false,
+    smoothZoom: false,
+    gradientAnimation: false,
+    cameraShake: false,
+    parallax3d: false,
+  };
+  assert.equal(hasAny2026Effect(proj.effects), false);
+  assert.equal(canUseStaticBackgroundCache(proj), true);
+
+  // Enabling hook or any 2026 FX invalidates static background cache
+  assert.equal(canUseStaticBackgroundCache({ ...proj, hookConfig: createDefaultHookConfig('desh-bhakti', true) }), false);
+  assert.equal(hasAny2026Effect({ ...proj.effects, volumetricGodRays: true }), true);
+  assert.equal(canUseStaticBackgroundCache({ ...proj, effects: { ...proj.effects, neonLightTunnel: true } }), false);
+
+  // Legacy migration leaves hookConfig & layers undefined when absent, normalizes when present
+  const legacy = normalizeProject({ id: 'old-1', name: 'Old Project' });
+  assert.equal(legacy.hookConfig, undefined);
+  assert.equal(legacy.layers, undefined);
+  const modern = normalizeProject({
+    id: 'new-1',
+    name: 'Modern Project',
+    hookConfig: createDefaultHookConfig('rajasthani', true),
+    layers: createDefaultLayers(30),
+  });
+  assert.equal(modern.hookConfig?.categoryStyle, 'rajasthani');
+  assert.equal(modern.layers?.length, 9);
+
+  // Zero collisions across 40 existing + 42 Instagram 2026 templates
+  assert.equal(STUDIO_TEMPLATES.length, 40);
+  assert.equal(INSTAGRAM_2026_TEMPLATES.length, 42);
+  const allIds = new Set([...STUDIO_TEMPLATES.map((t) => t.id), ...INSTAGRAM_2026_TEMPLATES.map((t) => t.id)]);
+  assert.equal(allIds.size, 82);
+});
+
 

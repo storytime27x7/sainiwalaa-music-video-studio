@@ -239,6 +239,79 @@ export type InstagramStyleId =
 
 export type RenderLayerId = 'effects' | 'visualizer' | 'text' | 'lyrics';
 
+export type EasingCurve =
+  | 'linear'
+  | 'ease-in'
+  | 'ease-out'
+  | 'ease-in-out'
+  | 'spring'
+  | 'bounce';
+
+export type BlendModeType =
+  | 'source-over'
+  | 'screen'
+  | 'lighter'
+  | 'overlay'
+  | 'multiply'
+  | 'soft-light';
+
+export type StudioLayerKind =
+  | 'background'
+  | 'image'
+  | 'video'
+  | 'lighting'
+  | 'particles'
+  | 'effects'
+  | 'visualizer'
+  | 'text'
+  | 'lyrics';
+
+export interface StudioLayer {
+  id: string;
+  name: string;
+  kind: StudioLayerKind;
+  visible: boolean;
+  locked: boolean;
+  opacity: number; // 0 - 1
+  blendMode: BlendModeType;
+  startTime: number; // seconds
+  endTime: number; // seconds
+  animationDuration: number; // seconds
+  easing: EasingCurve;
+  order: number;
+  customText?: string;
+}
+
+export type HookCategoryStyle =
+  | 'bhajan'
+  | 'desh-bhakti'
+  | 'rajasthani'
+  | 'hindi-songs'
+  | 'romantic'
+  | 'sad'
+  | 'attitude'
+  | 'shayari'
+  | 'product';
+
+export interface HookEngineConfig {
+  enabled: boolean;
+  durationSec: number; // default 10
+  markers: [number, number, number, number]; // default [2, 4, 7, 10]
+  categoryStyle: HookCategoryStyle;
+  hookHeadline: string;
+  revealSubtitle: string;
+  fontFamily: StudioFontFamily;
+  fontSize: number; // scale 0.7 - 1.6
+  textColor: string;
+  accentColor: string;
+  shadow: boolean;
+  outline: boolean;
+  intensity: number; // 0.2 - 1.5
+  glowIntensity: number; // 0 - 1.5
+  particleIntensity: number; // 0 - 1.5
+  cameraIntensity: number; // 0 - 1.5
+}
+
 export interface AudioMeta {
   fileName: string;
   fileSize: number;
@@ -345,6 +418,28 @@ export interface EffectsConfig {
   temperature?: number; // -100 to 100
   shadows?: number; // -100 to 100
   highlights?: number; // -100 to 100
+  // 20 Advanced 2026 Effects (individually toggleable & adjustable)
+  holographic3dText?: boolean;
+  liquidChrome?: boolean;
+  volumetricGodRays?: boolean;
+  cinematicLightTrails?: boolean;
+  depthParallax3d?: boolean;
+  energyRingExplosion?: boolean;
+  prismRainbowRefraction?: boolean;
+  realisticSmokeEmbers?: boolean;
+  dynamicCameraOrbit?: boolean;
+  beatSyncedFlashZoom?: boolean;
+  particleTypography?: boolean;
+  filmBurnTransition?: boolean;
+  motionTypographyMask?: boolean;
+  multiLayerGlass?: boolean;
+  goldenEnergyBurst?: boolean;
+  rgbSplitReveal?: boolean;
+  neonLightTunnel?: boolean;
+  cinematicMaskReveal?: boolean;
+  lensFlareImpact?: boolean;
+  liquidLightTransition?: boolean;
+  fx2026Intensity?: number; // 0.1 - 1.5
   vignette?: number; // 0 - 0.9
   brightness?: number; // 0.5 - 1.6
   contrast?: number; // 0.6 - 1.6
@@ -526,6 +621,8 @@ export interface StudioProject {
   showSafeZoneGuides?: boolean;
   coverFrameSec?: number;
   layerOrder?: RenderLayerId[];
+  layers?: StudioLayer[];
+  hookConfig?: HookEngineConfig;
   audioMeta: AudioMeta | null;
   logo: LogoConfig;
   watermark?: WatermarkConfig;

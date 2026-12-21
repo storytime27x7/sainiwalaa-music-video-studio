@@ -6,6 +6,8 @@ import type {
   TimelineTrack,
 } from '../types/studio';
 import { isSafeMediaUrl, sanitizeMultilineText, sanitizeText } from './security';
+import { normalizeHookConfig } from './hookEngine';
+import { normalizeLayerOrder } from './easing';
 
 const PROJECTS_KEY = 'sainiwalaa_studio_projects_v1';
 const SETTINGS_KEY = 'sainiwalaa_studio_settings_v1';
@@ -358,6 +360,10 @@ export function normalizeProject(raw: Partial<StudioProject> & { id: string; nam
             : createDefaultAffiliateConfig().ctaKeywords,
         }
       : undefined,
+    layers: Array.isArray(raw.layers) && raw.layers.length > 0
+      ? normalizeLayerOrder(raw.layers)
+      : undefined,
+    hookConfig: raw.hookConfig ? normalizeHookConfig(raw.hookConfig) : undefined,
     exportSettings: raw.exportSettings
       ? { ...base.exportSettings!, ...raw.exportSettings }
       : base.exportSettings,
