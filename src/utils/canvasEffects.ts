@@ -398,13 +398,10 @@ export function renderWatermarkOverlay(
     y = (height - boxH) / 2;
   }
 
-  ctx.globalAlpha = Math.max(0.1, Math.min(1, watermark.opacity ?? 0.85));
-  ctx.fillStyle = 'rgba(7, 11, 20, 0.52)';
-  ctx.beginPath();
-  drawRoundedRectPath(ctx, x, y, boxW, boxH, boxH / 2);
-  ctx.fill();
-
-  ctx.fillStyle = '#FEF3C7';
+  ctx.globalAlpha = Math.max(0.15, Math.min(1, watermark.opacity ?? 0.78));
+  ctx.fillStyle = 'rgba(255, 251, 235, 0.9)';
+  ctx.shadowColor = 'rgba(0, 0, 0, 0.65)';
+  ctx.shadowBlur = 10 * scaleRef;
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   ctx.fillText(label, x + boxW / 2, y + boxH / 2);

@@ -24,7 +24,7 @@ import {
   type RenderLayerCache,
   type RenderResources,
 } from './canvasRenderer';
-import { ensureStudioFontsLoaded } from './fonts';
+import { ALL_STUDIO_FONT_FAMILIES, ensureStudioFontsLoaded } from './fonts';
 import { saveActiveJob } from './jobStorage';
 import { loadCategorizedMedia } from './mediaStorage';
 import { formatBytes, sanitizeText } from './security';
@@ -1481,8 +1481,8 @@ export async function exportProjectToMp4(options: ExportOptions): Promise<Export
   void saveActiveJob(jobRecord);
 
   const fontFamilies = [
+    ...ALL_STUDIO_FONT_FAMILIES,
     project.textOverlay.fontFamily,
-    'Noto Sans Devanagari',
     ...(project.shayariConfig?.slides.map((s) => s.fontFamily) ?? []),
     ...(project.slideShowConfig?.slides.flatMap((s) => s.textLayers.map((t) => t.fontFamily)) ?? []),
     ...(project.hookConfig?.fontFamily ? [project.hookConfig.fontFamily] : []),

@@ -515,8 +515,30 @@ export function AffiliateReelCreatorPage({
                 />
               </div>
 
-              {/* Background Color Fallback (transparent about no BG removal API) */}
+              {/* Background Color Fallback & Simple Lighting Intensity */}
               <div className="p-4 rounded-xl bg-[#0D1322] border border-white/[0.08] space-y-2.5 text-xs">
+                <label className="block space-y-1 pb-2 border-b border-white/[0.06]">
+                  <div className="flex items-center justify-between">
+                    <span className="font-semibold text-white">Cinematic Lighting</span>
+                    <span className="text-[11px] text-amber-300 font-mono">
+                      {Math.round((effects.intensity ?? 0.85) * 100)}%
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min={0.2}
+                    max={1.5}
+                    step={0.05}
+                    value={effects.intensity ?? 0.85}
+                    onChange={(e) =>
+                      updateConfig((prev) => ({
+                        ...prev,
+                        effects: { ...effects, intensity: Number(e.target.value) },
+                      }))
+                    }
+                    className="w-full accent-amber-400"
+                  />
+                </label>
                 <div className="flex items-center justify-between">
                   <span className="font-semibold text-white">Backdrop Style</span>
                   <select

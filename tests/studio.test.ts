@@ -47,6 +47,11 @@ import {
   resolveActiveAffiliatePhoto,
   resolveActiveAffiliateScene,
 } from '../src/utils/affiliateRenderer.ts';
+import {
+  DESIGN_LANGUAGE_PRESETS,
+  resolveTemplateDesignLanguage,
+} from '../src/utils/cinematicEngine.ts';
+import { ALL_STUDIO_FONT_FAMILIES } from '../src/utils/fonts.ts';
 import { HOT_TEMPLATE_CATEGORIES, MAX_SLIDE_ITEMS } from '../src/types/studio.ts';
 import {
   SLIDE_TRANSITION_OPTIONS,
@@ -1958,3 +1963,55 @@ test('affiliateTemplates: 15 unique business templates, 11 icon niches, 7 CTA pr
   assert.equal(normalized.affiliateConfig?.scenes?.length, 5);
   assert.ok((normalized.affiliateConfig?.features?.length ?? 0) > 0);
 });
+
+test('cinematicEngine: tailored design languages across all 136 templates, Devanagari safety, and overlapping product transitions', () => {
+  assert.ok(ALL_STUDIO_FONT_FAMILIES.includes('Playfair Display'));
+  assert.ok(ALL_STUDIO_FONT_FAMILIES.includes('Cormorant Garamond'));
+  assert.ok(ALL_STUDIO_FONT_FAMILIES.includes('Montserrat'));
+  assert.ok(ALL_STUDIO_FONT_FAMILIES.includes('Rozha One'));
+  assert.ok(ALL_STUDIO_FONT_FAMILIES.includes('Noto Sans Devanagari'));
+
+  // Verify every major requested category resolves to a distinct visual design language
+  assert.equal(resolveTemplateDesignLanguage('aff-luxury-showcase', 'Jewellery').mood, 'luxury');
+  assert.equal(resolveTemplateDesignLanguage('aff-electronics-hud', 'Electronics').mood, 'electronics');
+  assert.equal(resolveTemplateDesignLanguage('aff-fashion-editorial', 'Fashion').mood, 'fashion');
+  assert.equal(resolveTemplateDesignLanguage('aff-beauty-skincare', 'Beauty').mood, 'beauty');
+  assert.equal(resolveTemplateDesignLanguage('aff-food-snacks', 'Food').mood, 'food');
+  assert.equal(resolveTemplateDesignLanguage('bhajan-temple-glow', 'Bhajan').mood, 'devotional');
+  assert.equal(resolveTemplateDesignLanguage('rajasthani-royal-gold', 'Rajasthani Folk').mood, 'rajasthani');
+  assert.equal(resolveTemplateDesignLanguage('aff-minimal-clean', 'General Shopping').isLight, true);
+
+  // Check every preset keeps vignette/grain/flare safely bounded (no blowout or pitch black)
+  for (const preset of Object.values(DESIGN_LANGUAGE_PRESETS)) {
+    assert.ok(preset.vignetteStrength >= 0 && preset.vignetteStrength <= 0.65);
+    assert.ok(preset.grainStrength >= 0 && preset.grainStrength <= 0.08);
+    assert.ok(preset.lensFlareAlpha >= 0 && preset.lensFlareAlpha <= 0.55);
+    assert.ok(preset.lineHeight >= 1.15 && preset.lineHeight <= 1.5);
+  }
+
+  // Verify EVERY one of the 136 templates resolves cleanly
+  const allTemplates = [
+    ...STUDIO_TEMPLATES,
+    ...INSTAGRAM_2026_TEMPLATES,
+    ...HOT_SLIDE_TEMPLATES,
+    ...AFFILIATE_BUSINESS_TEMPLATES,
+  ];
+  assert.equal(allTemplates.length, 136);
+  for (const tpl of allTemplates) {
+    const lang = resolveTemplateDesignLanguage(tpl.id, (tpl as { category?: string }).category);
+    assert.ok(lang.titleFont.length > 0);
+    assert.ok(lang.bodyFont.length > 0);
+  }
+
+  // Verify affiliate photo switcher produces genuine overlapping transition window (no hard cut)
+  const twoPhotos = [
+    { id: 'p1', fileName: '1.png', mediaKey: null, previewUrl: null, duration: 3, motion: 'zoom-in' as const },
+    { id: 'p2', fileName: '2.png', mediaKey: null, previewUrl: null, duration: 3, motion: 'float' as const },
+  ];
+  const midTrans = resolveActiveAffiliatePhoto(twoPhotos, 3.2);
+  assert.equal(midTrans.activeIdx, 1);
+  assert.equal(midTrans.prevIdx, 0);
+  assert.equal(midTrans.isTransitioning, true);
+  assert.ok(midTrans.transitionProgress > 0 && midTrans.transitionProgress < 1);
+});
+

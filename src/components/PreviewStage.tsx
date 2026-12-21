@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   CheckCircle2,
   Monitor,
@@ -12,7 +12,7 @@ import {
 import { FORMAT_SPECS, type AspectFormat, type StudioProject } from '../types/studio';
 import type { AudioStudioEngine } from '../utils/audioAnalysis';
 import { renderStudioFrame, type RenderResources } from '../utils/canvasRenderer';
-import { ensureStudioFontsLoaded } from '../utils/fonts';
+import { ALL_STUDIO_FONT_FAMILIES, ensureStudioFontsLoaded } from '../utils/fonts';
 import { loadCategorizedMedia } from '../utils/mediaStorage';
 import { findActiveCaption, formatTime } from '../utils/srt';
 import type { DesignSection } from './VideoDesignerPanel';
@@ -50,6 +50,7 @@ export function PreviewStage({
   const bgVideoRef = useRef<HTMLVideoElement | null>(null);
   const productImgsRef = useRef<Array<HTMLImageElement | null>>([]);
   const slideMediaRef = useRef<Array<HTMLImageElement | HTMLVideoElement | null>>([]);
+  const [fontTick, setFontTick] = useState(0);
 
   // Sync background image resource
   useEffect(() => {
@@ -245,15 +246,22 @@ export function PreviewStage({
     };
   }, [project.slideShowConfig?.enabled, project.slideShowConfig?.slides]);
 
-  // Ensure Hindi/Devanagari and custom studio fonts load before preview draw
+  // Ensure ALL display, serif, Devanagari & template fonts load and redraw preview immediately
   useEffect(() => {
+    let active = true;
     const fams = [
+      ...ALL_STUDIO_FONT_FAMILIES,
       project.textOverlay.fontFamily,
-      'Noto Sans Devanagari',
       ...(project.shayariConfig?.slides.map((s) => s.fontFamily) ?? []),
+      ...(project.slideShowConfig?.slides.flatMap((s) => s.textLayers.map((t) => t.fontFamily)) ?? []),
     ];
-    void ensureStudioFontsLoaded(fams);
-  }, [project.textOverlay.fontFamily, project.shayariConfig?.slides]);
+    void ensureStudioFontsLoaded(fams).then(() => {
+      if (active) setFontTick((t) => t + 1);
+    });
+    return () => {
+      active = false;
+    };
+  }, [project.textOverlay.fontFamily, project.shayariConfig?.slides, project.slideShowConfig?.slides]);
 
   // Real-time preview render loop
   useEffect(() => {
@@ -312,7 +320,7 @@ export function PreviewStage({
     return () => {
       if (rafId) cancelAnimationFrame(rafId);
     };
-  }, [project, audioEngine, timelineTimeSec, isPlaying]);
+  }, [project, audioEngine, timelineTimeSec, isPlaying, fontTick]);
 
   const spec = FORMAT_SPECS[project.format];
   const totalDur = project.audioMeta

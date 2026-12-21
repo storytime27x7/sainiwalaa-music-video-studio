@@ -28,6 +28,13 @@ import {
   renderOriginalSlideLayout,
   type SlideMediaElement,
 } from './slideRenderer';
+import {
+  drawTrackedText,
+  fitFontSizeToWidth,
+  renderCinematicFinishPass,
+  renderSoftboxAndAtmosphere,
+  resolveTemplateDesignLanguage,
+} from './cinematicEngine';
 
 export interface RenderLayerCache {
   eqGradKey?: string;
@@ -313,46 +320,76 @@ function renderTitleTextBlock(
   project: StudioProject,
 ): void {
   const { textOverlay } = project;
+  const designLang = resolveTemplateDesignLanguage(
+    project.activeTemplateId,
+    project.instagramStyleId || project.mode,
+  );
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
 
   const fontFace =
     textOverlay.fontFamily === 'Georgia'
-      ? 'Georgia, "Noto Sans Devanagari", serif'
+      ? designLang.titleFont
       : textOverlay.fontFamily === 'Noto Sans Devanagari'
         ? '"Noto Sans Devanagari", "Plus Jakarta Sans", sans-serif'
         : `"${textOverlay.fontFamily}", "Noto Sans Devanagari", sans-serif`;
 
-  const titlePx = Math.round(58 * scaleRef * textOverlay.size);
-  const artistPx = Math.round(28 * scaleRef * textOverlay.size);
-  const subPx = Math.round(20 * scaleRef * textOverlay.size);
+  const desiredTitlePx = Math.round(58 * scaleRef * textOverlay.size);
+  const maxTextW = width * 0.86;
+  const titlePx = textOverlay.title
+    ? fitFontSizeToWidth(ctx, textOverlay.title, 700, fontFace, desiredTitlePx, 24 * scaleRef, maxTextW)
+    : desiredTitlePx;
+  const artistPx = Math.round(26 * scaleRef * textOverlay.size);
+  const subPx = Math.round(18 * scaleRef * textOverlay.size);
 
   ctx.shadowColor = 'rgba(0, 0, 0, 0.72)';
   ctx.shadowBlur = 18 * scaleRef;
 
   if (textOverlay.subtitle) {
-    ctx.font = `600 ${subPx}px ${fontFace}`;
+    ctx.font = `600 ${subPx}px ${designLang.kickerFont}`;
     ctx.fillStyle = textOverlay.accentColor;
-    ctx.fillText(textOverlay.subtitle, width / 2, baseY - titlePx * 0.95);
+    drawTrackedText(
+      ctx,
+      textOverlay.subtitle.toUpperCase(),
+      width / 2,
+      baseY - titlePx * 0.96,
+      designLang.kickerTracking * 0.65 * scaleRef,
+      maxTextW,
+    );
   }
 
   if (textOverlay.title) {
     ctx.font = `700 ${titlePx}px ${fontFace}`;
     ctx.fillStyle = textOverlay.color;
-    ctx.fillText(textOverlay.title, width / 2, baseY);
+    drawTrackedText(
+      ctx,
+      textOverlay.title,
+      width / 2,
+      baseY,
+      designLang.titleTracking * 0.45 * scaleRef,
+      maxTextW,
+    );
+    // Subtle editorial accent divider under hero title
+    ctx.shadowBlur = 0;
+    const ruleW = Math.min(maxTextW * 0.28, 120 * scaleRef);
+    ctx.fillStyle = textOverlay.accentColor;
+    ctx.globalAlpha = Math.min(1, ctx.globalAlpha * 0.78);
+    ctx.fillRect(width / 2 - ruleW / 2, baseY + titlePx * 0.56, ruleW, Math.max(1.5, 2.2 * scaleRef));
+    ctx.globalAlpha = 1;
+    ctx.shadowBlur = 16 * scaleRef;
   }
 
   const metaParts = [textOverlay.artist, textOverlay.album].filter(Boolean);
   if (metaParts.length > 0) {
     ctx.font = `500 ${artistPx}px ${fontFace}`;
-    ctx.fillStyle = 'rgba(241, 245, 249, 0.88)';
-    ctx.fillText(metaParts.join('  ·  '), width / 2, baseY + titlePx * 0.78);
+    ctx.fillStyle = 'rgba(241, 245, 249, 0.9)';
+    ctx.fillText(metaParts.join('  ·  '), width / 2, baseY + titlePx * 0.92, maxTextW);
   }
 
   if (textOverlay.customText) {
-    ctx.font = `400 ${Math.round(subPx * 0.95)}px ${fontFace}`;
-    ctx.fillStyle = 'rgba(226, 232, 240, 0.82)';
-    ctx.fillText(textOverlay.customText, width / 2, baseY + titlePx * 1.35);
+    ctx.font = `400 ${Math.round(subPx * 0.98)}px ${fontFace}`;
+    ctx.fillStyle = 'rgba(226, 232, 240, 0.84)';
+    ctx.fillText(textOverlay.customText, width / 2, baseY + titlePx * 1.46, maxTextW);
   }
 }
 
@@ -661,9 +698,10 @@ export function renderStudioFrame(
     ctx.globalAlpha = visAlpha;
 
     const useGlow = effects.glow && isTrackActive(tracks, 'effects', timeSec);
-    if (useGlow && !resources.preferFastShadows) {
+    // Single-source-of-truth glow (identical pixels in preview AND export)
+    if (useGlow && visualizer.type !== 'equalizer') {
       ctx.shadowColor = visualizer.primaryColor;
-      ctx.shadowBlur = (16 + analysis.bass * 24) * scaleRef * effects.intensity;
+      ctx.shadowBlur = (14 + analysis.bass * 18) * scaleRef * effects.intensity;
     }
 
     const centerY = (visualizer.positionY / 100) * height;
@@ -692,10 +730,10 @@ export function renderStudioFrame(
         }
       }
 
-      if (useGlow && resources.preferFastShadows) {
-        // Lightweight outer glow pass (avoids expensive per-bar Skia CPU shadowBlur on 56 rects)
+      if (useGlow) {
+        // Unified outer glow pass — identical in live preview and MP4 export & fast on CPU
         ctx.save();
-        ctx.globalAlpha = visAlpha * (0.16 + analysis.bass * 0.14) * Math.min(1, effects.intensity);
+        ctx.globalAlpha = visAlpha * (0.2 + analysis.bass * 0.16) * Math.min(1, effects.intensity);
         ctx.fillStyle = visualizer.primaryColor;
         const pad = 4 * scaleRef;
         for (let i = 0; i < bars; i++) {
@@ -704,7 +742,10 @@ export function renderStudioFrame(
           const barH = Math.max(6 * scaleRef, val * maxH);
           const x = startX + i * slotW + (slotW - barW) / 2;
           const y = centerY - barH;
-          ctx.fillRect(x - pad, y - pad, barW + pad * 2, barH + pad * 1.5);
+          const radius = Math.min((barW + pad * 2) / 2, 6 * scaleRef);
+          ctx.beginPath();
+          drawRoundedRect(ctx, x - pad, y - pad, barW + pad * 2, barH + pad * 1.5, [radius, radius, 2, 2]);
+          ctx.fill();
         }
         ctx.restore();
       }
@@ -919,9 +960,31 @@ export function renderStudioFrame(
       }
     }
 
+    const logoReveal = Math.min(1, Math.max(0, timeSec / 0.65));
+    const easeLogo = 1 - Math.pow(1 - logoReveal, 3);
+    const logoScale = 0.9 + easeLogo * 0.1;
+
     ctx.save();
-    ctx.globalAlpha = Math.max(0, Math.min(1, logoAlpha));
-    ctx.drawImage(drawLogo as CanvasImageSource, lx, ly, targetW, targetH);
+    ctx.globalAlpha = Math.max(0, Math.min(1, logoAlpha * easeLogo));
+    ctx.translate(lx + targetW / 2, ly + targetH / 2);
+    ctx.scale(logoScale, logoScale);
+    ctx.shadowColor = 'rgba(0,0,0,0.45)';
+    ctx.shadowBlur = 12 * scaleRef;
+    ctx.drawImage(drawLogo as CanvasImageSource, -targetW / 2, -targetH / 2, targetW, targetH);
+
+    // Subtle periodic light sweep across logo without altering transparency bounds
+    const sweepCycle = (timeSec % 6.5) / 1.1;
+    if (sweepCycle <= 1) {
+      ctx.shadowBlur = 0;
+      const sx = -targetW / 2 + targetW * (sweepCycle * 1.4 - 0.2);
+      const sg = ctx.createLinearGradient(sx - 20 * scaleRef, -targetH / 2, sx + 20 * scaleRef, targetH / 2);
+      sg.addColorStop(0, 'rgba(255,255,255,0)');
+      sg.addColorStop(0.5, 'rgba(255,255,255,0.22)');
+      sg.addColorStop(1, 'rgba(255,255,255,0)');
+      ctx.globalCompositeOperation = 'source-atop';
+      ctx.fillStyle = sg;
+      ctx.fillRect(-targetW / 2, -targetH / 2, targetW, targetH);
+    }
     ctx.restore();
   }
   };
@@ -1162,7 +1225,19 @@ export function renderStudioFrame(
     );
   }
 
-  // 7b. 10-Second Stop-Scroll Hook Engine Overlay (identical in preview, replay & MP4 export)
+  // 7b. Subtle template-specific cinematic atmosphere & finish for non-affiliate modes
+  // (affiliate-reel runs its own tailored 3-plane cinematicEngine pipeline)
+  if (!(project.mode === 'affiliate-reel' && project.affiliateConfig?.templateId)) {
+    const lang = resolveTemplateDesignLanguage(
+      project.activeTemplateId,
+      project.instagramStyleId || project.mode,
+    );
+    const cinIntensity = Math.min(1.2, Math.max(0.2, effects.intensity ?? 0.85)) * 0.55;
+    renderSoftboxAndAtmosphere(ctx, width, height, lang, timeSec, scaleRef, cinIntensity, analysis.bass);
+    renderCinematicFinishPass(ctx, width, height, lang, timeSec, scaleRef, cinIntensity);
+  }
+
+  // 7c. 10-Second Stop-Scroll Hook Engine Overlay (identical in preview, replay & MP4 export)
   renderHookEngineOverlay(ctx, width, height, project.hookConfig, timeSec, scaleRef, analysis);
 
   // 8. @username Watermark Overlay
