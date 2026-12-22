@@ -33,6 +33,10 @@ import { saveActiveJob } from './jobStorage';
 import { loadCategorizedMedia } from './mediaStorage';
 import { formatBytes, sanitizeText } from './security';
 import { buildDesktopMergeHelpers } from './segmentStorage';
+import {
+  ensureShortFormHookConfig,
+  resolveShortFormDuration,
+} from './shortFormDuration';
 
 export const MIN_DEFAULT_SEGMENT_SEC = 300; // 5 minutes
 export const MAX_DEFAULT_SEGMENT_SEC = 480; // 8 minutes
@@ -1145,6 +1149,8 @@ async function exportWithWebCodecs(params: {
   onProgress: (progress: ExportProgress) => void;
   segmentSpec?: ExportSegmentSpec;
   fileNameOverride?: string;
+  audioFadeOutSec?: number;
+  padShortAudio?: boolean;
 }): Promise<ExportedVideoResult> {
   const {
     project,
@@ -1163,6 +1169,8 @@ async function exportWithWebCodecs(params: {
     onProgress,
     segmentSpec,
     fileNameOverride,
+    audioFadeOutSec = 0,
+    padShortAudio = false,
   } = params;
 
   const segIndex = segmentSpec?.index ?? 0;
@@ -1170,7 +1178,7 @@ async function exportWithWebCodecs(params: {
   const segFrameCount = segmentSpec?.frameCount ?? plan.totalFrames;
   const timelineOffsetSec = segmentSpec?.startSec ?? 0;
   const segTrimStart = segmentSpec ? trimStart + segmentSpec.startSec : trimStart;
-  const segTrimEnd = segmentSpec ? trimStart + segmentSpec.endSec : trimEnd;
+  const segTrimEnd = segmentSpec ? Math.min(trimEnd, trimStart + segmentSpec.endSec) : trimEnd;
   const segDuration = segmentSpec?.durationSec ?? plan.duration;
   const segLabel = segTotal > 1 ? `Segment ${segIndex + 1}/${segTotal}: ` : '';
 
@@ -1228,6 +1236,14 @@ async function exportWithWebCodecs(params: {
       segTrimEnd,
       effectiveVolume,
       targetAudioRate,
+      padShortAudio || audioFadeOutSec > 0
+        ? {
+            fadeOutSec: audioFadeOutSec,
+            padToDurationSec: padShortAudio ? segDuration : undefined,
+            segmentStartSec: timelineOffsetSec,
+            totalDurationSec: plan.duration,
+          }
+        : undefined,
     );
 
     audioEncoder = new AudioEncoder({
@@ -1544,6 +1560,8 @@ async function exportWithFfmpegWasm(params: {
   onProgress: (progress: ExportProgress) => void;
   segmentSpec?: ExportSegmentSpec;
   fileNameOverride?: string;
+  audioFadeOutSec?: number;
+  padShortAudio?: boolean;
 }): Promise<ExportedVideoResult> {
   const {
     project,
@@ -1561,6 +1579,8 @@ async function exportWithFfmpegWasm(params: {
     onProgress,
     segmentSpec,
     fileNameOverride,
+    audioFadeOutSec = 0,
+    padShortAudio = false,
   } = params;
 
   const segIndex = segmentSpec?.index ?? 0;
@@ -1568,7 +1588,7 @@ async function exportWithFfmpegWasm(params: {
   const segFrameCount = segmentSpec?.frameCount ?? plan.totalFrames;
   const timelineOffsetSec = segmentSpec?.startSec ?? 0;
   const segTrimStart = segmentSpec ? trimStart + segmentSpec.startSec : trimStart;
-  const segTrimEnd = segmentSpec ? trimStart + segmentSpec.endSec : trimEnd;
+  const segTrimEnd = segmentSpec ? Math.min(trimEnd, trimStart + segmentSpec.endSec) : trimEnd;
   const segDuration = segmentSpec?.durationSec ?? plan.duration;
   const segLabel = segTotal > 1 ? `Segment ${segIndex + 1}/${segTotal}: ` : '';
 
@@ -1592,7 +1612,20 @@ async function exportWithFfmpegWasm(params: {
   });
   checkAbort();
 
-  const wavBytes = encodeAudioBufferToWav(audioBuffer, segTrimStart, segTrimEnd, effectiveVolume);
+  const wavBytes = encodeAudioBufferToWav(
+    audioBuffer,
+    segTrimStart,
+    segTrimEnd,
+    effectiveVolume,
+    padShortAudio || audioFadeOutSec > 0
+      ? {
+          fadeOutSec: audioFadeOutSec,
+          padToDurationSec: padShortAudio ? segDuration : undefined,
+          segmentStartSec: timelineOffsetSec,
+          totalDurationSec: plan.duration,
+        }
+      : undefined,
+  );
   const audioProcessingMs = Math.round(performance.now() - audioStartMs);
 
   // Stage 2: Load FFmpeg & prepare visuals
@@ -1793,6 +1826,8 @@ async function exportWithFfmpegWasm(params: {
       'aac',
       '-b:a',
       `${plan.audioKbps}k`,
+      '-t',
+      segDuration.toFixed(3),
       '-shortest',
       '-movflags',
       '+faststart',
@@ -2109,16 +2144,26 @@ export async function exportProjectToMp4(options: ExportOptions): Promise<Export
     throw new Error('Invalid or corrupted audio buffer. Please reload a valid MP3 or WAV file before exporting.');
   }
 
-  const trimStart = Math.max(0, project.audioMeta?.trimStart ?? 0);
-  const trimEnd = Math.min(audioBuffer.duration, project.audioMeta?.trimEnd ?? audioBuffer.duration);
+  const resolvedDuration = resolveShortFormDuration(project, audioBuffer.duration, format);
+  const trimStart = resolvedDuration.audioTrimStart;
+  const trimEnd = resolvedDuration.audioTrimEnd;
   const volume = project.audioMeta?.volume ?? 0.9;
-  const duration = Math.max(0.5, trimEnd - trimStart);
+  const duration = Math.max(0.5, resolvedDuration.effectiveDurationSec);
   if (!Number.isFinite(duration) || trimEnd <= trimStart) {
     throw new Error('Invalid audio trim range. Reset trim start/end and try exporting again.');
   }
 
-  // No artificial 10-minute restriction: long videos (10, 15, 20, 30, 45, 53:45, 60+ min)
-  // render via memory-safe frame-aligned 5-8 min segments (strictly under 10 min each).
+  // Ensure every short-form Reel / Short MP4 bakes in its visible 2–3s Hook Intro
+  // while leaving long-form YouTube videos, jukeboxes & bundles untouched.
+  const exportProject: StudioProject = resolvedDuration.isShortForm
+    ? {
+        ...project,
+        hookConfig: ensureShortFormHookConfig(project, duration),
+      }
+    : project;
+
+  // Long-form videos retain unrestricted segmented rendering (10–60+ min).
+  // Short-form Reels & YouTube Shorts strictly sync to the selected preset (15–100s max).
   const effectiveResOrFlag: boolean | ExportResolution =
     resolution ?? (lowMemoryMode ? true : '1080p');
   const plan = buildExportPlan(format, fps, duration, effectiveResOrFlag, quality, {
@@ -2212,7 +2257,7 @@ export async function exportProjectToMp4(options: ExportOptions): Promise<Export
       if (webCodecsProbe.supported) {
         try {
           return await exportWithWebCodecs({
-            project,
+            project: exportProject,
             audioBuffer,
             plan,
             codecConfig: webCodecsProbe,
@@ -2228,6 +2273,8 @@ export async function exportProjectToMp4(options: ExportOptions): Promise<Export
             onProgress: segmentOnProgress,
             segmentSpec,
             fileNameOverride,
+            audioFadeOutSec: resolvedDuration.audioFadeOutSec,
+            padShortAudio: resolvedDuration.isShortForm,
           });
         } catch (err) {
           if (err instanceof DOMException && err.name === 'AbortError') {
@@ -2245,7 +2292,7 @@ export async function exportProjectToMp4(options: ExportOptions): Promise<Export
       }
 
       return await exportWithFfmpegWasm({
-        project,
+        project: exportProject,
         audioBuffer,
         plan,
         trimStart,
@@ -2260,6 +2307,8 @@ export async function exportProjectToMp4(options: ExportOptions): Promise<Export
         onProgress: segmentOnProgress,
         segmentSpec,
         fileNameOverride,
+        audioFadeOutSec: resolvedDuration.audioFadeOutSec,
+        padShortAudio: resolvedDuration.isShortForm,
       });
     };
 

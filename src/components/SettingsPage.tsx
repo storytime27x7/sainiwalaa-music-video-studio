@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { AlertTriangle, Check, Shield, Trash2 } from 'lucide-react';
 import { FORMAT_SPECS, type AspectFormat, type StudioSettings } from '../types/studio';
 import { AUTHORIZED_PRODUCTION_ORIGIN, validateGoogleClientId } from '../utils/youtubeUploader';
+import { isValidAiBackendUrl } from '../utils/aiMusicAssistant';
 
 interface SettingsPageProps {
   settings: StudioSettings;
@@ -17,10 +18,12 @@ export function SettingsPage({
   const [draft, setDraft] = useState<StudioSettings>(settings);
   const [savedNotice, setSavedNotice] = useState(false);
   const [clientIdError, setClientIdError] = useState<string | null>(null);
+  const [aiUrlError, setAiUrlError] = useState<string | null>(null);
 
   const handleSave = (e: React.FormEvent) => {
     e.preventDefault();
     setClientIdError(null);
+    setAiUrlError(null);
     const trimmedId = draft.googleClientId.trim();
     if (trimmedId) {
       const check = validateGoogleClientId(trimmedId);
@@ -30,9 +33,16 @@ export function SettingsPage({
       }
     }
 
+    const trimmedAiUrl = (draft.aiBackendUrl ?? '').trim();
+    if (trimmedAiUrl && !isValidAiBackendUrl(trimmedAiUrl)) {
+      setAiUrlError('AI backend URL must use https:// (or http://localhost for local testing).');
+      return;
+    }
+
     onSaveSettings({
       ...draft,
       googleClientId: trimmedId,
+      aiBackendUrl: trimmedAiUrl,
     });
     setSavedNotice(true);
     setTimeout(() => setSavedNotice(false), 2500);
@@ -152,6 +162,51 @@ export function SettingsPage({
               Matches Google Cloud project <code className="font-mono text-slate-300">sainiwalaa-music-video-studio</code> (<code className="font-mono text-slate-300">624065254021</code>) with Authorized Origin{' '}
               <code className="font-mono text-amber-300 break-all">{AUTHORIZED_PRODUCTION_ORIGIN}</code>. Only the public Web Client ID is used; never enter or store an OAuth Client Secret.
             </span>
+          </p>
+        </div>
+
+        <div className="pt-3 border-t border-white/[0.08] space-y-3 text-xs">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <label className="sm:col-span-2 space-y-1.5">
+              <span className="text-slate-300 font-medium block">
+                AI Music Assistant Backend URL (Optional, Server-Side OpenAI Proxy)
+              </span>
+              <input
+                type="url"
+                value={draft.aiBackendUrl ?? ''}
+                onChange={(e) => {
+                  setAiUrlError(null);
+                  setDraft((s) => ({ ...s, aiBackendUrl: e.target.value }));
+                }}
+                placeholder="https://your-backend.example.com/api/music-assistant"
+                className="w-full px-3 py-2.5 rounded-lg bg-[#080C17] border border-white/[0.1] font-mono text-xs text-slate-100 focus:border-amber-400 focus:outline-none"
+              />
+            </label>
+            <label className="space-y-1.5">
+              <span className="text-slate-300 font-medium block">Daily AI Request Limit</span>
+              <input
+                type="number"
+                min={1}
+                max={200}
+                value={draft.aiDailyLimit ?? 25}
+                onChange={(e) =>
+                  setDraft((s) => ({
+                    ...s,
+                    aiDailyLimit: Math.max(1, Math.min(200, Number(e.target.value) || 25)),
+                  }))
+                }
+                className="w-full px-3 py-2.5 rounded-lg bg-[#080C17] border border-white/[0.1] text-slate-100 focus:border-amber-400 focus:outline-none"
+              />
+            </label>
+          </div>
+          {aiUrlError && (
+            <div className="p-3 rounded-lg bg-rose-500/10 border border-rose-500/30 text-xs text-rose-200 flex items-start gap-2">
+              <AlertTriangle className="h-4 w-4 text-rose-400 shrink-0 mt-0.5" />
+              <span>{aiUrlError}</span>
+            </div>
+          )}
+          <p className="text-[11px] text-slate-400">
+            Never enter an OpenAI API key in browser settings. Keep <code className="text-slate-300">OPENAI_API_KEY</code> strictly on your backend server. Without a backend URL, the Studio uses its safe $0 local metadata draft generator.
           </p>
         </div>
 

@@ -35,6 +35,10 @@ import type {
 } from './types/studio';
 import { AudioStudioEngine, extractWaveformPeaks } from './utils/audioAnalysis';
 import { createDefaultHookConfig, inferHookCategoryFromTemplate } from './utils/hookEngine';
+import {
+  DEFAULT_SHORT_FORM_DURATION_SEC,
+  applyShortFormDurationToProject,
+} from './utils/shortFormDuration';
 import { createSlideShowFromTemplate } from './utils/slideUtils';
 import { deleteActiveJob, reconcileInterruptedJobsOnBoot } from './utils/jobStorage';
 import { loadMusicLibrary, saveMusicLibrary } from './utils/libraryStorage';
@@ -522,17 +526,20 @@ export default function App() {
     );
     const sample = template.sampleHindiText || template.sampleEnglishText;
     updateActiveProject((p) => {
+      const nextPreset = p.shortFormDurationSec ?? DEFAULT_SHORT_FORM_DURATION_SEC;
       const nextHook = p.hookConfig
         ? { ...p.hookConfig, categoryStyle: inferredCategory }
         : createDefaultHookConfig(inferredCategory, true);
-      return {
+      const updated = {
         ...p,
         hookConfig: nextHook,
+        shortFormDurationSec: nextPreset,
         textOverlay: {
           ...p.textOverlay,
           title: sample && p.textOverlay.title === 'Midnight Echoes' ? sample : p.textOverlay.title,
         },
       };
+      return applyShortFormDurationToProject(updated, nextPreset, audioEngine.getBuffer()?.duration);
     });
   };
 
@@ -558,33 +565,43 @@ export default function App() {
 
   const handleApplyHotTemplate = (template: HotSlideTemplate) => {
     const slideShow = createSlideShowFromTemplate(template);
-    updateActiveProject((p) => ({
-      ...p,
-      activeTemplateId: template.id,
-      instagramStyleId: null,
-      format: template.format,
-      fps: 30,
-      showSafeZoneGuides: template.format === 'shorts',
-      slideShowConfig: slideShow,
-      background: {
-        ...p.background,
-        mode: 'solid',
-        color1: template.palette[0],
-        color2: template.palette[1],
-      },
-      visualizer: {
-        ...p.visualizer,
-        enabled: false,
-      },
-      textOverlay: {
-        ...p.textOverlay,
-        title: '',
-        subtitle: '',
-        artist: '',
-        album: '',
-        customText: '',
-      },
-    }));
+    updateActiveProject((p) => {
+      const base: StudioProject = {
+        ...p,
+        activeTemplateId: template.id,
+        instagramStyleId: null,
+        format: template.format,
+        fps: 30,
+        showSafeZoneGuides: template.format === 'shorts',
+        slideShowConfig: slideShow,
+        background: {
+          ...p.background,
+          mode: 'solid',
+          color1: template.palette[0],
+          color2: template.palette[1],
+        },
+        visualizer: {
+          ...p.visualizer,
+          enabled: false,
+        },
+        textOverlay: {
+          ...p.textOverlay,
+          title: '',
+          subtitle: '',
+          artist: '',
+          album: '',
+          customText: '',
+        },
+      };
+      if (template.format !== 'landscape') {
+        return applyShortFormDurationToProject(
+          base,
+          p.shortFormDurationSec ?? DEFAULT_SHORT_FORM_DURATION_SEC,
+          audioEngine.getBuffer()?.duration,
+        );
+      }
+      return base;
+    });
     setActivePage('studio');
   };
 
@@ -864,6 +881,9 @@ export default function App() {
               }}
               onReplayHook={handlePreviewTrim}
               onPlayFullReel={handlePreviewTrim}
+              aiBackendUrl={settings.aiBackendUrl}
+              aiDailyLimit={settings.aiDailyLimit}
+              onOpenYouTubeUpload={() => navigateToPage('youtube')}
             />
           )}
 
@@ -914,6 +934,7 @@ export default function App() {
             <InstagramPublishPage
               settings={settings}
               lastExportedVideo={lastExportedVideo}
+              project={resolvedActiveProject}
               onUpdateSettings={(next) => {
                 setSettings(next);
                 saveSettingsToStorage(next);
@@ -1022,6 +1043,11 @@ export default function App() {
               authState={youtubeAuth}
               onChangeAuth={setYoutubeAuth}
               onNavigate={navigateToPage}
+              aiBackendUrl={settings.aiBackendUrl}
+              aiDailyLimit={settings.aiDailyLimit}
+              onSaveAiDraft={(draft) =>
+                updateActiveProject((p) => ({ ...p, aiMetadata: draft }))
+              }
             />
           )}
 
@@ -1110,6 +1136,11 @@ export default function App() {
         defaultLowMemory={settings.lowMemoryMode}
         onChangeFormat={(format) => updateActiveProject((p) => ({ ...p, format }))}
         onChangeFps={(fps) => updateActiveProject((p) => ({ ...p, fps }))}
+        onChangeShortFormDuration={(preset) =>
+          updateActiveProject((p) =>
+            applyShortFormDurationToProject(p, preset, audioEngine.getBuffer()?.duration),
+          )
+        }
         onExportComplete={handleExportCompleted}
         onSendToYouTube={(res) => {
           handleExportCompleted(res);

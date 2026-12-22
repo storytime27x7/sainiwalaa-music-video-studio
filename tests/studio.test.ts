@@ -67,9 +67,44 @@ import {
   INSTAGRAM_WORKFLOW_STEPS,
   formatInstagramCaption,
   validateReelForInstagram,
+  validateShortFormExport,
 } from '../src/utils/instagramValidator.ts';
+import {
+  DEFAULT_SHORT_FORM_DURATION_SEC,
+  MAX_SHORT_FORM_DURATION_SEC,
+  SHORT_FORM_DURATION_PRESETS,
+  applyShortFormDurationToProject,
+  clampShortFormDurationSec,
+  computeShortFormFadeOutSec,
+  computeShortFormHookSec,
+  distributeAffiliateScenes,
+  distributeHotSlides,
+  distributeShayariSlides,
+  ensureShortFormHookConfig,
+  isShortFormProject,
+  normalizeShortFormPreset,
+  resolveShortFormDuration,
+} from '../src/utils/shortFormDuration.ts';
 import { ALL_STUDIO_FONT_FAMILIES } from '../src/utils/fonts.ts';
 import { HOT_TEMPLATE_CATEGORIES, MAX_SLIDE_ITEMS } from '../src/types/studio.ts';
+import {
+  buildLocalMusicMetadataDraft,
+  detectMusicGenre,
+  detectMusicLanguage,
+  extractSongFilenameHints,
+  findDuplicateYouTubeUpload,
+  formatAiMetadataForCopy,
+  isValidAiBackendUrl,
+  requestAiMusicMetadata,
+} from '../src/utils/aiMusicAssistant.ts';
+import {
+  buildMusicAssistantSystemPrompt,
+  checkAndConsumeServerDailyQuota,
+  estimateOpenAiRequestCost,
+  readOpenAiServerConfig,
+  sanitizePayloadForOpenAi,
+  transcribeAudioWithWhisperScaffold,
+} from '../backend/openai-music-assistant.ts';
 import {
   SLIDE_TRANSITION_OPTIONS,
   TEXT_SLIDE_ANIMATION_OPTIONS,
@@ -2576,6 +2611,469 @@ test('Instagram Publishing Audit & Reels MP4 Validator stay truthful and accurat
   );
 });
 
+// Phase 2: ChatGPT AI Music Assistant + Smart YouTube Upload Workflow
+test('AI Music Assistant generates Hindi & Rajasthani metadata across all 7 required fields', () => {
+  const hindiProject = createNewProject('हिंदी गीत');
+  hindiProject.textOverlay.title = 'तुम ही मेरी पहचान';
+  hindiProject.textOverlay.artist = 'रोहित शर्मा';
+  hindiProject.format = 'landscape';
 
+  const hindiDraft = buildLocalMusicMetadataDraft({
+    project: hindiProject,
+    notes: 'हिंदी गीत प्रस्तुति',
+  });
+  assert.equal(hindiDraft.detectedLanguage, 'hi');
+  assert.equal(detectMusicLanguage('तुम ही मेरी पहचान official release'), 'hi-en');
+  assert.equal(hindiDraft.detectedGenre, 'Hindi Songs');
+  assert.equal(hindiDraft.suggestedCategoryId, '10');
+  assert.equal(hindiDraft.approved, false);
+  assert.equal(hindiDraft.estimatedCostUsd, 0);
+  assert.ok(hindiDraft.youtubeTitle.length > 0 && hindiDraft.youtubeTitle.length <= 100);
+  assert.ok(hindiDraft.youtubeDescription.includes('रोहित शर्मा'));
+  assert.ok(hindiDraft.youtubeTagsInput.includes('hindi'));
+  assert.ok(hindiDraft.hashtagsInput.includes('#HindiSong'));
+  assert.ok(hindiDraft.thumbnailText.length > 0);
+  assert.ok(hindiDraft.instagramCaption.length > 0);
 
+  const rajProject = createNewProject('Desert Folk');
+  rajProject.textOverlay.title = 'केसरिया बालम पधारो';
+  rajProject.activeTemplateId = 'instagram-2026-neon';
+  const rajDraft = buildLocalMusicMetadataDraft({ project: rajProject });
+  assert.equal(rajDraft.detectedLanguage, 'raj');
+  assert.equal(rajDraft.detectedGenre, 'Rajasthani Songs');
+  assert.ok(rajDraft.hashtagsInput.includes('#RajasthaniSong'));
 
+  assert.equal(detectMusicLanguage('Kesariya Balam Padharo'), 'raj');
+  assert.notEqual(detectMusicGenre('Morning Vibes', 'instagram-2026-clean'), 'Bhajan');
+});
+
+test('AI Music Assistant recognizes Bhajan and Desh Bhakti accurately without inventing credits', () => {
+  const bhajanProject = createNewProject('Temple Release');
+  bhajanProject.textOverlay.title = 'खाटू श्याम भजन';
+  bhajanProject.textOverlay.artist = '';
+  const bhajanDraft = buildLocalMusicMetadataDraft({ project: bhajanProject });
+  assert.equal(bhajanDraft.detectedGenre, 'Bhajan');
+  assert.equal(bhajanDraft.suggestedCategoryId, '10');
+  assert.ok(bhajanDraft.hashtagsInput.includes('#Bhajan'));
+  assert.ok(
+    bhajanDraft.uncertainties.some((u) => u.toLowerCase().includes('singer / artist credit')),
+  );
+  assert.ok(bhajanDraft.youtubeDescription.includes('[Add verified singer'));
+
+  const patrioticProject = createNewProject('Republic Day Special');
+  patrioticProject.textOverlay.title = 'Vande Mataram Desh Bhakti Geet';
+  patrioticProject.format = 'shorts';
+  const patrioticDraft = buildLocalMusicMetadataDraft({ project: patrioticProject });
+  assert.equal(patrioticDraft.detectedGenre, 'Desh Bhakti');
+  assert.equal(patrioticDraft.suggestedCategoryId, '10');
+  assert.ok(patrioticDraft.youtubeTitle.includes('#Shorts'));
+  assert.ok(patrioticDraft.hashtagsInput.includes('#DeshBhakti'));
+  assert.ok(patrioticDraft.hashtagsInput.includes('#Shorts'));
+});
+
+test('AI Music Assistant flags missing lyrics, filename guesses, and copyright confirmation honestly', () => {
+  assert.equal(
+    extractSongFilenameHints('01_Khatu_Shyam_Official_Audio_320kbps.mp3'),
+    'Khatu Shyam',
+  );
+
+  const sparseProject = createNewProject('');
+  sparseProject.textOverlay.title = '';
+  sparseProject.textOverlay.artist = '';
+  sparseProject.captions = [];
+  sparseProject.audioMeta = {
+    fileName: '02_Desh_Bhakti_Full_Song_4K.mp3',
+    duration: 215,
+    fileSize: 4_200_000,
+    sampleRate: 44100,
+    channels: 2,
+    mimeType: 'audio/mpeg',
+    trimStart: 0,
+    trimEnd: 215,
+    volume: 1,
+    peaks: [],
+  };
+
+  const draft = buildLocalMusicMetadataDraft({ project: sparseProject });
+  assert.ok(draft.youtubeTitle.includes('Desh Bhakti'));
+  assert.ok(draft.uncertainties.some((u) => u.toLowerCase().includes('inferred from filename')));
+  assert.ok(draft.uncertainties.some((u) => u.toLowerCase().includes('singer / artist')));
+  assert.ok(draft.uncertainties.some((u) => u.toLowerCase().includes('whisper')));
+  assert.ok(draft.uncertainties.some((u) => u.toLowerCase().includes('copyright')));
+
+  const approvedDraft = {
+    ...draft,
+    youtubeTitle: 'Edited Verified Title | Desh Bhakti Song',
+    approved: true,
+    approvedAt: new Date().toISOString(),
+  };
+  const copied = formatAiMetadataForCopy(approvedDraft);
+  assert.ok(copied.includes('Edited Verified Title | Desh Bhakti Song'));
+  assert.ok(copied.includes('Instagram Caption:'));
+  assert.ok(copied.includes('Thumbnail Text:'));
+});
+
+test('Duplicate YouTube upload guard matches file name + size case-insensitively', () => {
+  const history = [
+    {
+      id: 'yt_1',
+      videoId: 'abc12345',
+      videoUrl: 'https://www.youtube.com/watch?v=abc12345',
+      title: 'Existing Bhajan',
+      categoryId: '10',
+      madeForKids: false,
+      privacyStatus: 'private' as const,
+      uploadedAt: '2026-12-01T10:00:00.000Z',
+      fileName: 'Khatu_Shyam_1080p.mp4',
+      fileSize: 15_000_000,
+    },
+  ];
+
+  const dup = findDuplicateYouTubeUpload(history, 'khatu_shyam_1080p.mp4', 15_000_000);
+  assert.equal(dup?.videoId, 'abc12345');
+  assert.equal(findDuplicateYouTubeUpload(history, 'khatu_shyam_1080p.mp4', 15_000_001), null);
+  assert.equal(findDuplicateYouTubeUpload(history, 'different_song.mp4', 15_000_000), null);
+  assert.equal(findDuplicateYouTubeUpload(history, 'khatu_shyam_1080p.mp4', 0), null);
+});
+
+test('AI backend URL validation and local $0 fallback enforce security without API keys', async () => {
+  assert.equal(isValidAiBackendUrl('https://api.example.com/music-assistant'), true);
+  assert.equal(isValidAiBackendUrl('http://localhost:8787/api/music-assistant'), true);
+  assert.equal(isValidAiBackendUrl('http://evil.example.com/api'), false);
+  assert.equal(isValidAiBackendUrl('javascript:alert(1)'), false);
+  assert.equal(isValidAiBackendUrl(''), false);
+
+  const project = createNewProject('Local Draft Test');
+  project.textOverlay.title = 'मेरा पहला गीत';
+  const res = await requestAiMusicMetadata({ project }, { aiBackendUrl: '' });
+  assert.equal(res.draft.source, 'local-analyzer');
+  assert.equal(res.draft.estimatedCostUsd, 0);
+  assert.ok(res.notice.includes('$0 API cost'));
+});
+
+test('OpenAI server-side scaffold enforces missing-key safety, daily quota, cost estimation, and sanitization', async () => {
+  assert.equal(readOpenAiServerConfig({}), null);
+  const cfg = readOpenAiServerConfig({
+    OPENAI_API_KEY: 'test-placeholder-only',
+    OPENAI_MODEL: 'gpt-4o-mini',
+    OPENAI_DAILY_REQUEST_LIMIT: '3',
+    OPENAI_MAX_OUTPUT_TOKENS: '800',
+  });
+  assert.ok(cfg !== null);
+  assert.equal(cfg?.dailyRequestLimit, 3);
+  assert.equal(cfg?.maxOutputTokens, 800);
+
+  const cost = estimateOpenAiRequestCost('gpt-4o-mini', 1000, 500);
+  assert.ok(cost > 0 && cost < 0.01);
+
+  const caller = `unit-test-user-${Date.now()}`;
+  const day = new Date('2026-12-22T00:00:00.000Z');
+  assert.equal(checkAndConsumeServerDailyQuota(caller, 2, day).allowed, true);
+  assert.equal(checkAndConsumeServerDailyQuota(caller, 2, day).allowed, true);
+  const blocked = checkAndConsumeServerDailyQuota(caller, 2, day);
+  assert.equal(blocked.allowed, false);
+  assert.equal(blocked.remaining, 0);
+
+  const prompt = buildMusicAssistantSystemPrompt();
+  assert.ok(prompt.includes('NEVER invent singer names'));
+  assert.ok(prompt.includes('uncertainties'));
+
+  const sanitized = sanitizePayloadForOpenAi({
+    songTitle: 'x'.repeat(500),
+    lyrics: 'y'.repeat(6000),
+    durationSec: -5,
+    format: 'shorts',
+  });
+  assert.equal(sanitized.songTitle?.length, 120);
+  assert.equal(sanitized.lyrics?.length, 3500);
+  assert.equal(sanitized.durationSec, 0);
+  assert.equal(sanitized.format, 'shorts');
+
+  await assert.rejects(() => transcribeAudioWithWhisperScaffold(), /server-side OpenAI Audio API/);
+});
+
+// =========================================================================
+// GLOBAL SHORT-FORM DURATION SYSTEM (ALL REELS + YOUTUBE SHORTS)
+// =========================================================================
+
+function makeSyntheticStereoAudioBuffer(durationSec: number, sampleRate = 1000, amplitude = 0.8): AudioBuffer {
+  const length = Math.round(durationSec * sampleRate);
+  const left = new Float32Array(length);
+  const right = new Float32Array(length);
+  for (let i = 0; i < length; i++) {
+    left[i] = amplitude;
+    right[i] = amplitude * 0.5;
+  }
+  return {
+    sampleRate,
+    length,
+    duration: durationSec,
+    numberOfChannels: 2,
+    getChannelData: (ch: number) => (ch === 0 ? left : right),
+    copyFromChannel: () => {
+      throw new Error('not needed');
+    },
+    copyToChannel: () => {
+      throw new Error('not needed');
+    },
+  } as unknown as AudioBuffer;
+}
+
+test('short-form duration presets, 90s default, 100s cap, and creator detection', () => {
+  assert.deepEqual([...SHORT_FORM_DURATION_PRESETS], [15, 30, 60, 90, 100]);
+  assert.equal(DEFAULT_SHORT_FORM_DURATION_SEC, 90);
+  assert.equal(MAX_SHORT_FORM_DURATION_SEC, 100);
+  assert.equal(normalizeShortFormPreset(undefined), 90);
+  assert.equal(normalizeShortFormPreset(180), 100);
+  assert.equal(clampShortFormDurationSec(258), 100);
+  assert.equal(clampShortFormDurationSec(90), 90);
+
+  // All short-form creators must be detected
+  const affiliate = createAffiliateProject();
+  const shayari = createShayariProject();
+  const igReel = createNewProject('IG Reel');
+  igReel.format = 'shorts';
+  igReel.instagramStyleId = 'neon-cyber-pulse';
+  const ytShorts = createNewProject('YT Shorts');
+  ytShorts.format = 'shorts';
+  const hotSlideReel = createNewProject('Hot Slide Reel');
+  hotSlideReel.format = 'shorts';
+  hotSlideReel.slideShowConfig = createSlideShowFromTemplate(HOT_SLIDE_TEMPLATES[0]);
+  const hotSlideSquare = createNewProject('Hot Slide Square');
+  hotSlideSquare.format = 'square';
+  hotSlideSquare.slideShowConfig = createSlideShowFromTemplate(HOT_SLIDE_TEMPLATES[0]);
+
+  for (const proj of [affiliate, shayari, igReel, ytShorts, hotSlideReel, hotSlideSquare]) {
+    assert.equal(isShortFormProject(proj), true);
+  }
+  assert.equal(affiliate.shortFormDurationSec, 90);
+  assert.equal(shayari.shortFormDurationSec, 90);
+
+  // Default long-form landscape YouTube videos, jukeboxes & bundles MUST NOT be capped
+  const ytLandscape = createNewProject('YT Landscape');
+  ytLandscape.format = 'landscape';
+  const jukebox = createNewProject('10 Song Rajasthani Jukebox');
+  jukebox.format = 'landscape';
+  jukebox.audioMeta = {
+    fileName: 'bundle_10_songs.mp3',
+    fileSize: 50_000_000,
+    mimeType: 'audio/mpeg',
+    duration: 3225, // 53:45
+    sampleRate: 44100,
+    channels: 2,
+    trimStart: 0,
+    trimEnd: 3225,
+    volume: 1,
+    peaks: [],
+    songBoundaries: [320, 650, 980, 1300, 1620, 1950, 2280, 2600, 2910],
+  };
+  assert.equal(isShortFormProject(ytLandscape), false);
+  assert.equal(isShortFormProject(jukebox), false);
+
+  const resolvedLong = resolveShortFormDuration(jukebox, 3225, 'landscape');
+  assert.equal(resolvedLong.isShortForm, false);
+  assert.equal(resolvedLong.effectiveDurationSec, 3225);
+  assert.equal(resolvedLong.audioFadeOutSec, 0);
+  assert.equal(resolvedLong.hookDurationSec, 0);
+
+  const longPlan = buildExportPlan('landscape', 30, resolvedLong.effectiveDurationSec, '1080p', 'balanced');
+  assert.ok(longPlan.totalSegments >= 5, '53:45 long-form bundle must stay segmented without 100s cap');
+});
+
+test('all 5 duration presets sync Hook Intro (2-3s), scenes, and slides across every short creator', () => {
+  const sampleRate = 100;
+  const sourceDur = 258; // 4:18 song
+
+  for (const preset of SHORT_FORM_DURATION_PRESETS) {
+    const expectedHook = computeShortFormHookSec(preset);
+    assert.ok(expectedHook >= 2 && expectedHook <= 3, `Hook must be 2–3s for ${preset}s`);
+
+    // 1. Affiliate Product Reel
+    const aff = applyShortFormDurationToProject(createAffiliateProject(), preset, sourceDur);
+    assert.equal(aff.shortFormDurationSec, preset);
+    assert.equal(aff.format, 'shorts');
+    assert.equal(aff.audioMeta?.trimEnd, undefined); // no audioMeta yet
+    assert.equal(aff.hookConfig?.enabled, true);
+    assert.ok((aff.hookConfig?.durationSec ?? 0) >= 2 && (aff.hookConfig?.durationSec ?? 0) <= 3);
+    const affScenes = aff.affiliateConfig?.scenes ?? [];
+    const affScenesSum = affScenes.reduce((s, sc) => s + sc.duration, 0);
+    assert.ok(Math.abs(affScenesSum - preset) < 0.15, `Affiliate scenes sum (${affScenesSum}) != ${preset}`);
+    const firstAffDur = affScenes[0]?.duration ?? 0;
+    assert.ok(firstAffDur >= 2 && firstAffDur <= 3, `Affiliate opening scene must be 2–3s, got ${firstAffDur}`);
+
+    // 2. Shayari Reel
+    const sh = applyShortFormDurationToProject(createShayariProject(), preset, sourceDur);
+    assert.equal(sh.shortFormDurationSec, preset);
+    assert.equal(sh.hookConfig?.enabled, true);
+    const shSlides = sh.shayariConfig?.slides ?? [];
+    assert.ok(shSlides.length > 0);
+    assert.ok(Math.abs(shSlides[shSlides.length - 1].endTime - preset) < 0.15);
+
+    // 3. Instagram 2026 Reel
+    const igAudioMeta = {
+      fileName: 'song_4m18s.mp3',
+      fileSize: 5_000_000,
+      mimeType: 'audio/mpeg',
+      duration: sourceDur,
+      sampleRate,
+      channels: 2,
+      trimStart: 0,
+      trimEnd: sourceDur,
+      volume: 1,
+      peaks: [],
+    };
+    const igBase = createNewProject('IG 2026 Reel');
+    igBase.format = 'shorts';
+    igBase.instagramStyleId = 'cinematic-teal-orange';
+    igBase.audioMeta = igAudioMeta;
+    const ig = applyShortFormDurationToProject(igBase, preset, sourceDur);
+    assert.equal(ig.audioMeta?.trimEnd, preset);
+    assert.equal(ig.hookConfig?.enabled, true);
+    assert.ok((ig.hookConfig?.durationSec ?? 0) >= 2 && (ig.hookConfig?.durationSec ?? 0) <= 3);
+
+    // 4. YouTube Shorts
+    const ysBase = createNewProject('YT Shorts');
+    ysBase.format = 'shorts';
+    ysBase.audioMeta = { ...igAudioMeta };
+    const ys = applyShortFormDurationToProject(ysBase, preset, sourceDur);
+    const resolvedYs = resolveShortFormDuration(ys, sourceDur, 'shorts');
+    assert.equal(resolvedYs.effectiveDurationSec, preset);
+    assert.equal(resolvedYs.audioTrimmedFromLonger, true);
+
+    // 5. Hot Slide Template (short-form)
+    const hotBase = createNewProject('Hot Slide Short');
+    hotBase.format = 'shorts';
+    hotBase.slideShowConfig = createSlideShowFromTemplate(HOT_SLIDE_TEMPLATES[0]);
+    const hot = applyShortFormDurationToProject(hotBase, preset, sourceDur);
+    const hotSum = getSlideShowTotalDuration(hot.slideShowConfig!);
+    assert.ok(Math.abs(hotSum - preset) < 0.25, `Hot slides sum (${hotSum}) != ${preset}`);
+
+    // Exact frame alignment at 24fps and 30fps
+    const plan30 = buildExportPlan('shorts', 30, preset, '1080p', 'balanced');
+    assert.equal(plan30.totalFrames, preset * 30);
+    assert.equal(plan30.totalSegments, 1);
+    const plan24 = buildExportPlan('shorts', 24, preset, '1080p', 'balanced');
+    assert.equal(plan24.totalFrames, preset * 24);
+  }
+
+  // normalizeHookConfig must preserve 2–3s hooks without stretching to 4s
+  const shortHook = normalizeHookConfig({ ...createDefaultHookConfig('shayari', true), durationSec: 2.5 });
+  assert.ok(shortHook !== undefined);
+  assert.equal(shortHook.durationSec, 2.5);
+  assert.ok(shortHook.markers[0] < shortHook.markers[1]);
+  assert.ok(shortHook.markers[1] < shortHook.markers[2]);
+  assert.ok(shortHook.markers[2] < shortHook.markers[3]);
+  assert.equal(shortHook.markers[3], 2.5);
+
+  // ensureShortFormHookConfig turns disabled/10s hooks into a crisp 2–3s MP4 hook
+  const rawAff = createAffiliateProject();
+  rawAff.hookConfig = { ...createDefaultHookConfig('shayari', false), durationSec: 10 };
+  const ensured = ensureShortFormHookConfig(rawAff, 90);
+  assert.equal(ensured.enabled, true);
+  assert.ok(ensured.durationSec >= 2 && ensured.durationSec <= 3);
+
+  // Distribution helpers directly
+  const affScenes = distributeAffiliateScenes(createDefaultAffiliateScenes(30), 90);
+  assert.ok(Math.abs(affScenes.reduce((a, b) => a + b.duration, 0) - 90) < 0.15);
+  const shDist = distributeShayariSlides(createShayariProject().shayariConfig!.slides, 60);
+  assert.ok(Math.abs(shDist[shDist.length - 1].endTime - 60) < 0.15);
+  const hotDist = distributeHotSlides(createSlideShowFromTemplate(HOT_SLIDE_TEMPLATES[0]).slides, 100);
+  assert.ok(Math.abs(hotDist.reduce((a, b) => a + b.duration, 0) - 100) < 0.25);
+});
+
+test('4:18 (258s) source audio trims to exact 90s with smooth cosine fade-out; short audio fades and pads silence to exact 90s', () => {
+  const sampleRate = 100;
+  // Case A: 4:18 (258s) song trimmed to 90s
+  const longBuf = makeSyntheticStereoAudioBuffer(258, sampleRate, 0.8);
+  const projLong = createNewProject('Beat Flash Reel');
+  projLong.format = 'shorts';
+  projLong.instagramStyleId = 'luxury-gold-motion';
+  projLong.shortFormDurationSec = 90;
+  const resolvedLong = resolveShortFormDuration(projLong, longBuf.duration, 'shorts');
+  assert.equal(resolvedLong.effectiveDurationSec, 90);
+  assert.equal(resolvedLong.audioTrimEnd, 90);
+  assert.equal(resolvedLong.audioTrimmedFromLonger, true);
+  assert.equal(resolvedLong.audioShorterThanSelected, false);
+  assert.equal(resolvedLong.audioFadeOutSec, computeShortFormFadeOutSec(90));
+
+  const pcm90 = extractTrimmedStereoPlanar(longBuf, 0, resolvedLong.audioTrimEnd, 1, sampleRate, {
+    fadeOutSec: resolvedLong.audioFadeOutSec,
+    padToDurationSec: resolvedLong.effectiveDurationSec,
+    segmentStartSec: 0,
+    totalDurationSec: resolvedLong.effectiveDurationSec,
+  });
+  assert.equal(pcm90.left.length, 90 * sampleRate);
+  assert.ok(Math.abs(pcm90.left[0] - 0.8) < 1e-4, 'Start of audio stays full amplitude');
+  assert.ok(pcm90.left[pcm90.left.length - 1] < 0.05, 'End of 90s audio fades smoothly near zero');
+  assert.ok(pcm90.left[89 * sampleRate] < pcm90.left[85 * sampleRate], 'Fade-out strictly decreases');
+
+  // Case A2: Multi-segment fade continuity — segment 1 does NOT fade out mid-video
+  const seg1 = extractTrimmedStereoPlanar(longBuf, 0, 45, 1, sampleRate, {
+    fadeOutSec: 2,
+    segmentStartSec: 0,
+    totalDurationSec: 90,
+  });
+  assert.ok(Math.abs(seg1.left[seg1.left.length - 1] - 0.8) < 1e-4, 'Non-final segment must not fade early');
+
+  // Case B: Short 20s audio with 90s selected -> fades at 20s and pads exact 70s silence
+  const shortBuf = makeSyntheticStereoAudioBuffer(20, sampleRate, 0.8);
+  const resolvedShort = resolveShortFormDuration(projLong, shortBuf.duration, 'shorts');
+  assert.equal(resolvedShort.effectiveDurationSec, 90);
+  assert.equal(resolvedShort.audioTrimmedFromLonger, false);
+  assert.equal(resolvedShort.audioShorterThanSelected, true);
+  assert.equal(resolvedShort.sourceAudioUsedSec, 20);
+
+  const pcmPadded = extractTrimmedStereoPlanar(shortBuf, 0, resolvedShort.audioTrimEnd, 1, sampleRate, {
+    fadeOutSec: resolvedShort.audioFadeOutSec,
+    padToDurationSec: resolvedShort.effectiveDurationSec,
+    segmentStartSec: 0,
+    totalDurationSec: resolvedShort.effectiveDurationSec,
+  });
+  assert.equal(pcmPadded.left.length, 90 * sampleRate);
+  assert.ok(pcmPadded.left[20 * sampleRate - 1] < 0.05, 'Short audio fades cleanly at 20s EOF');
+  assert.equal(pcmPadded.left[21 * sampleRate], 0, 'Trailing region is clean silence');
+  assert.equal(pcmPadded.left[89 * sampleRate], 0, 'Silence extends to exact 90s');
+
+  // WAV encoder matches exact padded 90s byte length (44 byte header + 90*100*2*2 = 36044 bytes)
+  const wav = encodeAudioBufferToWav(shortBuf, 0, resolvedShort.audioTrimEnd, 1, {
+    fadeOutSec: resolvedShort.audioFadeOutSec,
+    padToDurationSec: resolvedShort.effectiveDurationSec,
+    segmentStartSec: 0,
+    totalDurationSec: resolvedShort.effectiveDurationSec,
+  });
+  assert.equal(wav.byteLength, 44 + 90 * sampleRate * 2 * 2);
+});
+
+test('validateShortFormExport enforces 9:16 vertical MP4, <=100s cap, Meta 90s soft warning, and ±0.5s duration match', () => {
+  const baseVideo = {
+    blob: new Blob([new Uint8Array(1024)], { type: 'video/mp4' }),
+    url: 'blob:test',
+    fileName: 'reel_90s.mp4',
+    sizeBytes: 1024,
+    width: 1080,
+    height: 1920,
+    fps: 30 as const,
+    duration: 90,
+    mimeType: 'video/mp4',
+    codecValidated: true,
+    renderTimeSeconds: 5,
+  };
+
+  const ok90 = validateShortFormExport(baseVideo, 90);
+  assert.equal(ok90.valid, true);
+  assert.equal(ok90.warnings.length, 0);
+
+  const ok100 = validateShortFormExport({ ...baseVideo, duration: 100 }, 100);
+  assert.equal(ok100.valid, true);
+  assert.ok(ok100.warnings.some((w) => w.includes('90')), 'Should warn softly above 90s for Instagram API');
+
+  const over100 = validateShortFormExport({ ...baseVideo, duration: 101 }, 101);
+  assert.equal(over100.valid, false);
+
+  const landscape = validateShortFormExport({ ...baseVideo, width: 1920, height: 1080 }, 90);
+  assert.equal(landscape.valid, false);
+
+  const mismatch = validateShortFormExport({ ...baseVideo, duration: 88.2 }, 90);
+  assert.equal(mismatch.valid, false);
+  assert.ok(mismatch.checks.some((c) => c.label === 'Duration Match' && !c.passed));
+});

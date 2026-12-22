@@ -28,8 +28,12 @@ import {
   type ExportStage,
   type ExportedVideoResult,
   type ExportProgress,
+  type ShortFormDurationPreset,
   type StudioProject,
 } from '../types/studio';
+import { validateShortFormExport } from '../utils/instagramValidator';
+import { resolveShortFormDuration } from '../utils/shortFormDuration';
+import { ShortFormDurationBar } from './ShortFormDurationBar';
 import { formatBytes } from '../utils/security';
 import {
   buildDesktopMergeHelpers,
@@ -59,6 +63,7 @@ interface ExportPanelProps {
   defaultLowMemory: boolean;
   onChangeFormat?: (format: AspectFormat) => void;
   onChangeFps?: (fps: 24 | 30) => void;
+  onChangeShortFormDuration?: (preset: ShortFormDurationPreset) => void;
   onExportComplete: (result: ExportedVideoResult) => void;
   onSendToYouTube: (result: ExportedVideoResult) => void;
   onCloseModal?: () => void;
@@ -116,6 +121,7 @@ export function ExportPanel({
   defaultLowMemory,
   onChangeFormat,
   onChangeFps,
+  onChangeShortFormDuration,
   onExportComplete,
   onSendToYouTube,
   onCloseModal,
@@ -235,14 +241,14 @@ export function ExportPanel({
     return () => window.clearInterval(timer);
   }, [isRunning]);
 
-  const trimStart = project.audioMeta?.trimStart ?? 0;
-  const trimEnd = project.audioMeta?.trimEnd ?? audioBuffer?.duration ?? 0;
-  const duration = Math.max(0, trimEnd - trimStart);
+  const sourceDuration = audioBuffer?.duration ?? project.audioMeta?.duration ?? 0;
+  const resolvedDuration = resolveShortFormDuration(project, sourceDuration, format);
+  const duration = resolvedDuration.effectiveDurationSec;
   const normalizedQuality = normalizeExportQuality(quality);
   const plan = buildExportPlan(format, fps, duration, resolution, normalizedQuality, {
     targetVideoKbps: customBitrateEnabled ? targetVideoKbps : undefined,
     targetAudioKbps,
-    preferredSplitPointsSec: project.audioMeta?.songBoundaries,
+    preferredSplitPointsSec: resolvedDuration.isShortForm ? undefined : project.audioMeta?.songBoundaries,
     ffmpegPreset,
   });
   const spec = FORMAT_SPECS[format];
@@ -252,6 +258,10 @@ export function ExportPanel({
     savedSegmentCount > 0 &&
     savedSegmentCount < savedSegmentTotal &&
     savedConfigKeyRef.current === configKey;
+  const shortFormValidation =
+    resolvedDuration.isShortForm && result
+      ? validateShortFormExport(result, resolvedDuration.effectiveDurationSec)
+      : null;
 
   // Hydrate previously completed segments from IndexedDB so refresh/crash recovery skips completed parts
   useEffect(() => {
@@ -446,6 +456,16 @@ export function ExportPanel({
             No song loaded yet. Go to <strong>Step 1 — Add Song</strong> to upload an MP3 or WAV file before exporting.
           </span>
         </div>
+      )}
+
+      {resolvedDuration.isShortForm && onChangeShortFormDuration && (
+        <ShortFormDurationBar
+          project={project}
+          sourceAudioDurationSec={sourceDuration}
+          onSelectDuration={onChangeShortFormDuration}
+          compact
+          label="Short-Form Export Duration"
+        />
       )}
 
       {/* 4 Long-Video / Standard Export Presets */}
@@ -1105,6 +1125,44 @@ export function ExportPanel({
             </span>
           </div>
 
+          {shortFormValidation && (
+            <div className="p-3 rounded-lg bg-[#080C17] border border-white/[0.1] space-y-2 text-[11px]">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="font-semibold text-white">
+                  Short-Form MP4 Check (Reels &amp; YouTube Shorts)
+                </span>
+                <span
+                  className={`font-mono font-semibold ${
+                    shortFormValidation.valid ? 'text-emerald-300' : 'text-amber-300'
+                  }`}
+                >
+                  {shortFormValidation.valid ? 'PASSED' : 'REVIEW'}
+                </span>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-1.5">
+                {shortFormValidation.checks.map((chk) => (
+                  <div
+                    key={chk.label}
+                    className={`px-2 py-1.5 rounded border flex items-center justify-between gap-2 ${
+                      chk.passed
+                        ? 'bg-emerald-500/10 border-emerald-500/25 text-emerald-200'
+                        : 'bg-rose-500/10 border-rose-500/30 text-rose-200'
+                    }`}
+                  >
+                    <span className="truncate">{chk.label}</span>
+                    <span className="font-mono text-[10px] shrink-0">{chk.value}</span>
+                  </div>
+                ))}
+              </div>
+              {shortFormValidation.warnings.map((w) => (
+                <p key={w} className="text-[10px] text-amber-300/90 flex items-center gap-1.5">
+                  <AlertTriangle className="h-3 w-3 shrink-0" />
+                  <span>{w}</span>
+                </p>
+              ))}
+            </div>
+          )}
+
           {result.mergedSingleFile === false && result.mergeFallbackReason && (
             <div className="p-3 rounded-lg bg-amber-500/10 border border-amber-500/30 text-xs text-amber-200 flex items-start gap-2">
               <AlertTriangle className="h-4 w-4 text-amber-400 shrink-0 mt-0.5" />
@@ -1219,24 +1277,24 @@ export function ExportPanel({
             <div className="flex flex-col sm:flex-row sm:flex-wrap gap-2.5">
               <button
                 type="button"
-                onClick={handleDownload}
-                className="w-full sm:flex-1 sm:min-w-[180px] inline-flex items-center justify-center gap-2 px-4 py-2.5 min-h-[42px] rounded-lg text-xs font-semibold bg-amber-400 text-slate-950 hover:bg-amber-300"
-              >
-                <Download className="h-4 w-4 shrink-0" />
-                <span className="truncate">
-                  {downloadState === 'idle' ? 'Download MP4' : 'Re-download MP4'} ({formatBytes(result.sizeBytes)})
-                </span>
-              </button>
-              <button
-                type="button"
                 onClick={() => {
                   onSendToYouTube(result);
                   onCloseModal?.();
                 }}
-                className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-4 py-2.5 min-h-[42px] rounded-lg text-xs font-medium bg-white/[0.08] hover:bg-white/[0.14] text-white border border-white/[0.1]"
+                className="w-full sm:flex-1 sm:min-w-[180px] inline-flex items-center justify-center gap-2 px-4 py-2.5 min-h-[42px] rounded-lg text-xs font-semibold bg-amber-400 text-slate-950 hover:bg-amber-300"
               >
-                <UploadCloud className="h-4 w-4 text-amber-400 shrink-0" />
-                Send to YouTube Upload
+                <UploadCloud className="h-4 w-4 shrink-0" />
+                YouTube Upload
+              </button>
+              <button
+                type="button"
+                onClick={handleDownload}
+                className="w-full sm:flex-1 sm:min-w-[180px] inline-flex items-center justify-center gap-2 px-4 py-2.5 min-h-[42px] rounded-lg text-xs font-semibold bg-white/[0.08] hover:bg-white/[0.14] text-white border border-white/[0.12]"
+              >
+                <Download className="h-4 w-4 text-amber-400 shrink-0" />
+                <span className="truncate">
+                  {downloadState === 'idle' ? 'Download MP4' : 'Re-download MP4'} ({formatBytes(result.sizeBytes)})
+                </span>
               </button>
             </div>
           )}

@@ -220,19 +220,20 @@ export function normalizeHookConfig(
       ? raw.categoryStyle
       : 'hindi-songs';
   const base = createDefaultHookConfig(cat, Boolean(raw.enabled));
-  const durationSec = Math.max(4, Math.min(20, Number.isFinite(raw.durationSec) ? Number(raw.durationSec) : 10));
+  const durationSec = Math.max(2, Math.min(20, Number.isFinite(raw.durationSec) ? Number(raw.durationSec) : 10));
 
   let markers: [number, number, number, number] = [
-    Math.round(durationSec * 0.2 * 10) / 10,
-    Math.round(durationSec * 0.4 * 10) / 10,
-    Math.round(durationSec * 0.7 * 10) / 10,
+    Math.round(durationSec * 0.28 * 100) / 100,
+    Math.round(durationSec * 0.56 * 100) / 100,
+    Math.round(durationSec * 0.8 * 100) / 100,
     durationSec,
   ];
   if (Array.isArray(raw.markers) && raw.markers.length === 4) {
-    const m0 = Math.max(0.5, Math.min(durationSec - 1.5, Number(raw.markers[0]) || markers[0]));
-    const m1 = Math.max(m0 + 0.5, Math.min(durationSec - 1.0, Number(raw.markers[1]) || markers[1]));
-    const m2 = Math.max(m1 + 0.5, Math.min(durationSec - 0.5, Number(raw.markers[2]) || markers[2]));
-    const m3 = Math.max(m2 + 0.5, Math.min(durationSec, Number(raw.markers[3]) || durationSec));
+    const minGap = durationSec <= 3.5 ? 0.25 : 0.5;
+    const m0 = Math.max(0.25, Math.min(durationSec - minGap * 3, Number(raw.markers[0]) || markers[0]));
+    const m1 = Math.max(m0 + minGap, Math.min(durationSec - minGap * 2, Number(raw.markers[1]) || markers[1]));
+    const m2 = Math.max(m1 + minGap, Math.min(durationSec - minGap, Number(raw.markers[2]) || markers[2]));
+    const m3 = Math.max(m2 + minGap, Math.min(durationSec, Number(raw.markers[3]) || durationSec));
     markers = [m0, m1, m2, m3];
   }
 

@@ -17,6 +17,7 @@ import {
 import {
   MAX_SLIDE_ITEMS,
   type AspectFormat,
+  type ShortFormDurationPreset,
   type SlideItem,
   type SlideMediaMotion,
   type SlideShowConfig,
@@ -24,6 +25,8 @@ import {
   type StudioFontFamily,
   type StudioProject,
 } from '../types/studio';
+import { applyShortFormDurationToProject } from '../utils/shortFormDuration';
+import { ShortFormDurationBar } from './ShortFormDurationBar';
 import { saveCategorizedMedia } from '../utils/mediaStorage';
 import {
   SLIDE_TRANSITION_OPTIONS,
@@ -42,6 +45,7 @@ import {
 
 interface SlideTemplateEditorProps {
   project: StudioProject;
+  sourceAudioDurationSec?: number;
   onUpdateProject: (updater: (prev: StudioProject) => StudioProject) => void;
   onJumpToMusic: () => void;
   onJumpToPreview: () => void;
@@ -70,6 +74,7 @@ const MOTION_OPTIONS: Array<{ id: SlideMediaMotion; label: string }> = [
 
 export const SlideTemplateEditor: React.FC<SlideTemplateEditorProps> = ({
   project,
+  sourceAudioDurationSec,
   onUpdateProject,
   onJumpToMusic,
   onJumpToPreview,
@@ -194,6 +199,20 @@ export const SlideTemplateEditor: React.FC<SlideTemplateEditorProps> = ({
           </button>
         </div>
       </div>
+
+      {project.format !== 'landscape' && (
+        <ShortFormDurationBar
+          project={project}
+          sourceAudioDurationSec={sourceAudioDurationSec}
+          onSelectDuration={(preset: ShortFormDurationPreset) => {
+            onUpdateProject((p) =>
+              applyShortFormDurationToProject(p, preset, sourceAudioDurationSec),
+            );
+          }}
+          compact
+          label="Short-Form Template Duration"
+        />
+      )}
 
       {/* Multi-upload & Slide Strip */}
       <div className="space-y-2">

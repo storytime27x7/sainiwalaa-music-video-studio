@@ -10,7 +10,7 @@ import {
   UserCheck,
   XCircle,
 } from 'lucide-react';
-import type { ExportedVideoResult, StudioSettings } from '../types/studio';
+import type { ExportedVideoResult, StudioProject, StudioSettings } from '../types/studio';
 import {
   INSTAGRAM_FEATURE_AUDIT,
   INSTAGRAM_PREREQUISITES,
@@ -25,6 +25,7 @@ import { triggerMp4Download } from '../utils/videoExporter';
 interface InstagramPublishPageProps {
   settings: StudioSettings;
   lastExportedVideo: ExportedVideoResult | null;
+  project?: StudioProject;
   onUpdateSettings: (next: StudioSettings) => void;
   onNavigateToStudio: () => void;
 }
@@ -45,6 +46,7 @@ function getAuditBadgeClass(status: InstagramAuditStatus): string {
 export function InstagramPublishPage({
   settings,
   lastExportedVideo,
+  project,
   onUpdateSettings,
   onNavigateToStudio,
 }: InstagramPublishPageProps) {
@@ -305,22 +307,52 @@ export function InstagramPublishPage({
 
           {/* Step 4: Caption, Hashtags & Disclosure */}
           <div className="pt-3 border-t border-white/[0.06] space-y-2.5 text-xs">
-            <div className="flex items-center justify-between">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <h3 className="text-xs font-semibold text-white">
                 Step 4 — Caption, Hashtags &amp; Disclosure
               </h3>
-              <button
-                type="button"
-                onClick={() => void handleCopyCaption()}
-                className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-white/[0.06] hover:bg-white/[0.12] text-[11px] text-white border border-white/[0.1]"
-              >
-                {copiedCaption ? (
-                  <Check className="h-3 w-3 text-emerald-400" />
-                ) : (
-                  <Copy className="h-3 w-3 text-amber-400" />
+              <div className="flex flex-wrap items-center gap-1.5">
+                {project?.aiMetadata?.instagramCaption && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setCaption(project.aiMetadata!.instagramCaption);
+                      if (project.aiMetadata!.hashtagsInput) {
+                        setHashtags(project.aiMetadata!.hashtagsInput);
+                      }
+                      setStatusNotice('Loaded AI-generated Instagram caption and hashtags.');
+                    }}
+                    className="px-2 py-1 rounded bg-amber-400/15 hover:bg-amber-400/25 text-[11px] text-amber-200 border border-amber-400/30"
+                  >
+                    Use AI Caption
+                  </button>
                 )}
-                {copiedCaption ? 'Copied' : 'Copy All'}
-              </button>
+                {project?.affiliateConfig?.includeDisclosure &&
+                  project.affiliateConfig.disclosureText?.trim() && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setDisclosure(project.affiliateConfig!.disclosureText.trim());
+                        setStatusNotice('Added affiliate disclosure to manual caption.');
+                      }}
+                      className="px-2 py-1 rounded bg-white/[0.06] hover:bg-white/[0.12] text-[11px] text-slate-200 border border-white/[0.1]"
+                    >
+                      Add Disclosure
+                    </button>
+                  )}
+                <button
+                  type="button"
+                  onClick={() => void handleCopyCaption()}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-white/[0.06] hover:bg-white/[0.12] text-[11px] text-white border border-white/[0.1]"
+                >
+                  {copiedCaption ? (
+                    <Check className="h-3 w-3 text-emerald-400" />
+                  ) : (
+                    <Copy className="h-3 w-3 text-amber-400" />
+                  )}
+                  {copiedCaption ? 'Copied' : 'Copy All'}
+                </button>
+              </div>
             </div>
             <textarea
               rows={2}

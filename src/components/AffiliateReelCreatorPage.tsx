@@ -62,6 +62,13 @@ import { sanitizeMultilineText, sanitizeText, validateImageFile } from '../utils
 import { formatTime } from '../utils/srt';
 import { AffiliateTemplateGallery } from './AffiliateTemplateGallery';
 import { ExportPanel } from './ExportPanel';
+import { ShortFormDurationBar } from './ShortFormDurationBar';
+import {
+  DEFAULT_SHORT_FORM_DURATION_SEC,
+  SHORT_FORM_DURATION_PRESETS,
+  applyShortFormDurationToProject,
+} from '../utils/shortFormDuration';
+import type { ShortFormDurationPreset } from '../types/studio';
 import { PreviewStage } from './PreviewStage';
 
 interface AffiliateReelCreatorPageProps {
@@ -176,7 +183,9 @@ export function AffiliateReelCreatorPage({
   const scenes: AffiliateSceneItem[] =
     config.scenes && config.scenes.length > 0
       ? config.scenes
-      : createDefaultAffiliateScenes(config.totalDurationPreset ?? 15);
+      : createDefaultAffiliateScenes(
+          project.shortFormDurationSec ?? config.totalDurationPreset ?? DEFAULT_SHORT_FORM_DURATION_SEC,
+        );
 
   const updateConfig = (updater: (prev: typeof config) => typeof config) => {
     onUpdateProject((p) => {
@@ -322,13 +331,11 @@ export function AffiliateReelCreatorPage({
     }));
   };
 
-  const handleSetDurationPreset = (preset: 10 | 15 | 20 | 30) => {
-    updateConfig((prev) => ({
-      ...prev,
-      totalDurationPreset: preset,
-      scenes: createDefaultAffiliateScenes(preset),
-    }));
-    setStatusMsg(`Timeline updated to ${preset}s scene preset.`);
+  const handleSetDurationPreset = (preset: ShortFormDurationPreset) => {
+    onUpdateProject((p) =>
+      applyShortFormDurationToProject(p, preset, audioEngine.getBuffer()?.duration),
+    );
+    setStatusMsg(`Duration set to ${preset}s — Hook Intro, scenes, and audio fade updated automatically.`);
   };
 
   const isHttpsLink =
@@ -449,6 +456,7 @@ export function AffiliateReelCreatorPage({
             defaultLowMemory={defaultLowMemory}
             onChangeFormat={(format) => onUpdateProject((p) => ({ ...p, format }))}
             onChangeFps={(fps) => onUpdateProject((p) => ({ ...p, fps }))}
+            onChangeShortFormDuration={handleSetDurationPreset}
             onExportComplete={onExportComplete}
             onSendToYouTube={onSendToYouTube}
             onBackToPreview={() => setShowExport(false)}
@@ -456,6 +464,13 @@ export function AffiliateReelCreatorPage({
         </div>
       ) : (
         <div className="space-y-4">
+          <ShortFormDurationBar
+            project={project}
+            sourceAudioDurationSec={audioEngine.getBuffer()?.duration}
+            onSelectDuration={handleSetDurationPreset}
+            label="Affiliate Reel Duration"
+          />
+
           {/* Template Gallery above editing controls */}
           <AffiliateTemplateGallery
             selectedTemplateId={config.templateId}
@@ -1320,13 +1335,13 @@ export function AffiliateReelCreatorPage({
                         </h2>
                       </div>
                       <div className="flex flex-wrap items-center gap-1.5">
-                        {([10, 15, 20, 30] as const).map((preset) => (
+                        {SHORT_FORM_DURATION_PRESETS.map((preset) => (
                           <button
                             key={preset}
                             type="button"
                             onClick={() => handleSetDurationPreset(preset)}
                             className={`px-2 py-1 rounded text-[10px] font-semibold border ${
-                              (config.totalDurationPreset ?? 15) === preset
+                              (project.shortFormDurationSec ?? config.totalDurationPreset ?? DEFAULT_SHORT_FORM_DURATION_SEC) === preset
                                 ? 'bg-amber-400 text-slate-950 border-amber-400'
                                 : 'bg-[#080C17] text-slate-300 border-white/[0.1]'
                             }`}
@@ -1364,7 +1379,7 @@ export function AffiliateReelCreatorPage({
                           <input
                             type="number"
                             min={1}
-                            max={15}
+                            max={100}
                             step={0.5}
                             value={sc.duration}
                             onChange={(e) =>

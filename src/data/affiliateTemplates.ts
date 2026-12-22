@@ -168,28 +168,46 @@ export function createDefaultAffiliateEffects(
 }
 
 export function createDefaultAffiliateScenes(
-  totalSec: 10 | 15 | 20 | 30 = 15,
+  totalSec: 10 | 15 | 20 | 30 | 60 | 90 | 100 = 90,
 ): AffiliateSceneItem[] {
-  const weights: Array<{
+  const safeTotal = Math.max(5, Math.min(100, Number(totalSec) || 90));
+  const hookSec =
+    safeTotal >= 15
+      ? Math.min(3, Math.max(2, Number((safeTotal * 0.14).toFixed(1))))
+      : Math.min(2.5, Math.max(1.5, Number((safeTotal * 0.2).toFixed(1))));
+  const remaining = Math.max(2, safeTotal - hookSec);
+
+  const restWeights: Array<{
     type: AffiliateSceneItem['type'];
     label: string;
     ratio: number;
     transition: AffiliateSceneItem['transition'];
     textAnimation: AffiliateSceneItem['textAnimation'];
   }> = [
-    { type: 'intro', label: 'Hook Intro', ratio: 0.16, transition: 'zoom', textAnimation: 'zoom-in' },
-    { type: 'showcase', label: 'Product Showcase', ratio: 0.28, transition: 'smooth-slide', textAnimation: 'slide-up' },
-    { type: 'features', label: 'Key Features', ratio: 0.22, transition: 'swipe-reveal', textAnimation: 'word-by-word' },
-    { type: 'price', label: 'Offer & Price', ratio: 0.18, transition: 'flash', textAnimation: 'bounce' },
-    { type: 'cta', label: 'Call To Action', ratio: 0.16, transition: 'blur', textAnimation: 'golden-shine' },
+    { type: 'showcase', label: 'Product Showcase', ratio: 0.34, transition: 'smooth-slide', textAnimation: 'slide-up' },
+    { type: 'features', label: 'Key Features', ratio: 0.26, transition: 'swipe-reveal', textAnimation: 'word-by-word' },
+    { type: 'price', label: 'Offer & Price', ratio: 0.22, transition: 'flash', textAnimation: 'bounce' },
+    { type: 'cta', label: 'Call To Action', ratio: 0.18, transition: 'blur', textAnimation: 'golden-shine' },
   ];
 
+  const introScene: AffiliateSceneItem = {
+    id: 'aff-scene-intro-0',
+    type: 'intro',
+    label: 'Hook Intro',
+    duration: Number(hookSec.toFixed(1)),
+    transition: 'zoom',
+    textAnimation: 'zoom-in',
+  };
+
   let used = 0;
-  return weights.map((w, idx) => {
-    const raw = idx === weights.length - 1 ? totalSec - used : Math.max(1.5, Math.round(totalSec * w.ratio * 2) / 2);
+  const body = restWeights.map((w, idx) => {
+    const raw =
+      idx === restWeights.length - 1
+        ? remaining - used
+        : Math.max(1, Math.round(remaining * w.ratio * 2) / 2);
     used += raw;
     return {
-      id: `aff-scene-${w.type}-${idx}`,
+      id: `aff-scene-${w.type}-${idx + 1}`,
       type: w.type,
       label: w.label,
       duration: Math.max(1, Number(raw.toFixed(1))),
@@ -197,6 +215,8 @@ export function createDefaultAffiliateScenes(
       textAnimation: w.textAnimation,
     };
   });
+
+  return [introScene, ...body];
 }
 
 export const AFFILIATE_BUSINESS_TEMPLATES: AffiliateBusinessTemplate[] = [

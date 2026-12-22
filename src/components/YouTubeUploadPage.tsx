@@ -20,12 +20,15 @@ import {
   XCircle,
 } from 'lucide-react';
 import type {
+  AiMetadataDraft,
   ExportedVideoResult,
   PageId,
   StudioProject,
   YouTubeAuthState,
   YouTubeUploadHistoryItem,
 } from '../types/studio';
+import { findDuplicateYouTubeUpload } from '../utils/aiMusicAssistant';
+import { AiMusicAssistantPanel } from './AiMusicAssistantPanel';
 import {
   appendYouTubeHistoryItem,
   clearYouTubeHistory,
@@ -69,6 +72,9 @@ interface YouTubeUploadPageProps {
   authState: YouTubeAuthState;
   onChangeAuth: (next: YouTubeAuthState) => void;
   onNavigate: (page: PageId) => void;
+  aiBackendUrl?: string;
+  aiDailyLimit?: number;
+  onSaveAiDraft?: (draft: AiMetadataDraft) => void;
 }
 
 type UploadLifecycle = 'idle' | 'uploading' | 'completed' | 'cancelled' | 'error';
@@ -87,22 +93,48 @@ export function YouTubeUploadPage({
   authState,
   onChangeAuth,
   onNavigate,
+  aiBackendUrl,
+  aiDailyLimit,
+  onSaveAiDraft,
 }: YouTubeUploadPageProps) {
+  const approvedAi = project.aiMetadata?.approved ? project.aiMetadata : null;
   const [title, setTitle] = useState(
-    project.textOverlay.title
-      ? `${project.textOverlay.title}${project.textOverlay.artist ? ` - ${project.textOverlay.artist}` : ''}`
-      : project.name,
+    approvedAi?.youtubeTitle ||
+      (project.textOverlay.title
+        ? `${project.textOverlay.title}${project.textOverlay.artist ? ` - ${project.textOverlay.artist}` : ''}`
+        : project.name),
   );
   const [description, setDescription] = useState(
-    `${project.textOverlay.title || project.name}\nArtist: ${project.textOverlay.artist || 'Independent'}\nCreated with SAINIWALAA Music Video Studio.`,
+    approvedAi?.youtubeDescription ||
+      `${project.textOverlay.title || project.name}\nArtist: ${project.textOverlay.artist || 'Independent'}\nCreated with SAINIWALAA Music Video Studio.`,
   );
-  const [tagsInput, setTagsInput] = useState('music video, visualizer, sainiwalaa studio');
-  const [hashtagsInput, setHashtagsInput] = useState('#MusicVideo #OfficialAudio #SAINIWALAA');
-  const [categoryId, setCategoryId] = useState('10');
-  const [language, setLanguage] = useState('hi');
+  const [tagsInput, setTagsInput] = useState(
+    approvedAi?.youtubeTagsInput || 'music video, visualizer, sainiwalaa studio',
+  );
+  const [hashtagsInput, setHashtagsInput] = useState(
+    approvedAi?.hashtagsInput || '#MusicVideo #OfficialAudio #SAINIWALAA',
+  );
+  const [categoryId, setCategoryId] = useState(approvedAi?.suggestedCategoryId || '10');
+  const [language, setLanguage] = useState(
+    approvedAi?.detectedLanguage === 'raj'
+      ? 'hi'
+      : approvedAi?.detectedLanguage === 'hi-en'
+        ? 'hi'
+        : approvedAi?.detectedLanguage === 'en'
+          ? 'en'
+          : approvedAi?.detectedLanguage === 'pa'
+            ? 'pa'
+            : 'hi',
+  );
   const [privacyStatus, setPrivacyStatus] = useState<'private' | 'unlisted' | 'public'>('private');
   const [madeForKids, setMadeForKids] = useState(false);
-  const [suggestionNotice, setSuggestionNotice] = useState<string | null>(null);
+  const [suggestionNotice, setSuggestionNotice] = useState<string | null>(
+    approvedAi
+      ? `Approved AI metadata prefilled (${approvedAi.detectedGenre}). Ready to review and upload.`
+      : null,
+  );
+  const [showAiAssistant, setShowAiAssistant] = useState(false);
+  const [allowDuplicateUpload, setAllowDuplicateUpload] = useState(false);
 
   const [videoSource, setVideoSource] = useState<'exported' | 'saved' | 'local'>(
     lastExportedVideo ? 'exported' : 'local',
@@ -138,7 +170,30 @@ export function YouTubeUploadPage({
   const thumbInputRef = useRef<HTMLInputElement>(null);
   const subtitleInputRef = useRef<HTMLInputElement>(null);
 
+  const applyDraftToForm = (draft: AiMetadataDraft) => {
+    setTitle(draft.youtubeTitle);
+    setDescription(draft.youtubeDescription);
+    setTagsInput(draft.youtubeTagsInput);
+    setHashtagsInput(draft.hashtagsInput);
+    setCategoryId(draft.suggestedCategoryId || '10');
+    const langCode =
+      draft.detectedLanguage === 'en'
+        ? 'en'
+        : draft.detectedLanguage === 'pa'
+          ? 'pa'
+          : 'hi';
+    setLanguage(langCode);
+    setSubtitleLanguage(langCode);
+    setSuggestionNotice(
+      `Approved AI metadata applied (${draft.detectedGenre}${draft.thumbnailText ? ` · Thumbnail idea: "${draft.thumbnailText}"` : ''}).`,
+    );
+  };
+
   useEffect(() => {
+    if (project.aiMetadata?.approved) {
+      applyDraftToForm(project.aiMetadata);
+      return;
+    }
     setTitle(
       project.textOverlay.title
         ? `${project.textOverlay.title}${project.textOverlay.artist ? ` - ${project.textOverlay.artist}` : ''}`
@@ -148,7 +203,14 @@ export function YouTubeUploadPage({
       `${project.textOverlay.title || project.name}\nArtist: ${project.textOverlay.artist || 'Independent'}\nCreated with SAINIWALAA Music Video Studio.`,
     );
     setSuggestionNotice(null);
-  }, [project.id, project.name, project.textOverlay.title, project.textOverlay.artist]);
+  }, [
+    project.id,
+    project.name,
+    project.textOverlay.title,
+    project.textOverlay.artist,
+    project.aiMetadata?.approved,
+    project.aiMetadata?.approvedAt,
+  ]);
 
   useEffect(() => {
     if (lastExportedVideo) {
@@ -253,8 +315,13 @@ export function YouTubeUploadPage({
           ? 'Local MP4 File'
           : '';
 
+  const duplicateUpload = activeVideoBlob
+    ? findDuplicateYouTubeUpload(history, activeVideoName, activeVideoSize)
+    : null;
+
   const resetUploadStatusForNewVideo = () => {
     resumableUrlRef.current = null;
+    setAllowDuplicateUpload(false);
     setUploadResult(null);
     setErrorMsg(null);
     setUploadPct(0);
@@ -418,6 +485,12 @@ export function YouTubeUploadPage({
     }
     if (!activeVideoBlob) {
       setErrorMsg('Select an exported MP4 or upload a local MP4 file first.');
+      return;
+    }
+    if (duplicateUpload && !allowDuplicateUpload) {
+      setErrorMsg(
+        `This exact MP4 ("${duplicateUpload.fileName}") was already uploaded (${duplicateUpload.videoUrl}). Check "Upload anyway" only if you intend to create a duplicate.`,
+      );
       return;
     }
     if (!confirmedRights) {
@@ -829,16 +902,48 @@ export function YouTubeUploadPage({
         <div className="lg:col-span-7 p-5 rounded-xl bg-[#0D1322] border border-white/[0.08] space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h2 className="font-display text-base font-semibold text-white">Video Metadata</h2>
-            <button
-              type="button"
-              disabled={uploading}
-              onClick={handleSuggestMetadata}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-amber-400/15 hover:bg-amber-400/25 text-amber-300 border border-amber-400/30 disabled:opacity-40"
-            >
-              <Sparkles className="h-3.5 w-3.5" />
-              Suggest Metadata
-            </button>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                disabled={uploading}
+                onClick={() => setShowAiAssistant((v) => !v)}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-amber-400 text-slate-950 hover:bg-amber-300 disabled:opacity-40"
+              >
+                <Sparkles className="h-3.5 w-3.5" />
+                {showAiAssistant ? 'Hide AI Assistant' : 'AI Music Assistant'}
+              </button>
+              <button
+                type="button"
+                disabled={uploading}
+                onClick={handleSuggestMetadata}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-amber-400/15 hover:bg-amber-400/25 text-amber-300 border border-amber-400/30 disabled:opacity-40"
+              >
+                Quick Suggest
+              </button>
+            </div>
           </div>
+
+          {showAiAssistant && (
+            <AiMusicAssistantPanel
+              project={project}
+              aiBackendUrl={aiBackendUrl}
+              aiDailyLimit={aiDailyLimit}
+              compact
+              onSaveDraft={(draft) => onSaveAiDraft?.(draft)}
+              onApplyToYouTube={(draft) => {
+                onSaveAiDraft?.(draft);
+                applyDraftToForm(draft);
+                setShowAiAssistant(false);
+              }}
+            />
+          )}
+
+          {project.aiMetadata?.approved && project.aiMetadata.thumbnailText && (
+            <div className="p-2.5 rounded-lg bg-emerald-500/10 border border-emerald-500/25 text-[11px] text-emerald-100">
+              Approved AI Thumbnail Text Idea:{' '}
+              <strong className="text-white select-all">{project.aiMetadata.thumbnailText}</strong>
+            </div>
+          )}
 
           {suggestionNotice && (
             <div className="p-2.5 rounded-lg bg-amber-400/10 border border-amber-400/25 text-[11px] text-amber-200 flex items-center justify-between gap-2">
@@ -1301,6 +1406,35 @@ export function YouTubeUploadPage({
               </div>
             )}
 
+            {duplicateUpload && (
+              <div className="p-3 rounded-lg bg-amber-500/10 border border-amber-500/35 text-[11px] text-amber-100 space-y-2">
+                <p className="font-semibold text-amber-300 flex items-center gap-1.5">
+                  <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+                  Possible Duplicate Video Detected
+                </p>
+                <p>
+                  This exact MP4 (<code className="text-white">{duplicateUpload.fileName}</code>, {formatBytes(duplicateUpload.fileSize)}) was already uploaded as{' '}
+                  <a
+                    href={duplicateUpload.videoUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="underline text-amber-200 hover:text-white"
+                  >
+                    {duplicateUpload.title}
+                  </a>.
+                </p>
+                <label className="flex items-center gap-2 cursor-pointer text-slate-200">
+                  <input
+                    type="checkbox"
+                    checked={allowDuplicateUpload}
+                    onChange={(e) => setAllowDuplicateUpload(e.target.checked)}
+                    className="accent-amber-400"
+                  />
+                  Upload anyway (create a second copy on YouTube)
+                </label>
+              </div>
+            )}
+
             <div className="flex items-center gap-2">
               {uploading ? (
                 <button
@@ -1314,7 +1448,13 @@ export function YouTubeUploadPage({
               ) : (
                 <button
                   type="button"
-                  disabled={!isConnected || !activeVideoBlob || !confirmedRights || Boolean(subtitleError)}
+                  disabled={
+                    !isConnected ||
+                    !activeVideoBlob ||
+                    !confirmedRights ||
+                    Boolean(subtitleError) ||
+                    Boolean(duplicateUpload && !allowDuplicateUpload)
+                  }
                   onClick={() => void handleUpload()}
                   className="w-full inline-flex items-center justify-center gap-2 py-2.5 px-4 rounded-lg text-xs font-semibold bg-amber-400 text-slate-950 hover:bg-amber-300 disabled:opacity-40 disabled:cursor-not-allowed"
                 >

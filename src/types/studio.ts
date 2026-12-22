@@ -939,7 +939,7 @@ export interface AffiliateReelConfig {
   featurePlacement?: AffiliateFeaturePlacement;
   features?: AffiliateFeatureItem[];
   scenes?: AffiliateSceneItem[];
-  totalDurationPreset?: 10 | 15 | 20 | 30;
+  totalDurationPreset?: 10 | 15 | 20 | 30 | 60 | 90 | 100;
   beatSync?: boolean;
   bpmHint?: number;
   effects?: AffiliateEffectsConfig;
@@ -1062,8 +1062,12 @@ export interface StudioProject {
   shayariConfig?: ShayariReelConfig;
   affiliateConfig?: AffiliateReelConfig;
   slideShowConfig?: SlideShowConfig;
+  shortFormDurationSec?: ShortFormDurationPreset;
   exportSettings?: ProjectExportSettings;
+  aiMetadata?: AiMetadataDraft;
 }
+
+export type ShortFormDurationPreset = 15 | 30 | 60 | 90 | 100;
 
 export interface StudioSettings {
   defaultFormat: AspectFormat;
@@ -1074,6 +1078,8 @@ export interface StudioSettings {
   creatorUiMode?: CreatorUiMode;
   defaultUsername?: string;
   instagramBackendUrl?: string;
+  aiBackendUrl?: string;
+  aiDailyLimit?: number;
   favoriteInstagramTemplateIds?: string[];
   favoriteHotTemplateIds?: string[];
 }
@@ -1204,6 +1210,47 @@ export interface InstagramAccountState {
   manualUsernameFallback: string;
   connectedAt?: string;
   backendConfigured: boolean;
+}
+
+export type AiMusicGenre =
+  | 'Bhajan'
+  | 'Devotional'
+  | 'Desh Bhakti'
+  | 'Rajasthani Songs'
+  | 'Hindi Songs'
+  | 'Shayari'
+  | 'Folk'
+  | 'Romantic'
+  | 'Sad / Emotional'
+  | 'Pop / Independent'
+  | 'Other';
+
+export type AiMusicLanguage = 'hi' | 'en' | 'raj' | 'hi-en' | 'pa' | 'other';
+
+export interface AiMetadataDraft {
+  youtubeTitle: string;
+  youtubeDescription: string;
+  youtubeTagsInput: string;
+  hashtagsInput: string;
+  thumbnailText: string;
+  instagramCaption: string;
+  suggestedCategoryId: string;
+  detectedLanguage: AiMusicLanguage;
+  detectedGenre: AiMusicGenre;
+  uncertainties: string[];
+  source: 'openai-backend' | 'local-analyzer';
+  model?: string;
+  estimatedCostUsd?: number;
+  generatedAt: string;
+  approved: boolean;
+  approvedAt?: string;
+}
+
+export interface AiUsageBudget {
+  dailyLimit: number;
+  usedToday: number;
+  dateKey: string;
+  totalEstimatedCostUsd: number;
 }
 
 export type SongCategory = 'Desh Bhakti' | 'Bhajan' | 'Love' | 'Other Music';

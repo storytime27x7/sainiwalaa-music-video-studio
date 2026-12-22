@@ -9,6 +9,10 @@ import { isSafeMediaUrl, sanitizeMultilineText, sanitizeText } from './security'
 import { normalizeHookConfig } from './hookEngine';
 import { normalizeLayerOrder } from './easing';
 import { sanitizeSlideShowForStorage } from './slideUtils';
+import {
+  DEFAULT_SHORT_FORM_DURATION_SEC,
+  normalizeShortFormPreset,
+} from './shortFormDuration';
 
 const PROJECTS_KEY = 'sainiwalaa_studio_projects_v1';
 const SETTINGS_KEY = 'sainiwalaa_studio_settings_v1';
@@ -263,6 +267,7 @@ export function createShayariProject(name = 'New Shayari Reel'): StudioProject {
     scale: 1,
   };
   proj.shayariConfig = createDefaultShayariConfig();
+  proj.shortFormDurationSec = DEFAULT_SHORT_FORM_DURATION_SEC;
   return proj;
 }
 
@@ -303,6 +308,7 @@ export function createAffiliateProject(name = 'New Affiliate Product Reel'): Stu
     scale: 1,
   };
   proj.affiliateConfig = createDefaultAffiliateConfig();
+  proj.shortFormDurationSec = DEFAULT_SHORT_FORM_DURATION_SEC;
   return proj;
 }
 
@@ -372,6 +378,9 @@ export function normalizeProject(raw: Partial<StudioProject> & { id: string; nam
       : undefined,
     hookConfig: raw.hookConfig ? normalizeHookConfig(raw.hookConfig) : undefined,
     slideShowConfig: sanitizeSlideShowForStorage(raw.slideShowConfig),
+    shortFormDurationSec: raw.shortFormDurationSec
+      ? normalizeShortFormPreset(raw.shortFormDurationSec)
+      : undefined,
     exportSettings: raw.exportSettings
       ? { ...base.exportSettings!, ...raw.exportSettings }
       : base.exportSettings,
@@ -393,6 +402,8 @@ export function getDefaultSettings(): StudioSettings {
     creatorUiMode: 'simple',
     defaultUsername: '',
     instagramBackendUrl: '',
+    aiBackendUrl: '',
+    aiDailyLimit: 25,
   };
 }
 

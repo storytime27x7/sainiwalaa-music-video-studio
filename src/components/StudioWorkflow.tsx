@@ -16,9 +16,11 @@ import {
 } from 'lucide-react';
 import {
   FORMAT_SPECS,
+  type AiMetadataDraft,
   type AspectFormat,
   type CreatorUiMode,
   type ExportedVideoResult,
+  type ShortFormDurationPreset,
   type StudioProject,
   type TrackId,
   type VideoTemplate,
@@ -28,14 +30,21 @@ import { renderStudioFrame } from '../utils/canvasRenderer';
 import type { MediaSlot } from '../utils/mediaStorage';
 import { sanitizeText } from '../utils/security';
 import { AudioEditorPanel } from './AudioEditorPanel';
+import { AiMusicAssistantPanel } from './AiMusicAssistantPanel';
 import { ExportPanel } from './ExportPanel';
 import { HookEnginePanel } from './HookEnginePanel';
 import { LayerEditorPanel } from './LayerEditorPanel';
 import { PreviewStage } from './PreviewStage';
+import { ShortFormDurationBar } from './ShortFormDurationBar';
 import { SlideTemplateEditor } from './SlideTemplateEditor';
 import { TimelinePanel } from './TimelinePanel';
 import { VideoDesignerPanel, type DesignSection } from './VideoDesignerPanel';
 import { createDefaultHookConfig, inferHookCategoryFromTemplate } from '../utils/hookEngine';
+import {
+  DEFAULT_SHORT_FORM_DURATION_SEC,
+  applyShortFormDurationToProject,
+  isShortFormProject,
+} from '../utils/shortFormDuration';
 
 export type StudioStep = 1 | 2 | 3 | 4;
 
@@ -63,6 +72,9 @@ interface StudioWorkflowProps {
   onSendToYouTube: (res: ExportedVideoResult) => void;
   onReplayHook?: () => void;
   onPlayFullReel?: () => void;
+  aiBackendUrl?: string;
+  aiDailyLimit?: number;
+  onOpenYouTubeUpload?: () => void;
 }
 
 const STEPS: Array<{
@@ -101,6 +113,9 @@ export function StudioWorkflow({
   onSendToYouTube,
   onReplayHook,
   onPlayFullReel,
+  aiBackendUrl,
+  aiDailyLimit,
+  onOpenYouTubeUpload,
 }: StudioWorkflowProps) {
   const [step, setStep] = useState<StudioStep>(1);
   const [designSection, setDesignSection] = useState<DesignSection>('background');
@@ -108,6 +123,12 @@ export function StudioWorkflow({
   const [isHookSimPlaying, setIsHookSimPlaying] = useState(false);
 
   const trimStart = project.audioMeta?.trimStart ?? 0;
+  const isShortForm = isShortFormProject(project);
+  const handleSelectShortFormDuration = (preset: ShortFormDurationPreset) => {
+    onUpdateProject((p) =>
+      applyShortFormDurationToProject(p, preset, audioEngine.getBuffer()?.duration),
+    );
+  };
 
   const handleReplayHookLocal = () => {
     if (onReplayHook && hasAudioBuffer) {
@@ -231,7 +252,15 @@ export function StudioWorkflow({
             </button>
             <button
               type="button"
-              onClick={() => onUpdateProject((p) => ({ ...p, format: 'shorts' }))}
+              onClick={() =>
+                onUpdateProject((p) =>
+                  applyShortFormDurationToProject(
+                    { ...p, format: 'shorts' },
+                    p.shortFormDurationSec ?? DEFAULT_SHORT_FORM_DURATION_SEC,
+                    audioEngine.getBuffer()?.duration,
+                  ),
+                )
+              }
               className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md text-[11px] font-medium ${
                 project.format === 'shorts' ? 'bg-white/15 text-amber-300' : 'text-slate-400 hover:text-white'
               }`}
@@ -267,7 +296,7 @@ export function StudioWorkflow({
             Save Cover PNG
           </button>
 
-          {hasAudioBuffer && project.audioMeta && (
+          {!isShortForm && hasAudioBuffer && project.audioMeta && (
             <div className="inline-flex items-center gap-1 text-[11px] text-slate-400">
               {([15, 30, 60] as const).map((sec) => (
                 <button
@@ -295,6 +324,22 @@ export function StudioWorkflow({
             : 'Full timeline, audio, lighting, color grading & FX controls'}
         </span>
       </div>
+
+      {isShortForm && (
+        <ShortFormDurationBar
+          project={project}
+          sourceAudioDurationSec={audioEngine.getBuffer()?.duration}
+          onSelectDuration={handleSelectShortFormDuration}
+          compact
+          label={
+            project.instagramStyleId
+              ? 'Instagram Reel Duration'
+              : project.slideShowConfig?.enabled
+                ? 'Short Template Duration'
+                : 'YouTube Shorts / Reel Duration'
+          }
+        />
+      )}
 
       {uiMode === 'simple' && (
         <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-1.5">
@@ -364,22 +409,36 @@ export function StudioWorkflow({
         })}
       </nav>
 
-      {/* STEP 1 — ADD SONG */}
+      {/* STEP 1 — ADD SONG + AI MUSIC ASSISTANT */}
       {step === 1 && (
-        <AudioEditorPanel
-          audioMeta={project.audioMeta}
-          currentAbsoluteTime={currentAbsoluteTime}
-          isPlaying={isPlaying}
-          onUploadAudio={onUploadAudio}
-          onRemoveAudio={onRemoveAudio}
-          onPlayPause={onPlayPause}
-          onStop={onStop}
-          onPreviewTrim={onPreviewTrim}
-          onSeek={onSeekAbsolute}
-          onUpdateTrim={onUpdateTrim}
-          onUpdateVolume={onUpdateVolume}
-          onContinue={() => setStep(2)}
-        />
+        <div className="space-y-4">
+          <AudioEditorPanel
+            audioMeta={project.audioMeta}
+            currentAbsoluteTime={currentAbsoluteTime}
+            isPlaying={isPlaying}
+            onUploadAudio={onUploadAudio}
+            onRemoveAudio={onRemoveAudio}
+            onPlayPause={onPlayPause}
+            onStop={onStop}
+            onPreviewTrim={onPreviewTrim}
+            onSeek={onSeekAbsolute}
+            onUpdateTrim={onUpdateTrim}
+            onUpdateVolume={onUpdateVolume}
+            onContinue={() => setStep(2)}
+          />
+          <AiMusicAssistantPanel
+            project={project}
+            aiBackendUrl={aiBackendUrl}
+            aiDailyLimit={aiDailyLimit}
+            compact
+            onSaveDraft={(draft: AiMetadataDraft) =>
+              onUpdateProject((p) => ({ ...p, aiMetadata: draft }))
+            }
+            onApplyToYouTube={(_draft, navigateNow) => {
+              if (navigateNow) onOpenYouTubeUpload?.();
+            }}
+          />
+        </div>
       )}
 
       {/* STEP 2 — VIDEO DESIGN */}
@@ -424,6 +483,7 @@ export function StudioWorkflow({
           {project.slideShowConfig?.enabled && (
             <SlideTemplateEditor
               project={project}
+              sourceAudioDurationSec={audioEngine.getBuffer()?.duration}
               onUpdateProject={onUpdateProject}
               onJumpToMusic={() => setStep(1)}
               onJumpToPreview={() => setStep(3)}
@@ -623,6 +683,7 @@ export function StudioWorkflow({
             defaultLowMemory={defaultLowMemory}
             onChangeFormat={(format) => onUpdateProject((p) => ({ ...p, format }))}
             onChangeFps={(fps) => onUpdateProject((p) => ({ ...p, fps }))}
+            onChangeShortFormDuration={handleSelectShortFormDuration}
             onExportComplete={onExportComplete}
             onSendToYouTube={onSendToYouTube}
             onBackToPreview={() => setStep(3)}

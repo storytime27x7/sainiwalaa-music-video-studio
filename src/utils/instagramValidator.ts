@@ -121,11 +121,14 @@ export function validateReelForInstagram(video: ExportedVideoResult | null): Ree
   const blobType = video.blob?.type || '';
   const isMp4 =
     /\.mp4$/i.test(video.fileName) || blobType.toLowerCase().includes('mp4');
-  const durationOk = video.duration >= 5 && video.duration <= 90;
+  const durationOk = video.duration >= 5 && video.duration <= 100;
   const sizeMb = video.sizeBytes / (1024 * 1024);
   const sizeOk = video.sizeBytes > 0 && sizeMb <= 1000;
   const warnings: string[] = [];
 
+  if (video.duration > 90 && video.duration <= 100) {
+    warnings.push(`Duration is ${video.duration.toFixed(1)}s — allowed for Studio short-form (max 100s), though Instagram API recommends ≤90s.`);
+  }
   if (sizeMb > 100 && sizeMb <= 1000) {
     warnings.push(`Large file (${sizeMb.toFixed(1)} MB) — Meta uploads work fastest under 100 MB.`);
   }
@@ -150,7 +153,7 @@ export function validateReelForInstagram(video: ExportedVideoResult | null): Ree
       label: 'Reel Duration',
       passed: durationOk,
       value: `${video.duration.toFixed(1)}s`,
-      requirement: '5s to 90s for Reels API publishing',
+      requirement: '5s to 100s short-form max (≤90s recommended for Reels API)',
     },
     {
       label: 'File Size',
@@ -164,6 +167,36 @@ export function validateReelForInstagram(video: ExportedVideoResult | null): Ree
     valid: checks.every((c) => c.passed),
     checks,
     warnings,
+  };
+}
+
+/**
+ * Validates any exported short-form MP4 (YouTube Shorts or Instagram Reels) for 9:16 output,
+ * <=100s ceiling, and frame-accurate duration alignment against the selected preset.
+ */
+export function validateShortFormExport(
+  video: ExportedVideoResult | null,
+  expectedDurationSec?: number,
+): ReelValidationResult {
+  const base = validateReelForInstagram(video);
+  if (!video || !expectedDurationSec || expectedDurationSec <= 0) {
+    return base;
+  }
+  const diff = Math.abs(video.duration - expectedDurationSec);
+  const aligned = diff <= 0.5;
+  const checks: ReelSpecCheck[] = [
+    ...base.checks,
+    {
+      label: 'Duration Match',
+      passed: aligned,
+      value: `${video.duration.toFixed(2)}s vs ${expectedDurationSec.toFixed(2)}s target`,
+      requirement: 'Matches selected short-form duration (±0.5s)',
+    },
+  ];
+  return {
+    valid: checks.every((c) => c.passed),
+    checks,
+    warnings: base.warnings,
   };
 }
 

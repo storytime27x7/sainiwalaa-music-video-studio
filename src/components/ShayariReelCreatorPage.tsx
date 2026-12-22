@@ -24,6 +24,9 @@ import { createDefaultShayariConfig } from '../utils/projectStorage';
 import { sanitizeMultilineText, sanitizeText } from '../utils/security';
 import { formatTime } from '../utils/srt';
 import { ExportPanel } from './ExportPanel';
+import { ShortFormDurationBar } from './ShortFormDurationBar';
+import { applyShortFormDurationToProject } from '../utils/shortFormDuration';
+import type { ShortFormDurationPreset } from '../types/studio';
 import { PreviewStage } from './PreviewStage';
 
 interface ShayariReelCreatorPageProps {
@@ -233,6 +236,12 @@ export function ShayariReelCreatorPage({
             defaultLowMemory={defaultLowMemory}
             onChangeFormat={(format) => onUpdateProject((p) => ({ ...p, format }))}
             onChangeFps={(fps) => onUpdateProject((p) => ({ ...p, fps }))}
+            onChangeShortFormDuration={(preset: ShortFormDurationPreset) => {
+              onUpdateProject((p) =>
+                applyShortFormDurationToProject(p, preset, audioEngine.getBuffer()?.duration),
+              );
+              setStatusMsg(`Shayari Reel set to ${preset}s — slides distributed after Hook Intro.`);
+            }}
             onExportComplete={onExportComplete}
             onSendToYouTube={onSendToYouTube}
             onBackToPreview={() => setShowExport(false)}
@@ -362,6 +371,18 @@ export function ShayariReelCreatorPage({
 
           {/* Right: Slides & Audio Controls */}
           <div className="xl:col-span-7 space-y-4">
+            <ShortFormDurationBar
+              project={project}
+              sourceAudioDurationSec={audioEngine.getBuffer()?.duration}
+              onSelectDuration={(preset: ShortFormDurationPreset) => {
+                onUpdateProject((p) =>
+                  applyShortFormDurationToProject(p, preset, audioEngine.getBuffer()?.duration),
+                );
+                setStatusMsg(`Shayari Reel set to ${preset}s — slides distributed after Hook Intro.`);
+              }}
+              label="Shayari Reel Duration"
+            />
+
             {/* Audio Picker */}
             <div className="p-4 rounded-xl bg-[#0D1322] border border-white/[0.08] space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-2">

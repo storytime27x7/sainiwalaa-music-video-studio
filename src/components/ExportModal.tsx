@@ -1,5 +1,10 @@
 import { Film, X } from 'lucide-react';
-import type { AspectFormat, ExportedVideoResult, StudioProject } from '../types/studio';
+import type {
+  AspectFormat,
+  ExportedVideoResult,
+  ShortFormDurationPreset,
+  StudioProject,
+} from '../types/studio';
 import { ExportPanel } from './ExportPanel';
 
 interface ExportModalProps {
@@ -10,6 +15,7 @@ interface ExportModalProps {
   defaultLowMemory: boolean;
   onChangeFormat?: (format: AspectFormat) => void;
   onChangeFps?: (fps: 24 | 30) => void;
+  onChangeShortFormDuration?: (preset: ShortFormDurationPreset) => void;
   onExportComplete: (result: ExportedVideoResult) => void;
   onSendToYouTube: (result: ExportedVideoResult) => void;
 }
@@ -22,6 +28,7 @@ export function ExportModal({
   defaultLowMemory,
   onChangeFormat,
   onChangeFps,
+  onChangeShortFormDuration,
   onExportComplete,
   onSendToYouTube,
 }: ExportModalProps) {
@@ -55,6 +62,7 @@ export function ExportModal({
             defaultLowMemory={defaultLowMemory}
             onChangeFormat={onChangeFormat}
             onChangeFps={onChangeFps}
+            onChangeShortFormDuration={onChangeShortFormDuration}
             onExportComplete={onExportComplete}
             onSendToYouTube={onSendToYouTube}
             onCloseModal={onClose}

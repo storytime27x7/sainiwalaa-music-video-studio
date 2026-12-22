@@ -209,8 +209,20 @@ export function computeDeterministicAudioFrame(
   };
 }
 
+export interface AudioSliceOptions {
+  /** Smooth fade-out length applied at the end of the overall timeline or audio clip (seconds). */
+  fadeOutSec?: number;
+  /** Pad trailing silence so output duration matches exact selected short-form duration when audio is shorter. */
+  padToDurationSec?: number;
+  /** Start offset of this slice within the overall export timeline (seconds). */
+  segmentStartSec?: number;
+  /** Total export timeline duration (seconds), used so multi-segment exports fade only at the true end. */
+  totalDurationSec?: number;
+}
+
 /**
  * Extracts a trimmed, gain-adjusted stereo planar Float32 slice for WebCodecs AudioData encoding.
+ * Optionally applies a smooth cosine/linear fade-out and pads trailing silence when source audio is shorter than target duration.
  */
 export function extractTrimmedStereoPlanar(
   audioBuffer: AudioBuffer,
@@ -218,21 +230,51 @@ export function extractTrimmedStereoPlanar(
   trimEndSec: number,
   volume = 1,
   targetSampleRate?: number,
+  options?: AudioSliceOptions,
 ): PcmStereoData {
   const srcRate = audioBuffer.sampleRate;
   const startSample = Math.max(0, Math.floor(trimStartSec * srcRate));
-  const endSample = Math.min(audioBuffer.length, Math.floor(trimEndSec * srcRate));
-  const frameCount = Math.max(1, endSample - startSample);
+  const clampedEndSample = Math.min(audioBuffer.length, Math.max(startSample, Math.floor(trimEndSec * srcRate)));
+  const rawFrameCount = Math.max(0, clampedEndSample - startSample);
+  const targetFrameCount =
+    options?.padToDurationSec && options.padToDurationSec > 0
+      ? Math.max(1, Math.round(options.padToDurationSec * srcRate))
+      : Math.max(1, rawFrameCount);
+  const copyCount = Math.min(rawFrameCount, targetFrameCount);
   const safeVol = Math.max(0, Math.min(1.5, volume));
 
   const srcL = audioBuffer.getChannelData(0);
   const srcR = audioBuffer.numberOfChannels > 1 ? audioBuffer.getChannelData(1) : srcL;
 
-  let left: Float32Array = new Float32Array(frameCount);
-  let right: Float32Array = new Float32Array(frameCount);
-  for (let i = 0; i < frameCount; i++) {
-    const l = srcL[startSample + i] * safeVol;
-    const r = srcR[startSample + i] * safeVol;
+  let left: Float32Array = new Float32Array(targetFrameCount);
+  let right: Float32Array = new Float32Array(targetFrameCount);
+
+  const fadeOutSec = Math.max(0, options?.fadeOutSec ?? 0);
+  const fadeOutSamples = fadeOutSec > 0 ? Math.max(1, Math.round(fadeOutSec * srcRate)) : 0;
+  const segStartSec = options?.segmentStartSec ?? 0;
+  const totalDurSec = options?.totalDurationSec ?? (copyCount / srcRate + segStartSec);
+  const totalAudioEndSample = Math.round(totalDurSec * srcRate);
+  const segStartSample = Math.round(segStartSec * srcRate);
+  // If audio ends before targetFrameCount (short song padded with silence), fade out at end of actual audio;
+  // otherwise anchor to totalAudioEndSample so intermediate multi-segment slices never fade out mid-video.
+  const fadeAnchorSample =
+    copyCount < targetFrameCount
+      ? segStartSample + copyCount
+      : totalAudioEndSample;
+
+  for (let i = 0; i < copyCount; i++) {
+    let gain = safeVol;
+    if (fadeOutSamples > 0) {
+      const globalSample = segStartSample + i;
+      const distToFadeEnd = fadeAnchorSample - globalSample;
+      if (distToFadeEnd <= fadeOutSamples) {
+        const t = Math.max(0, Math.min(1, distToFadeEnd / fadeOutSamples));
+        // Smooth equal-power cosine curve avoids clicks and sounds natural
+        gain *= Math.sin((t * Math.PI) / 2);
+      }
+    }
+    const l = srcL[startSample + i] * gain;
+    const r = srcR[startSample + i] * gain;
     left[i] = l < -1 ? -1 : l > 1 ? 1 : l;
     right[i] = r < -1 ? -1 : r > 1 ? 1 : r;
   }
@@ -253,18 +295,25 @@ export function extractTrimmedStereoPlanar(
 
 /**
  * Encodes a trimmed AudioBuffer slice into a 16-bit PCM WAV Blob in memory.
+ * Optionally applies a smooth fade-out and pads trailing silence to match exact short-form video duration.
  */
 export function encodeAudioBufferToWav(
   audioBuffer: AudioBuffer,
   trimStartSec: number,
   trimEndSec: number,
   volume = 1,
+  options?: AudioSliceOptions,
 ): Uint8Array {
   const sampleRate = audioBuffer.sampleRate;
   const numChannels = Math.min(2, audioBuffer.numberOfChannels);
   const startSample = Math.max(0, Math.floor(trimStartSec * sampleRate));
-  const endSample = Math.min(audioBuffer.length, Math.floor(trimEndSec * sampleRate));
-  const frameCount = Math.max(1, endSample - startSample);
+  const clampedEndSample = Math.min(audioBuffer.length, Math.max(startSample, Math.floor(trimEndSec * sampleRate)));
+  const rawFrameCount = Math.max(0, clampedEndSample - startSample);
+  const frameCount =
+    options?.padToDurationSec && options.padToDurationSec > 0
+      ? Math.max(1, Math.round(options.padToDurationSec * sampleRate))
+      : Math.max(1, rawFrameCount);
+  const copyCount = Math.min(rawFrameCount, frameCount);
 
   const bytesPerSample = 2;
   const dataByteLength = frameCount * numChannels * bytesPerSample;
@@ -296,16 +345,37 @@ export function encodeAudioBufferToWav(
     channels.push(audioBuffer.getChannelData(c));
   }
 
+  const fadeOutSec = Math.max(0, options?.fadeOutSec ?? 0);
+  const fadeOutSamples = fadeOutSec > 0 ? Math.max(1, Math.round(fadeOutSec * sampleRate)) : 0;
+  const segStartSec = options?.segmentStartSec ?? 0;
+  const totalDurSec = options?.totalDurationSec ?? (copyCount / sampleRate + segStartSec);
+  const totalAudioEndSample = Math.round(totalDurSec * sampleRate);
+  const segStartSample = Math.round(segStartSec * sampleRate);
+  const fadeAnchorSample =
+    copyCount < frameCount
+      ? segStartSample + copyCount
+      : totalAudioEndSample;
+
   let offset = 44;
   const safeVol = Math.max(0, Math.min(1.5, volume));
-  for (let i = 0; i < frameCount; i++) {
+  for (let i = 0; i < copyCount; i++) {
+    let gain = safeVol;
+    if (fadeOutSamples > 0) {
+      const globalSample = segStartSample + i;
+      const distToFadeEnd = fadeAnchorSample - globalSample;
+      if (distToFadeEnd <= fadeOutSamples) {
+        const t = Math.max(0, Math.min(1, distToFadeEnd / fadeOutSamples));
+        gain *= Math.sin((t * Math.PI) / 2);
+      }
+    }
     for (let c = 0; c < numChannels; c++) {
-      const raw = channels[c][startSample + i] * safeVol;
+      const raw = channels[c][startSample + i] * gain;
       const clamped = Math.max(-1, Math.min(1, raw));
       view.setInt16(offset, clamped < 0 ? clamped * 0x8000 : clamped * 0x7fff, true);
       offset += 2;
     }
   }
+  // Remaining samples from copyCount..frameCount are already zeroed (clean silence)
 
   return new Uint8Array(buffer);
 }

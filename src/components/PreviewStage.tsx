@@ -14,6 +14,7 @@ import type { AudioStudioEngine } from '../utils/audioAnalysis';
 import { renderStudioFrame, type RenderResources } from '../utils/canvasRenderer';
 import { ALL_STUDIO_FONT_FAMILIES, ensureStudioFontsLoaded } from '../utils/fonts';
 import { loadCategorizedMedia } from '../utils/mediaStorage';
+import { isShortFormProject, resolveShortFormDuration } from '../utils/shortFormDuration';
 import { findActiveCaption, formatTime } from '../utils/srt';
 import type { DesignSection } from './VideoDesignerPanel';
 
@@ -323,9 +324,12 @@ export function PreviewStage({
   }, [project, audioEngine, timelineTimeSec, isPlaying, fontTick]);
 
   const spec = FORMAT_SPECS[project.format];
-  const totalDur = project.audioMeta
-    ? Math.max(0.5, project.audioMeta.trimEnd - project.audioMeta.trimStart)
-    : 180;
+  const sourceDur = audioEngine.getBuffer()?.duration ?? project.audioMeta?.duration ?? 0;
+  const totalDur = isShortFormProject(project)
+    ? resolveShortFormDuration(project, sourceDur).effectiveDurationSec
+    : project.audioMeta
+      ? Math.max(0.5, project.audioMeta.trimEnd - project.audioMeta.trimStart)
+      : 180;
   const hasAudio = Boolean(audioEngine.getBuffer() && project.audioMeta);
   const activeCue = findActiveCaption(project.captions, timelineTimeSec);
 
