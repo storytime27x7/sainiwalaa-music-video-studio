@@ -19,6 +19,7 @@ import {
   type AiMetadataDraft,
   type AspectFormat,
   type CreatorUiMode,
+  type ExportLifecycleStatus,
   type ExportedVideoResult,
   type ShortFormDurationPreset,
   type StudioProject,
@@ -69,6 +70,7 @@ interface StudioWorkflowProps {
   onSaveMediaFile?: (slot: MediaSlot, file: File | null) => void;
   onApplyTemplate: (template: VideoTemplate) => void;
   onExportComplete: (res: ExportedVideoResult) => void;
+  onExportLifecycleChange?: (status: ExportLifecycleStatus, message?: string) => void;
   onSendToYouTube: (res: ExportedVideoResult) => void;
   onReplayHook?: () => void;
   onPlayFullReel?: () => void;
@@ -110,6 +112,7 @@ export function StudioWorkflow({
   onSaveMediaFile,
   onApplyTemplate,
   onExportComplete,
+  onExportLifecycleChange,
   onSendToYouTube,
   onReplayHook,
   onPlayFullReel,
@@ -685,6 +688,7 @@ export function StudioWorkflow({
             onChangeFps={(fps) => onUpdateProject((p) => ({ ...p, fps }))}
             onChangeShortFormDuration={handleSelectShortFormDuration}
             onExportComplete={onExportComplete}
+            onExportLifecycleChange={onExportLifecycleChange}
             onSendToYouTube={onSendToYouTube}
             onBackToPreview={() => setStep(3)}
           />

@@ -230,6 +230,7 @@ export const AFFILIATE_BUSINESS_TEMPLATES: AffiliateBusinessTemplate[] = [
     compositionStyle: 'Arch Pedestal Editorial',
     recommendedEffectLevel: 'professional',
     logoPlacement: 'top-right',
+    defaultHookStyle: 'warm-showcase',
     palette: ['#0E0D0C', '#1F1B16', '#C9A45C'],
     badgeColor: '#C9A45C',
     accentColor: '#E9D3A1',
@@ -269,6 +270,7 @@ export const AFFILIATE_BUSINESS_TEMPLATES: AffiliateBusinessTemplate[] = [
     compositionStyle: 'High-Contrast Retail Deal',
     recommendedEffectLevel: 'cinematic',
     logoPlacement: 'top-left',
+    defaultHookStyle: 'price-reveal',
     palette: ['#18080A', '#3B0E12', '#FACC15'],
     badgeColor: '#DC2626',
     accentColor: '#FDE047',
@@ -308,6 +310,7 @@ export const AFFILIATE_BUSINESS_TEMPLATES: AffiliateBusinessTemplate[] = [
     compositionStyle: 'Spec-Rail Product Card',
     recommendedEffectLevel: 'professional',
     logoPlacement: 'top-left',
+    defaultHookStyle: 'feature-reveal',
     palette: ['#0B111C', '#142033', '#38BDF8'],
     badgeColor: '#0284C7',
     accentColor: '#7DD3FC',
@@ -347,6 +350,7 @@ export const AFFILIATE_BUSINESS_TEMPLATES: AffiliateBusinessTemplate[] = [
     compositionStyle: 'Asymmetric Magazine Split',
     recommendedEffectLevel: 'minimal',
     logoPlacement: 'top-right',
+    defaultHookStyle: 'editorial-split',
     palette: ['#F4EFE9', '#EAE1D6', '#2B211B'],
     badgeColor: '#2B211B',
     accentColor: '#8B5E3C',
@@ -386,6 +390,7 @@ export const AFFILIATE_BUSINESS_TEMPLATES: AffiliateBusinessTemplate[] = [
     compositionStyle: 'Soft Daylight Studio Arch',
     recommendedEffectLevel: 'minimal',
     logoPlacement: 'top-left',
+    defaultHookStyle: 'warm-showcase',
     palette: ['#FDF6F4', '#F6E6E2', '#9D4B5D'],
     badgeColor: '#9D4B5D',
     accentColor: '#C06C84',
@@ -425,6 +430,7 @@ export const AFFILIATE_BUSINESS_TEMPLATES: AffiliateBusinessTemplate[] = [
     compositionStyle: 'Daylight Lifestyle Split',
     recommendedEffectLevel: 'minimal',
     logoPlacement: 'top-left',
+    defaultHookStyle: 'editorial-split',
     palette: ['#F7F2EA', '#ECE2D3', '#B45A32'],
     badgeColor: '#B45A32',
     accentColor: '#8C4323',
@@ -463,6 +469,7 @@ export const AFFILIATE_BUSINESS_TEMPLATES: AffiliateBusinessTemplate[] = [
     compositionStyle: 'Menu Plate Spotlight',
     recommendedEffectLevel: 'professional',
     logoPlacement: 'top-left',
+    defaultHookStyle: 'warm-showcase',
     palette: ['#FFF8EE', '#F4E5CE', '#C2410C'],
     badgeColor: '#C2410C',
     accentColor: '#EA580C',
@@ -501,6 +508,7 @@ export const AFFILIATE_BUSINESS_TEMPLATES: AffiliateBusinessTemplate[] = [
     compositionStyle: 'Diagonal Split Performance',
     recommendedEffectLevel: 'cinematic',
     logoPlacement: 'top-right',
+    defaultHookStyle: 'feature-reveal',
     palette: ['#0B0F0D', '#16211B', '#84CC16'],
     badgeColor: '#84CC16',
     accentColor: '#BEF264',
@@ -540,6 +548,7 @@ export const AFFILIATE_BUSINESS_TEMPLATES: AffiliateBusinessTemplate[] = [
     compositionStyle: 'Macro Velvet Dial',
     recommendedEffectLevel: 'professional',
     logoPlacement: 'top-left',
+    defaultHookStyle: 'product-reveal',
     palette: ['#0A0D12', '#171E28', '#C6A667'],
     badgeColor: '#C6A667',
     accentColor: '#EBD9B2',
@@ -579,6 +588,7 @@ export const AFFILIATE_BUSINESS_TEMPLATES: AffiliateBusinessTemplate[] = [
     compositionStyle: 'Bright Bento Showcase',
     recommendedEffectLevel: 'minimal',
     logoPlacement: 'top-left',
+    defaultHookStyle: 'price-reveal',
     palette: ['#F0F9FF', '#FEF9EE', '#F43F5E'],
     badgeColor: '#F43F5E',
     accentColor: '#0284C7',
@@ -617,6 +627,7 @@ export const AFFILIATE_BUSINESS_TEMPLATES: AffiliateBusinessTemplate[] = [
     compositionStyle: 'Wide Showroom Spec Strip',
     recommendedEffectLevel: 'professional',
     logoPlacement: 'top-left',
+    defaultHookStyle: 'feature-reveal',
     palette: ['#0F1115', '#1F232B', '#F97316'],
     badgeColor: '#EA580C',
     accentColor: '#FDBA74',
@@ -655,6 +666,7 @@ export const AFFILIATE_BUSINESS_TEMPLATES: AffiliateBusinessTemplate[] = [
     compositionStyle: 'Boarding-Pass Split Card',
     recommendedEffectLevel: 'professional',
     logoPlacement: 'top-left',
+    defaultHookStyle: 'editorial-split',
     palette: ['#EDF5F8', '#DCE9EE', '#0F4C5C'],
     badgeColor: '#0F4C5C',
     accentColor: '#D97706',
@@ -693,6 +705,7 @@ export const AFFILIATE_BUSINESS_TEMPLATES: AffiliateBusinessTemplate[] = [
     compositionStyle: 'Royal Jharokha Heritage',
     recommendedEffectLevel: 'professional',
     logoPlacement: 'top-right',
+    defaultHookStyle: 'warm-showcase',
     palette: ['#2B0A13', '#4B1422', '#E5B45B'],
     badgeColor: '#D9A441',
     accentColor: '#FDE68A',
@@ -732,6 +745,7 @@ export const AFFILIATE_BUSINESS_TEMPLATES: AffiliateBusinessTemplate[] = [
     compositionStyle: 'Gallery White Hero',
     recommendedEffectLevel: 'minimal',
     logoPlacement: 'top-left',
+    defaultHookStyle: 'product-reveal',
     palette: ['#FFFFFF', '#F5F4F0', '#111827'],
     badgeColor: '#111827',
     accentColor: '#4B5563',
@@ -774,6 +788,7 @@ export const AFFILIATE_BUSINESS_TEMPLATES: AffiliateBusinessTemplate[] = [
     compositionStyle: 'Multi-Tile Grid Collage',
     recommendedEffectLevel: 'professional',
     logoPlacement: 'top-left',
+    defaultHookStyle: 'product-reveal',
     palette: ['#0F172A', '#1E293B', '#F59E0B'],
     badgeColor: '#F59E0B',
     accentColor: '#FDE68A',
@@ -820,7 +835,7 @@ export function getAffiliateTemplateById(
 export function applyAffiliateTemplatePreservingDetails(
   current: AffiliateReelConfig,
   tpl: AffiliateBusinessTemplate,
-  options?: { replaceEmptyFeatures?: boolean },
+  options?: { replaceEmptyFeatures?: boolean; preferredDurationSec?: number },
 ): AffiliateReelConfig {
   const existingFeatures = current.features ?? [];
   const nextFeatures: AffiliateFeatureItem[] =
@@ -836,12 +851,23 @@ export function applyAffiliateTemplatePreservingDetails(
           enabled: true,
         }));
 
-  const nextDuration = current.totalDurationPreset ?? tpl.defaultDurationPreset;
+  const rawDuration =
+    options?.preferredDurationSec ??
+    current.totalDurationPreset ??
+    90;
+  const clampedDuration = Math.max(15, Math.min(100, Math.round(rawDuration))) as
+    | 15
+    | 20
+    | 30
+    | 60
+    | 90
+    | 100;
   const recommendedLevel = tpl.recommendedEffectLevel ?? 'professional';
 
   return {
     ...current,
     templateId: tpl.id,
+    hookStyle: current.hookStyle ?? tpl.defaultHookStyle ?? 'product-reveal',
     badgeColor: tpl.badgeColor,
     accentColor: tpl.accentColor,
     ctaAnimation: tpl.defaultCtaAnimation,
@@ -858,8 +884,8 @@ export function applyAffiliateTemplatePreservingDetails(
       bgColor1: tpl.palette[0],
       bgColor2: tpl.palette[1],
     },
-    totalDurationPreset: nextDuration,
-    scenes: createDefaultAffiliateScenes(nextDuration),
+    totalDurationPreset: clampedDuration,
+    scenes: createDefaultAffiliateScenes(clampedDuration),
     photos: current.photos.map((p) => ({
       ...p,
       motion: p.motion || tpl.defaultMotion,

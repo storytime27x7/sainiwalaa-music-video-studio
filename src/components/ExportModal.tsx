@@ -1,6 +1,7 @@
 import { Film, X } from 'lucide-react';
 import type {
   AspectFormat,
+  ExportLifecycleStatus,
   ExportedVideoResult,
   ShortFormDurationPreset,
   StudioProject,
@@ -17,6 +18,7 @@ interface ExportModalProps {
   onChangeFps?: (fps: 24 | 30) => void;
   onChangeShortFormDuration?: (preset: ShortFormDurationPreset) => void;
   onExportComplete: (result: ExportedVideoResult) => void;
+  onExportLifecycleChange?: (status: ExportLifecycleStatus, message?: string) => void;
   onSendToYouTube: (result: ExportedVideoResult) => void;
 }
 
@@ -30,6 +32,7 @@ export function ExportModal({
   onChangeFps,
   onChangeShortFormDuration,
   onExportComplete,
+  onExportLifecycleChange,
   onSendToYouTube,
 }: ExportModalProps) {
   if (!open) return null;
@@ -64,6 +67,7 @@ export function ExportModal({
             onChangeFps={onChangeFps}
             onChangeShortFormDuration={onChangeShortFormDuration}
             onExportComplete={onExportComplete}
+            onExportLifecycleChange={onExportLifecycleChange}
             onSendToYouTube={onSendToYouTube}
             onCloseModal={onClose}
           />

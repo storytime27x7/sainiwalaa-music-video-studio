@@ -895,6 +895,7 @@ export interface AffiliateBusinessTemplate {
   recommendedEffectLevel?: EffectLevel;
   compositionStyle?: string;
   logoPlacement?: LogoPlacement;
+  defaultHookStyle?: AffiliateHookStyle;
 }
 
 export interface AffiliateProductPhoto {
@@ -946,7 +947,26 @@ export interface AffiliateReelConfig {
   effectLevel?: EffectLevel;
   priceAnimation?: AffiliatePriceAnimation;
   discountAnimation?: AffiliateDiscountAnimation;
+  hookStyle?: AffiliateHookStyle;
+  brandWebsite?: string;
+  brandPrimaryColor?: string;
+  brandAccentColor?: string;
 }
+
+export type AffiliateHookStyle =
+  | 'product-reveal'
+  | 'price-reveal'
+  | 'feature-reveal'
+  | 'editorial-split'
+  | 'warm-showcase';
+
+export type ExportLifecycleStatus =
+  | 'idle'
+  | 'exporting'
+  | 'ready'
+  | 'download-started'
+  | 'failed'
+  | 'recovery';
 
 export type ExportPresetId =
   | 'low-mem-480p'

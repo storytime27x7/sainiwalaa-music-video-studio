@@ -9,6 +9,7 @@ import {
   Upload,
 } from 'lucide-react';
 import type {
+  ExportLifecycleStatus,
   ExportedVideoResult,
   LibrarySong,
   LogoPlacement,
@@ -43,6 +44,7 @@ interface ShayariReelCreatorPageProps {
   onStop: () => void;
   onUpdateProject: (updater: (prev: StudioProject) => StudioProject) => void;
   onExportComplete: (res: ExportedVideoResult) => void;
+  onExportLifecycleChange?: (status: ExportLifecycleStatus, message?: string) => void;
   onSendToYouTube: (res: ExportedVideoResult) => void;
 }
 
@@ -68,6 +70,7 @@ export function ShayariReelCreatorPage({
   onStop,
   onUpdateProject,
   onExportComplete,
+  onExportLifecycleChange,
   onSendToYouTube,
 }: ShayariReelCreatorPageProps) {
   const [librarySongs, setLibrarySongs] = useState<LibrarySong[]>([]);
@@ -243,6 +246,7 @@ export function ShayariReelCreatorPage({
               setStatusMsg(`Shayari Reel set to ${preset}s — slides distributed after Hook Intro.`);
             }}
             onExportComplete={onExportComplete}
+            onExportLifecycleChange={onExportLifecycleChange}
             onSendToYouTube={onSendToYouTube}
             onBackToPreview={() => setShowExport(false)}
           />

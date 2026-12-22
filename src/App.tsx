@@ -21,6 +21,7 @@ import { TermsOfServicePage } from './components/TermsOfServicePage';
 import { TopBar } from './components/TopBar';
 import { YouTubeUploadPage } from './components/YouTubeUploadPage';
 import type {
+  ExportLifecycleStatus,
   ExportedVideoResult,
   HotSlideTemplate,
   InstagramReelTemplate,
@@ -46,12 +47,20 @@ import {
   clearAllProjectMedia,
   deleteAllMediaForProject,
   deleteProjectMediaSlot,
+  listCategorizedMedia,
   loadProjectMedia,
   saveCategorizedMedia,
   saveProjectMedia,
   type MediaSlot,
 } from './utils/mediaStorage';
-import { getUrlPathForPage, resolvePageFromLocation } from './utils/navigation';
+import {
+  getUrlPathForPage,
+  loadLastRoute,
+  resolvePageFromLocation,
+  resolveProjectIdFromLocation,
+  saveLastRoute,
+} from './utils/navigation';
+import { scheduleBlobUrlRevoke, triggerMp4Download } from './utils/videoExporter';
 import {
   createAffiliateProject,
   createDefaultTracks,
@@ -72,8 +81,19 @@ export default function App() {
     return stored.length > 0 ? stored : [createNewProject('Midnight Echoes Session')];
   });
   const [activeId, setActiveId] = useState<string>(() => {
-    const savedId = getActiveProjectId();
     const stored = loadProjectsFromStorage();
+    if (typeof window !== 'undefined') {
+      const urlProjectId = resolveProjectIdFromLocation(
+        window.location.search,
+        window.location.hash,
+      );
+      if (urlProjectId && stored.some((p) => p.id === urlProjectId)) return urlProjectId;
+      const lastRoute = loadLastRoute();
+      if (lastRoute?.projectId && stored.some((p) => p.id === lastRoute.projectId)) {
+        return lastRoute.projectId;
+      }
+    }
+    const savedId = getActiveProjectId();
     if (savedId && stored.some((p) => p.id === savedId)) return savedId;
     return stored[0]?.id ?? '';
   });
@@ -82,20 +102,30 @@ export default function App() {
     projects.find((p) => p.id === activeId) ?? projects[0];
 
   const [librarySongs, setLibrarySongs] = useState<LibrarySong[]>(() => loadMusicLibrary());
-  const [activePage, setActivePage] = useState<PageId>(() =>
-    typeof window !== 'undefined'
-      ? resolvePageFromLocation(
-          window.location.pathname,
-          window.location.hash,
-          window.location.search,
-        )
-      : 'dashboard',
-  );
+  const [activePage, setActivePage] = useState<PageId>(() => {
+    if (typeof window === 'undefined') return 'dashboard';
+    const hasExplicitRoute = Boolean(
+      window.location.search.includes('page=') ||
+        window.location.hash.replace(/^#\/?/, '').trim() ||
+        (window.location.pathname && window.location.pathname !== '/'),
+    );
+    const urlPage = resolvePageFromLocation(
+      window.location.pathname,
+      window.location.hash,
+      window.location.search,
+    );
+    if (hasExplicitRoute) return urlPage;
+    const saved = loadLastRoute();
+    return saved?.page ?? urlPage;
+  });
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [exportModalOpen, setExportModalOpen] = useState(false);
   const [saveFeedback, setSaveFeedback] = useState<string | null>(null);
   const [saveState, setSaveState] = useState<SaveStateStatus>('idle');
   const [interruptedJobs, setInterruptedJobs] = useState<RenderJobRecord[]>([]);
+  const [exportLifecycle, setExportLifecycle] = useState<ExportLifecycleStatus>('idle');
+  const [exportLifecycleMsg, setExportLifecycleMsg] = useState<string | null>(null);
+  const [exportLifecycleBannerDismissed, setExportLifecycleBannerDismissed] = useState(false);
 
   // Reconcile any browser-only render jobs interrupted by page refresh
   useEffect(() => {
@@ -104,43 +134,87 @@ export default function App() {
     });
   }, []);
 
-  const navigateToPage = useCallback((nextPage: PageId) => {
-    setActivePage(nextPage);
-    if (typeof window !== 'undefined') {
-      const targetPath = getUrlPathForPage(nextPage);
-      if (
-        (nextPage === 'privacy' || nextPage === 'terms') &&
-        window.location.pathname !== targetPath
-      ) {
-        window.history.pushState({ page: nextPage }, '', targetPath);
-      } else if (
-        nextPage !== 'privacy' &&
-        nextPage !== 'terms' &&
-        (window.location.pathname === '/privacy' ||
-          window.location.pathname === '/privacy-policy' ||
-          window.location.pathname === '/terms' ||
-          window.location.pathname === '/terms-of-service')
-      ) {
-        window.history.pushState({ page: nextPage }, '', '/');
+  const navigateToPage = useCallback(
+    (nextPage: PageId, projectIdOverride?: string | null, opts?: { replace?: boolean }) => {
+      const targetProjectId = projectIdOverride ?? resolvedActiveProject?.id ?? activeId ?? null;
+      setActivePage(nextPage);
+      saveLastRoute(nextPage, targetProjectId);
+      if (typeof window !== 'undefined') {
+        const targetPath = getUrlPathForPage(nextPage, targetProjectId);
+        const currentUrl = `${window.location.pathname}${window.location.search}`;
+        if (currentUrl !== targetPath) {
+          if (opts?.replace) {
+            window.history.replaceState(
+              { page: nextPage, projectId: targetProjectId },
+              '',
+              targetPath,
+            );
+          } else {
+            window.history.pushState(
+              { page: nextPage, projectId: targetProjectId },
+              '',
+              targetPath,
+            );
+          }
+        }
+        window.scrollTo({ top: 0, behavior: 'auto' });
       }
-      window.scrollTo({ top: 0, behavior: 'auto' });
+    },
+    [resolvedActiveProject?.id, activeId],
+  );
+
+  // Keep browser URL synced with restored route on initial boot (without adding duplicate history entries)
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const targetProjectId = resolvedActiveProject?.id ?? null;
+    saveLastRoute(activePage, targetProjectId);
+    const targetPath = getUrlPathForPage(activePage, targetProjectId);
+    const currentUrl = `${window.location.pathname}${window.location.search}`;
+    if (currentUrl !== targetPath && !window.location.hash) {
+      window.history.replaceState({ page: activePage, projectId: targetProjectId }, '', targetPath);
     }
+    // Intentionally run once on boot to canonicalize restored route
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
-    const onPopState = () => {
-      setActivePage(
-        resolvePageFromLocation(
-          window.location.pathname,
-          window.location.hash,
-          window.location.search,
-        ),
-      );
+    const onPopState = (ev: PopStateEvent) => {
+      const state = ev.state as { page?: PageId; projectId?: string | null } | null;
+      const nextPage =
+        state?.page && typeof state.page === 'string'
+          ? resolvePageFromLocation(window.location.pathname, window.location.hash, `?page=${state.page}`)
+          : resolvePageFromLocation(
+              window.location.pathname,
+              window.location.hash,
+              window.location.search,
+            );
+      const nextProjectId =
+        state?.projectId ??
+        resolveProjectIdFromLocation(window.location.search, window.location.hash);
+      setActivePage(nextPage);
+      if (nextProjectId && projects.some((p) => p.id === nextProjectId)) {
+        setActiveId(nextProjectId);
+        saveLastRoute(nextPage, nextProjectId);
+      } else {
+        saveLastRoute(nextPage, resolvedActiveProject?.id ?? null);
+      }
     };
     window.addEventListener('popstate', onPopState);
     return () => window.removeEventListener('popstate', onPopState);
-  }, []);
+  }, [projects, resolvedActiveProject?.id]);
+
+  // Warn user before refreshing or closing the tab while a browser-side render is active
+  useEffect(() => {
+    if (typeof window === 'undefined' || exportLifecycle !== 'exporting') return;
+    const onBeforeUnload = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = 'A video export is currently running in this tab. Refreshing will stop it.';
+      return e.returnValue;
+    };
+    window.addEventListener('beforeunload', onBeforeUnload);
+    return () => window.removeEventListener('beforeunload', onBeforeUnload);
+  }, [exportLifecycle]);
 
   // Audio playback state
   const audioEngineRef = useRef<AudioStudioEngine | null>(null);
@@ -158,6 +232,43 @@ export default function App() {
   useEffect(() => {
     lastExportedVideoUrlRef.current = lastExportedVideo?.url ?? null;
   }, [lastExportedVideo]);
+
+  // Recover the most recent exported MP4 from IndexedDB after a page refresh
+  useEffect(() => {
+    let cancelled = false;
+    void listCategorizedMedia('exported').then((records) => {
+      if (cancelled || records.length === 0) return;
+      const latest = records[0];
+      if (!(latest.blob instanceof Blob) || latest.blob.size === 0) return;
+      setLastExportedVideo((prev) => {
+        if (prev) return prev;
+        const recoveredUrl = URL.createObjectURL(latest.blob);
+        const dimMatch = latest.fileName.match(/(\d{3,4})x(\d{3,4})/);
+        const width = dimMatch ? Number(dimMatch[1]) : 1080;
+        const height = dimMatch ? Number(dimMatch[2]) : 1920;
+        setExportLifecycle('recovery');
+        setExportLifecycleMsg(`Recovered last export: ${latest.fileName}`);
+        setExportLifecycleBannerDismissed(false);
+        return {
+          blob: latest.blob,
+          url: recoveredUrl,
+          fileName: latest.fileName,
+          sizeBytes: latest.sizeBytes || latest.blob.size,
+          width,
+          height,
+          fps: 30,
+          duration: 0,
+          mimeType: latest.mimeType || 'video/mp4',
+          codecValidated: true,
+          renderTimeSeconds: 0,
+          mergedSingleFile: true,
+        };
+      });
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
   const [youtubeAuth, setYoutubeAuth] = useState<YouTubeAuthState>({
     accessToken: null,
     expiresAt: null,
@@ -326,11 +437,7 @@ export default function App() {
       audioEngine.dispose();
       revokeHydratedUrls();
       if (lastExportedVideoUrlRef.current) {
-        try {
-          URL.revokeObjectURL(lastExportedVideoUrlRef.current);
-        } catch {
-          // ignore
-        }
+        scheduleBlobUrlRevoke(lastExportedVideoUrlRef.current, 60_000);
       }
     };
   }, [audioEngine, revokeHydratedUrls]);
@@ -514,7 +621,7 @@ export default function App() {
         ...template.textStyle,
       },
     }));
-    setActivePage('studio');
+    navigateToPage('studio');
   };
 
   const handleApplyInstagramTemplate = (template: InstagramReelTemplate) => {
@@ -602,7 +709,7 @@ export default function App() {
       }
       return base;
     });
-    setActivePage('studio');
+    navigateToPage('studio');
   };
 
   const handleCreateProject = () => {
@@ -616,12 +723,12 @@ export default function App() {
     created.fps = settings.defaultFps;
     setProjects((prev) => [created, ...prev]);
     setActiveId(created.id);
-    setActivePage('studio');
+    navigateToPage('studio', created.id);
   };
 
   const handleOpenProject = (id: string) => {
     if (id === activeId) {
-      setActivePage('studio');
+      navigateToPage('studio', id);
       return;
     }
     audioEngine.clear();
@@ -629,7 +736,7 @@ export default function App() {
     setIsPlaying(false);
     setCurrentAbsoluteTime(0);
     setActiveId(id);
-    setActivePage('studio');
+    navigateToPage('studio', id);
   };
 
   const handleDeleteProject = (id: string) => {
@@ -671,7 +778,7 @@ export default function App() {
     const created = createShayariProject(`Shayari Reel ${projects.length + 1}`);
     setProjects((prev) => [created, ...prev]);
     setActiveId(created.id);
-    setActivePage('shayari');
+    navigateToPage('shayari', created.id);
   };
 
   const handleCreateAffiliateProject = () => {
@@ -682,15 +789,31 @@ export default function App() {
     const created = createAffiliateProject(`Affiliate Reel ${projects.length + 1}`);
     setProjects((prev) => [created, ...prev]);
     setActiveId(created.id);
-    setActivePage('affiliate');
+    navigateToPage('affiliate', created.id);
   };
+
+  const handleExportLifecycleChange = useCallback(
+    (status: ExportLifecycleStatus, message?: string) => {
+      setExportLifecycle(status);
+      if (message !== undefined) {
+        setExportLifecycleMsg(message);
+      }
+      if (status !== 'idle') {
+        setExportLifecycleBannerDismissed(false);
+      }
+    },
+    [],
+  );
 
   const handleExportCompleted = useCallback(
     (res: ExportedVideoResult) => {
       if (lastExportedVideo?.url && lastExportedVideo.url !== res.url) {
-        URL.revokeObjectURL(lastExportedVideo.url);
+        scheduleBlobUrlRevoke(lastExportedVideo.url, 60_000);
       }
       setLastExportedVideo(res);
+      setExportLifecycle('ready');
+      setExportLifecycleMsg(`${res.fileName} is ready to download.`);
+      setExportLifecycleBannerDismissed(false);
       // Defer IndexedDB persistence slightly so immediate browser MP4 download triggers with zero IDB contention
       window.setTimeout(() => {
         void saveCategorizedMedia('exported', `export_${Date.now()}`, res.blob, res.fileName);
@@ -752,7 +875,7 @@ export default function App() {
         },
       }));
     }
-    setActivePage('studio');
+    navigateToPage('studio');
   };
 
   const handleRevokeUnusedBlobUrls = () => {
@@ -816,6 +939,77 @@ export default function App() {
           saveState={saveState}
         />
 
+        {exportLifecycle !== 'idle' && !exportLifecycleBannerDismissed && (
+          <div
+            role="status"
+            aria-live="polite"
+            className={`mx-3.5 sm:mx-6 mt-3 px-3.5 py-2.5 rounded-xl border flex flex-wrap items-center justify-between gap-2 text-xs ${
+              exportLifecycle === 'failed'
+                ? 'bg-rose-500/10 border-rose-500/35 text-rose-100'
+                : exportLifecycle === 'exporting'
+                  ? 'bg-amber-500/10 border-amber-500/35 text-amber-100'
+                  : exportLifecycle === 'recovery'
+                    ? 'bg-sky-500/10 border-sky-500/35 text-sky-100'
+                    : 'bg-emerald-500/10 border-emerald-500/35 text-emerald-100'
+            }`}
+          >
+            <div className="min-w-0 flex items-center gap-2 flex-wrap">
+              <strong className="shrink-0">
+                {exportLifecycle === 'exporting'
+                  ? 'Exporting'
+                  : exportLifecycle === 'ready'
+                    ? 'Ready to Download'
+                    : exportLifecycle === 'download-started'
+                      ? 'Download Started'
+                      : exportLifecycle === 'failed'
+                        ? 'Failed'
+                        : 'Recovered Export'}
+              </strong>
+              <span className="truncate opacity-90">
+                {exportLifecycleMsg ||
+                  (exportLifecycle === 'exporting'
+                    ? 'Keep this tab open until encoding finishes.'
+                    : exportLifecycle === 'download-started'
+                      ? 'Browser download triggered; link stays active during navigation.'
+                      : 'MP4 saved in browser storage for safe re-download.')}
+              </span>
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              {lastExportedVideo && exportLifecycle !== 'exporting' && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      triggerMp4Download(lastExportedVideo.url, lastExportedVideo.fileName);
+                      setExportLifecycle('download-started');
+                      setExportLifecycleMsg(`Download triggered: ${lastExportedVideo.fileName}`);
+                    }}
+                    className="px-2.5 py-1 rounded-md bg-amber-400 text-slate-950 font-semibold hover:bg-amber-300"
+                  >
+                    Download MP4
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => navigateToPage('youtube')}
+                    className="px-2.5 py-1 rounded-md bg-white/10 hover:bg-white/20 text-white font-medium"
+                  >
+                    YouTube
+                  </button>
+                </>
+              )}
+              {exportLifecycle !== 'exporting' && (
+                <button
+                  type="button"
+                  onClick={() => setExportLifecycleBannerDismissed(true)}
+                  className="px-2 py-1 rounded-md text-slate-300 hover:text-white hover:bg-white/10"
+                >
+                  Dismiss
+                </button>
+              )}
+            </div>
+          </div>
+        )}
+
         {interruptedJobs.length > 0 && (
           <div className="mx-3.5 sm:mx-6 mt-3 p-3 rounded-xl bg-amber-500/10 border border-amber-500/35 flex flex-wrap items-center justify-between gap-2 text-xs text-amber-100">
             <span>
@@ -875,6 +1069,7 @@ export default function App() {
               }}
               onApplyTemplate={handleApplyTemplate}
               onExportComplete={handleExportCompleted}
+              onExportLifecycleChange={handleExportLifecycleChange}
               onSendToYouTube={(res) => {
                 handleExportCompleted(res);
                 navigateToPage('youtube');
@@ -902,6 +1097,7 @@ export default function App() {
               onStop={handleStop}
               onUpdateProject={updateActiveProject}
               onExportComplete={handleExportCompleted}
+              onExportLifecycleChange={handleExportLifecycleChange}
               onSendToYouTube={(res) => {
                 handleExportCompleted(res);
                 navigateToPage('youtube');
@@ -923,6 +1119,7 @@ export default function App() {
               onStop={handleStop}
               onUpdateProject={updateActiveProject}
               onExportComplete={handleExportCompleted}
+              onExportLifecycleChange={handleExportLifecycleChange}
               onSendToYouTube={(res) => {
                 handleExportCompleted(res);
                 navigateToPage('youtube');
@@ -1142,6 +1339,7 @@ export default function App() {
           )
         }
         onExportComplete={handleExportCompleted}
+        onExportLifecycleChange={handleExportLifecycleChange}
         onSendToYouTube={(res) => {
           handleExportCompleted(res);
           navigateToPage('youtube');

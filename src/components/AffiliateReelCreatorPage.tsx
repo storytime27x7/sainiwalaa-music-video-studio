@@ -26,12 +26,14 @@ import {
   type AffiliateFeatureAnimation,
   type AffiliateFeatureItem,
   type AffiliateFeaturePlacement,
+  type AffiliateHookStyle,
   type AffiliateIconCategory,
   type AffiliatePriceAnimation,
   type AffiliateProductPhoto,
   type AffiliateSceneItem,
   type BackgroundFit,
   type EffectLevel,
+  type ExportLifecycleStatus,
   type ExportedVideoResult,
   type LibrarySong,
   type LogoPlacement,
@@ -41,6 +43,7 @@ import {
   type TextSlideAnimationId,
 } from '../types/studio';
 import { EFFECT_LEVEL_PROFILES } from '../utils/cinematicEngine';
+import { COMMERCIAL_PROMO_COPY_PRESETS } from '../utils/hookEngine';
 import {
   AFFILIATE_CTA_PRESETS,
   AFFILIATE_ICON_CATEGORIES,
@@ -84,6 +87,7 @@ interface AffiliateReelCreatorPageProps {
   onStop: () => void;
   onUpdateProject: (updater: (prev: StudioProject) => StudioProject) => void;
   onExportComplete: (res: ExportedVideoResult) => void;
+  onExportLifecycleChange?: (status: ExportLifecycleStatus, message?: string) => void;
   onSendToYouTube: (res: ExportedVideoResult) => void;
 }
 
@@ -160,6 +164,7 @@ export function AffiliateReelCreatorPage({
   onStop,
   onUpdateProject,
   onExportComplete,
+  onExportLifecycleChange,
   onSendToYouTube,
 }: AffiliateReelCreatorPageProps) {
   const [librarySongs, setLibrarySongs] = useState<LibrarySong[]>([]);
@@ -200,8 +205,12 @@ export function AffiliateReelCreatorPage({
   };
 
   const handleApplyTemplate = (tpl: AffiliateBusinessTemplate) => {
-    updateConfig((prev) => applyAffiliateTemplatePreservingDetails(prev, tpl));
-    setStatusMsg(`Applied "${tpl.name}" template. All your product details were preserved.`);
+    const preferredDur =
+      project.shortFormDurationSec ?? config.totalDurationPreset ?? DEFAULT_SHORT_FORM_DURATION_SEC;
+    updateConfig((prev) =>
+      applyAffiliateTemplatePreservingDetails(prev, tpl, { preferredDurationSec: preferredDur }),
+    );
+    setStatusMsg(`Applied "${tpl.name}" template (${preferredDur}s duration and product details preserved).`);
   };
 
   const handleAddProductPhotos = async (files: FileList | null) => {
@@ -458,6 +467,7 @@ export function AffiliateReelCreatorPage({
             onChangeFps={(fps) => onUpdateProject((p) => ({ ...p, fps }))}
             onChangeShortFormDuration={handleSetDurationPreset}
             onExportComplete={onExportComplete}
+            onExportLifecycleChange={onExportLifecycleChange}
             onSendToYouTube={onSendToYouTube}
             onBackToPreview={() => setShowExport(false)}
           />
@@ -1012,6 +1022,110 @@ export function AffiliateReelCreatorPage({
                       className="w-full px-3 py-2 rounded-lg bg-[#080C17] border border-white/[0.1] text-white"
                     />
                   </label>
+                  <div className="sm:col-span-2 space-y-1.5">
+                    <span className="text-[10px] text-slate-400 block">
+                      Commercial Copy Presets (Click to apply editable Offer Line)
+                    </span>
+                    <div className="flex flex-wrap gap-1.5">
+                      {COMMERCIAL_PROMO_COPY_PRESETS.map((presetLine) => (
+                        <button
+                          key={presetLine}
+                          type="button"
+                          onClick={() => updateConfig((prev) => ({ ...prev, offerText: presetLine }))}
+                          className={`px-2 py-1 rounded text-[10px] border transition-colors ${
+                            config.offerText === presetLine
+                              ? 'bg-amber-400 text-slate-950 border-amber-400 font-semibold'
+                              : 'bg-[#080C17] text-slate-300 border-white/[0.08] hover:border-amber-400/50'
+                          }`}
+                        >
+                          {presetLine}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                  <label className="space-y-1">
+                    <span className="text-slate-400 block">Opening Hook Style (2–3s Intro)</span>
+                    <select
+                      value={config.hookStyle ?? activeTemplate?.defaultHookStyle ?? 'product-reveal'}
+                      onChange={(e) =>
+                        updateConfig((prev) => ({
+                          ...prev,
+                          hookStyle: e.target.value as AffiliateHookStyle,
+                        }))
+                      }
+                      className="w-full px-2.5 py-2 rounded-lg bg-[#080C17] border border-white/[0.1] text-white"
+                    >
+                      <option value="product-reveal">Product Reveal (Aperture)</option>
+                      <option value="price-reveal">Price Reveal (Offer Card)</option>
+                      <option value="feature-reveal">Feature Reveal (Highlights)</option>
+                      <option value="editorial-split">Editorial Split (Lookbook)</option>
+                      <option value="warm-showcase">Warm Showcase (Arch Glow)</option>
+                    </select>
+                  </label>
+                  <label className="space-y-1">
+                    <span className="text-slate-400 block">Brand Website / Store Handle</span>
+                    <input
+                      type="text"
+                      value={config.brandWebsite ?? ''}
+                      onChange={(e) =>
+                        updateConfig((prev) => ({
+                          ...prev,
+                          brandWebsite: sanitizeText(e.target.value, 64),
+                        }))
+                      }
+                      placeholder="shop.yourbrand.com (optional)"
+                      className="w-full px-3 py-2 rounded-lg bg-[#080C17] border border-white/[0.1] text-white"
+                    />
+                  </label>
+                  <div className="sm:col-span-2 flex flex-wrap items-center gap-4 pt-1">
+                    <label className="flex items-center gap-2 text-[11px] text-slate-300">
+                      <span>Brand Primary (CTA/Badge)</span>
+                      <input
+                        type="color"
+                        value={config.brandPrimaryColor || config.badgeColor || activeTemplate?.badgeColor || '#F59E0B'}
+                        onChange={(e) =>
+                          updateConfig((prev) => ({
+                            ...prev,
+                            brandPrimaryColor: e.target.value,
+                            badgeColor: e.target.value,
+                          }))
+                        }
+                        className="h-6 w-8 rounded bg-transparent border border-white/[0.1]"
+                      />
+                    </label>
+                    <label className="flex items-center gap-2 text-[11px] text-slate-300">
+                      <span>Brand Accent</span>
+                      <input
+                        type="color"
+                        value={config.brandAccentColor || config.accentColor || activeTemplate?.accentColor || '#FDE68A'}
+                        onChange={(e) =>
+                          updateConfig((prev) => ({
+                            ...prev,
+                            brandAccentColor: e.target.value,
+                            accentColor: e.target.value,
+                          }))
+                        }
+                        className="h-6 w-8 rounded bg-transparent border border-white/[0.1]"
+                      />
+                    </label>
+                    {(config.brandPrimaryColor || config.brandAccentColor) && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          updateConfig((prev) => ({
+                            ...prev,
+                            brandPrimaryColor: undefined,
+                            brandAccentColor: undefined,
+                            badgeColor: activeTemplate?.badgeColor ?? prev.badgeColor,
+                            accentColor: activeTemplate?.accentColor ?? prev.accentColor,
+                          }))
+                        }
+                        className="text-[10px] text-amber-300 hover:text-amber-200 underline underline-offset-2"
+                      >
+                        Reset to template colors
+                      </button>
+                    )}
+                  </div>
                   {uiMode === 'advanced' && (
                     <>
                       <label className="space-y-1">

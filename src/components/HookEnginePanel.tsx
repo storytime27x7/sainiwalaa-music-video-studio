@@ -182,7 +182,7 @@ export const HookEnginePanel: React.FC<HookEnginePanelProps> = ({
               type="text"
               value={cfg.hookHeadline}
               onChange={(e) => patchHook({ hookHeadline: e.target.value })}
-              placeholder="॥ जय श्री राम ॥ / STOP SCROLLING!"
+              placeholder="॥ जय श्री राम ॥ / Discover Your New Favourite"
               className="w-full rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs text-white focus:border-amber-500 focus:outline-none"
             />
           </label>

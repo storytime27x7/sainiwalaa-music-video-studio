@@ -1316,8 +1316,12 @@ export function renderStudioFrame(
     );
   }
 
-  // 7c. 10-Second Stop-Scroll Hook Engine Overlay (identical in preview, replay & MP4 export)
-  renderHookEngineOverlay(ctx, width, height, project.hookConfig, timeSec, scaleRef, analysis);
+  // 7c. Hook Engine Overlay (identical in preview, replay & MP4 export).
+  // Affiliate Product Reels render their own dedicated category-specific 2–3s commercial Hook
+  // inside renderAffiliateReelScene so product photos, branding, and prices are never obscured.
+  if (project.mode !== 'affiliate-reel') {
+    renderHookEngineOverlay(ctx, width, height, project.hookConfig, timeSec, scaleRef, analysis);
+  }
 
   // 8. @username Watermark Overlay
   renderWatermarkOverlay(ctx, width, height, project.watermark, scaleRef);

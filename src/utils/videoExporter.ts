@@ -34,6 +34,7 @@ import { loadCategorizedMedia } from './mediaStorage';
 import { formatBytes, sanitizeText } from './security';
 import { buildDesktopMergeHelpers } from './segmentStorage';
 import {
+  MAX_SHORT_FORM_DURATION_SEC,
   ensureShortFormHookConfig,
   resolveShortFormDuration,
 } from './shortFormDuration';
@@ -334,6 +335,22 @@ export function revokeObjectUrlSafely(url: string | null | undefined): boolean {
   } catch {
     return false;
   }
+}
+
+/**
+ * Defers revoking an exported MP4 Blob URL so browser-managed downloads initiated
+ * right before SPA navigation have plenty of time to start safely.
+ */
+export function scheduleBlobUrlRevoke(
+  url: string | null | undefined,
+  delayMs = 60_000,
+): ReturnType<typeof setTimeout> | null {
+  if (!url || typeof URL === 'undefined' || typeof URL.revokeObjectURL !== 'function') {
+    return null;
+  }
+  return setTimeout(() => {
+    revokeObjectUrlSafely(url);
+  }, Math.max(1000, delayMs));
 }
 
 // Fast main-thread yield via MessageChannel (avoids 4ms Chrome setTimeout clamping)
@@ -2146,9 +2163,13 @@ export async function exportProjectToMp4(options: ExportOptions): Promise<Export
 
   const resolvedDuration = resolveShortFormDuration(project, audioBuffer.duration, format);
   const trimStart = resolvedDuration.audioTrimStart;
-  const trimEnd = resolvedDuration.audioTrimEnd;
+  const trimEnd = resolvedDuration.isShortForm
+    ? Math.min(resolvedDuration.audioTrimEnd, trimStart + MAX_SHORT_FORM_DURATION_SEC)
+    : resolvedDuration.audioTrimEnd;
   const volume = project.audioMeta?.volume ?? 0.9;
-  const duration = Math.max(0.5, resolvedDuration.effectiveDurationSec);
+  const duration = resolvedDuration.isShortForm
+    ? Math.min(MAX_SHORT_FORM_DURATION_SEC, Math.max(0.5, resolvedDuration.effectiveDurationSec))
+    : Math.max(0.5, resolvedDuration.effectiveDurationSec);
   if (!Number.isFinite(duration) || trimEnd <= trimStart) {
     throw new Error('Invalid audio trim range. Reset trim start/end and try exporting again.');
   }
@@ -2158,6 +2179,7 @@ export async function exportProjectToMp4(options: ExportOptions): Promise<Export
   const exportProject: StudioProject = resolvedDuration.isShortForm
     ? {
         ...project,
+        shortFormDurationSec: project.shortFormDurationSec ?? 90,
         hookConfig: ensureShortFormHookConfig(project, duration),
       }
     : project;
@@ -2170,9 +2192,17 @@ export async function exportProjectToMp4(options: ExportOptions): Promise<Export
     targetVideoKbps: targetVideoKbps ?? project.exportSettings?.targetVideoKbps,
     targetAudioKbps,
     segmentDurationSec: segmentDurationSec ?? project.exportSettings?.segmentDurationSec,
-    preferredSplitPointsSec: preferredSplitPointsSec ?? project.audioMeta?.songBoundaries,
+    preferredSplitPointsSec: resolvedDuration.isShortForm
+      ? undefined
+      : (preferredSplitPointsSec ?? project.audioMeta?.songBoundaries),
     ffmpegPreset: ffmpegPreset ?? project.exportSettings?.ffmpegPreset,
   });
+
+  if (resolvedDuration.isShortForm && plan.duration > MAX_SHORT_FORM_DURATION_SEC + 0.05) {
+    throw new Error(
+      `Short-form export duration (${plan.duration.toFixed(1)}s) exceeded the ${MAX_SHORT_FORM_DURATION_SEC}s maximum limit.`,
+    );
+  }
 
   const exportStartMs = performance.now();
   const getElapsed = () => Math.max(0, Math.round((performance.now() - exportStartMs) / 1000));

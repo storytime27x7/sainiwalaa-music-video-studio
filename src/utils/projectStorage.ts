@@ -333,11 +333,42 @@ export function normalizeProject(raw: Partial<StudioProject> & { id: string; nam
     ? { ...base.watermark!, ...raw.watermark }
     : base.watermark;
 
+  const mergedFormat = raw.format ?? base.format;
+  const mergedMode = raw.mode ?? 'music-video';
+  const mergedSlideShow = sanitizeSlideShowForStorage(raw.slideShowConfig);
+  const looksShortForm =
+    mergedMode === 'affiliate-reel' ||
+    mergedMode === 'shayari-reel' ||
+    Boolean(raw.instagramStyleId) ||
+    mergedFormat === 'shorts' ||
+    Boolean(mergedSlideShow?.enabled && mergedFormat !== 'landscape');
+
+  const normalizedShortDur = looksShortForm
+    ? normalizeShortFormPreset(raw.shortFormDurationSec ?? DEFAULT_SHORT_FORM_DURATION_SEC)
+    : raw.shortFormDurationSec
+      ? normalizeShortFormPreset(raw.shortFormDurationSec)
+      : undefined;
+
+  // Prevent legacy saved short-form projects (e.g. Affiliate Reel 2 with trimEnd: 258.9s)
+  // from carrying an unclamped 4:18 audio trim into timeline or MP4 export.
+  const normalizedAudioMeta =
+    raw.audioMeta && looksShortForm && normalizedShortDur
+      ? {
+          ...raw.audioMeta,
+          trimEnd: Math.max(
+            raw.audioMeta.trimStart + 0.5,
+            Math.min(raw.audioMeta.duration || raw.audioMeta.trimEnd, raw.audioMeta.trimStart + normalizedShortDur),
+          ),
+        }
+      : raw.audioMeta;
+
   return {
     ...base,
     ...raw,
     schemaVersion: CURRENT_SCHEMA_VERSION,
-    mode: raw.mode ?? 'music-video',
+    mode: mergedMode,
+    format: mergedFormat,
+    audioMeta: normalizedAudioMeta,
     background: mergedBg,
     effects: mergedEffects,
     textOverlay: mergedText,
@@ -377,10 +408,8 @@ export function normalizeProject(raw: Partial<StudioProject> & { id: string; nam
       ? normalizeLayerOrder(raw.layers)
       : undefined,
     hookConfig: raw.hookConfig ? normalizeHookConfig(raw.hookConfig) : undefined,
-    slideShowConfig: sanitizeSlideShowForStorage(raw.slideShowConfig),
-    shortFormDurationSec: raw.shortFormDurationSec
-      ? normalizeShortFormPreset(raw.shortFormDurationSec)
-      : undefined,
+    slideShowConfig: mergedSlideShow,
+    shortFormDurationSec: normalizedShortDur,
     exportSettings: raw.exportSettings
       ? { ...base.exportSettings!, ...raw.exportSettings }
       : base.exportSettings,
@@ -450,6 +479,11 @@ function stripTransientFields(project: StudioProject): StudioProject {
         brandName: project.affiliateConfig.brandName
           ? sanitizeText(project.affiliateConfig.brandName, 60)
           : undefined,
+        brandWebsite: project.affiliateConfig.brandWebsite
+          ? sanitizeText(project.affiliateConfig.brandWebsite, 80)
+          : undefined,
+        brandPrimaryColor: project.affiliateConfig.brandPrimaryColor || undefined,
+        brandAccentColor: project.affiliateConfig.brandAccentColor || undefined,
         features: Array.isArray(project.affiliateConfig.features)
           ? project.affiliateConfig.features.map((f) => ({
               ...f,

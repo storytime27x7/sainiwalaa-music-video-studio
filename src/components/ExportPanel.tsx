@@ -21,6 +21,7 @@ import {
 import {
   FORMAT_SPECS,
   type AspectFormat,
+  type ExportLifecycleStatus,
   type ExportPresetId,
   type ExportQuality,
   type ExportResolution,
@@ -65,6 +66,7 @@ interface ExportPanelProps {
   onChangeFps?: (fps: 24 | 30) => void;
   onChangeShortFormDuration?: (preset: ShortFormDurationPreset) => void;
   onExportComplete: (result: ExportedVideoResult) => void;
+  onExportLifecycleChange?: (status: ExportLifecycleStatus, message?: string) => void;
   onSendToYouTube: (result: ExportedVideoResult) => void;
   onCloseModal?: () => void;
   onBackToPreview?: () => void;
@@ -112,7 +114,7 @@ function triggerTextFileDownload(content: string, fileName: string, mimeType = '
   document.body.appendChild(a);
   a.click();
   document.body.removeChild(a);
-  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+  window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
 }
 
 export function ExportPanel({
@@ -123,6 +125,7 @@ export function ExportPanel({
   onChangeFps,
   onChangeShortFormDuration,
   onExportComplete,
+  onExportLifecycleChange,
   onSendToYouTube,
   onCloseModal,
   onBackToPreview,
@@ -325,6 +328,10 @@ export function ExportPanel({
     const controller = new AbortController();
     abortRef.current = controller;
     exportStartedAtRef.current = Date.now();
+    onExportLifecycleChange?.(
+      'exporting',
+      `Exporting ${project.name || 'video'} (${Math.round(duration)}s) — keep this tab open.`,
+    );
 
     try {
       const exported = await exportProjectToMp4({
@@ -336,7 +343,7 @@ export function ExportPanel({
         quality: normalizedQuality,
         targetVideoKbps: customBitrateEnabled ? targetVideoKbps : undefined,
         targetAudioKbps,
-        preferredSplitPointsSec: project.audioMeta?.songBoundaries,
+        preferredSplitPointsSec: resolvedDuration.isShortForm ? undefined : project.audioMeta?.songBoundaries,
         ffmpegPreset,
         resumeSegments: resumeFromCache ? savedSegmentsRef.current : [],
         onSegmentComplete: (seg) => {
@@ -369,11 +376,14 @@ export function ExportPanel({
       setFailedSegmentIndex(null);
       setRecoveredFromDb(false);
       setResult(exported);
+      onExportComplete(exported);
       if (autoDownload && exported.mergedSingleFile !== false) {
         triggerMp4Download(exported.url, exported.fileName);
         setDownloadState('auto-started');
+        onExportLifecycleChange?.('download-started', `Download started: ${exported.fileName}`);
+      } else {
+        onExportLifecycleChange?.('ready', `${exported.fileName} is ready to download.`);
       }
-      onExportComplete(exported);
     } catch (err) {
       if (err instanceof DOMException && err.name === 'AbortError') {
         setProgress({
@@ -385,17 +395,18 @@ export function ExportPanel({
               : 'Export cancelled. Temporary render memory released.',
           elapsedSeconds: liveElapsed,
         });
+        onExportLifecycleChange?.('idle');
       } else {
         const classified = classifyExportError(err);
         const segErrIdx = err instanceof SegmentRenderError ? err.failedSegmentIndex : null;
         if (segErrIdx !== null) {
           setFailedSegmentIndex(segErrIdx);
         }
-        setErrorMsg(
+        const errTitle =
           segErrIdx !== null
             ? `Segment ${segErrIdx + 1}/${plan.totalSegments} failed: ${classified.userMessage}`
-            : classified.userMessage,
-        );
+            : classified.userMessage;
+        setErrorMsg(errTitle);
         setErrorSuggestion(
           segErrIdx !== null
             ? `Completed segments (${savedSegmentsRef.current.length}) are safely saved. Click "Retry Segment ${segErrIdx + 1}" to resume without re-rendering finished parts.`
@@ -414,6 +425,7 @@ export function ExportPanel({
           segmentEndSec: err instanceof SegmentRenderError ? err.segmentEndSec : undefined,
           elapsedSeconds: liveElapsed,
         });
+        onExportLifecycleChange?.('failed', errTitle);
       }
     } finally {
       abortRef.current = null;
@@ -428,6 +440,7 @@ export function ExportPanel({
     if (!result) return;
     triggerMp4Download(result.url, result.fileName);
     setDownloadState('manual');
+    onExportLifecycleChange?.('download-started', `Download started: ${result.fileName}`);
   };
 
   const handleDownloadAllSegments = () => {
@@ -438,6 +451,7 @@ export function ExportPanel({
       }, idx * 400);
     });
     setDownloadState('manual');
+    onExportLifecycleChange?.('download-started', `Downloading ${result.segments.length} MP4 parts.`);
   };
 
   const applyLowMemoryPreset = () => {

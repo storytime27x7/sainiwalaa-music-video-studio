@@ -1,6 +1,7 @@
 import type {
   AffiliateBusinessTemplate,
   AffiliateEffectsConfig,
+  AffiliateHookStyle,
   AffiliateProductPhoto,
   AffiliateReelConfig,
   AffiliateSceneItem,
@@ -608,6 +609,444 @@ function getImageSize(img: AffiliateDrawable): { w: number; h: number } {
   const w = 'naturalWidth' in img ? img.naturalWidth : img.width;
   const h = 'naturalHeight' in img ? img.naturalHeight : img.height;
   return { w, h };
+}
+
+const luminanceCache = new WeakMap<object, number>();
+
+/**
+ * Samples average perceived luminance (0..1) of a product image once and caches it.
+ * Falls back safely to null in headless/Node/CORS-tainted environments.
+ */
+export function sampleImageLuminance(img: AffiliateDrawable): number | null {
+  if (!img || typeof img !== 'object') return null;
+  if (luminanceCache.has(img)) return luminanceCache.get(img) ?? null;
+  try {
+    if (typeof document === 'undefined') return null;
+    const { w, h } = getImageSize(img);
+    if (w <= 0 || h <= 0) return null;
+    const probe = document.createElement('canvas');
+    probe.width = 16;
+    probe.height = 16;
+    const pctx = probe.getContext('2d', { willReadFrequently: true });
+    if (!pctx) return null;
+    pctx.drawImage(img as CanvasImageSource, 0, 0, 16, 16);
+    const data = pctx.getImageData(0, 0, 16, 16).data;
+    let sum = 0;
+    let count = 0;
+    for (let i = 0; i < data.length; i += 4) {
+      const a = data[i + 3];
+      if (a < 20) continue;
+      sum += (0.2126 * data[i] + 0.7152 * data[i + 1] + 0.0722 * data[i + 2]) / 255;
+      count += 1;
+    }
+    if (count === 0) return null;
+    const lum = clamp(sum / count, 0, 1);
+    luminanceCache.set(img, lum);
+    return lum;
+  } catch {
+    return null;
+  }
+}
+
+export function resolveAffiliateHookStyle(
+  config: AffiliateReelConfig,
+  tpl: AffiliateBusinessTemplate,
+): AffiliateHookStyle {
+  if (config.hookStyle) return config.hookStyle;
+  if (tpl.defaultHookStyle) return tpl.defaultHookStyle;
+  switch (tpl.layoutKind) {
+    case 'aff-flash-sale':
+    case 'aff-kids-toys':
+      return 'price-reveal';
+    case 'aff-electronics-hud':
+    case 'aff-fitness-sports':
+    case 'aff-automotive':
+      return 'feature-reveal';
+    case 'aff-fashion-editorial':
+    case 'aff-home-kitchen':
+    case 'aff-travel-essentials':
+      return 'editorial-split';
+    case 'aff-luxury-showcase':
+    case 'aff-beauty-skincare':
+    case 'aff-food-snacks':
+    case 'aff-indian-ethnic':
+      return 'warm-showcase';
+    default:
+      return 'product-reveal';
+  }
+}
+
+function drawWrappedText(
+  ctx: AffiliateCanvasCtx,
+  text: string,
+  x: number,
+  y: number,
+  maxWidth: number,
+  lineHeight: number,
+  maxLines = 3,
+): number {
+  const words = text.trim().split(/\s+/).filter(Boolean);
+  if (words.length === 0) return y;
+  const lines: string[] = [];
+  let current = words[0];
+  for (let i = 1; i < words.length; i++) {
+    const candidate = `${current} ${words[i]}`;
+    if (ctx.measureText(candidate).width <= maxWidth) {
+      current = candidate;
+    } else {
+      lines.push(current);
+      current = words[i];
+      if (lines.length >= maxLines - 1) break;
+    }
+  }
+  lines.push(current);
+  lines.slice(0, maxLines).forEach((line, idx) => {
+    ctx.fillText(line, x, y + idx * lineHeight, maxWidth);
+  });
+  return y + Math.min(lines.length, maxLines) * lineHeight;
+}
+
+function renderAffiliateHookIntro(
+  ctx: AffiliateCanvasCtx,
+  width: number,
+  height: number,
+  config: AffiliateReelConfig,
+  tpl: AffiliateBusinessTemplate,
+  lang: CinematicDesignLanguage,
+  heroImg: AffiliateDrawable,
+  timeSec: number,
+  hookDurationSec: number,
+  scaleRef: number,
+  isLightTheme: boolean,
+  isExporting: boolean,
+  primaryColor: string,
+  accentColor: string,
+  effects: AffiliateEffectsConfig,
+): void {
+  const style = resolveAffiliateHookStyle(config, tpl);
+  const progress = clamp(timeSec / Math.max(0.5, hookDurationSec), 0, 1);
+  // Smooth fade-out into main ad layout over last 0.45s
+  const fadeOut = timeSec > hookDurationSec - 0.45 ? clamp((hookDurationSec - timeSec) / 0.45, 0, 1) : 1;
+  const enter = easeOutCubic(clamp(progress / 0.35, 0, 1));
+  const prodName = config.productName?.trim() || tpl.name;
+  const brandLabel = (config.brandName?.trim() || tpl.shortTag).toUpperCase();
+  const priceText = config.price?.trim() || '';
+  const mrpText = config.mrp?.trim() || '';
+  const badgeText = config.discountBadge?.trim() || '';
+  const offerText = config.offerText?.trim() || '';
+  const bgC1 = effects.bgMode !== 'template' && effects.bgColor1 ? effects.bgColor1 : tpl.palette[0];
+  const bgC2 = effects.bgMode !== 'template' && effects.bgColor2 ? effects.bgColor2 : tpl.palette[1];
+
+  ctx.save();
+  ctx.globalAlpha = fadeOut;
+
+  // Clean backdrop matched to template polarity
+  const bgGrad = ctx.createLinearGradient(0, 0, width * 0.45, height);
+  bgGrad.addColorStop(0, bgC1);
+  bgGrad.addColorStop(1, bgC2);
+  ctx.fillStyle = bgGrad;
+  ctx.fillRect(0, 0, width, height);
+
+  if (style === 'editorial-split') {
+    const splitX = width * 0.42;
+    ctx.fillStyle = isLightTheme ? 'rgba(255,255,255,0.88)' : 'rgba(7,11,20,0.88)';
+    ctx.fillRect(0, 0, splitX, height);
+    ctx.fillStyle = primaryColor;
+    ctx.fillRect(splitX - 3 * scaleRef, 0, 3 * scaleRef, height);
+
+    // Product hero right pane
+    if (heroImg) {
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(splitX, 0, width - splitX, height);
+      ctx.clip();
+      drawProductImageInBox(
+        ctx,
+        heroImg,
+        splitX,
+        0,
+        width - splitX,
+        height,
+        config.photos[0],
+        'zoom-in',
+        progress,
+        timeSec,
+        scaleRef,
+        effects,
+        0,
+        isExporting,
+        isLightTheme,
+        accentColor,
+        false,
+      );
+      ctx.restore();
+    }
+
+    // Left editorial text column
+    const colX = width * 0.055;
+    const colW = splitX - colX * 1.4;
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = accentColor;
+    ctx.font = `700 ${Math.round(18 * scaleRef)}px ${lang.kickerFont}`;
+    ctx.fillText(brandLabel, colX, height * 0.34, colW);
+    ctx.fillStyle = tpl.textColor;
+    const titlePx = fitFontSizeToWidth(ctx, prodName, 700, lang.titleFont, 46 * scaleRef, 26 * scaleRef, colW);
+    ctx.font = `700 ${titlePx}px ${lang.titleFont}`;
+    const afterTitleY = drawWrappedText(ctx, prodName, colX, height * 0.44 - (1 - enter) * 18 * scaleRef, colW, titlePx * 1.18, 3);
+    if (priceText) {
+      ctx.fillStyle = isLightTheme ? tpl.textColor : accentColor;
+      ctx.font = `800 ${Math.round(44 * scaleRef)}px "JetBrains Mono", monospace`;
+      ctx.fillText(priceText, colX, afterTitleY + 28 * scaleRef, colW);
+    }
+    if (offerText) {
+      ctx.fillStyle = hexToRgba(tpl.textColor, 0.78);
+      ctx.font = `500 ${Math.round(20 * scaleRef)}px ${lang.bodyFont}`;
+      drawWrappedText(ctx, offerText, colX, afterTitleY + 86 * scaleRef, colW, 26 * scaleRef, 2);
+    }
+  } else if (style === 'price-reveal') {
+    const heroH = height * 0.62;
+    if (heroImg) {
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(0, 0, width, heroH);
+      ctx.clip();
+      drawProductImageInBox(
+        ctx,
+        heroImg,
+        0,
+        0,
+        width,
+        heroH,
+        config.photos[0],
+        'camera-push',
+        progress,
+        timeSec,
+        scaleRef,
+        effects,
+        0,
+        isExporting,
+        isLightTheme,
+        accentColor,
+        false,
+      );
+      ctx.restore();
+    }
+    const cardY = heroH - 36 * scaleRef + (1 - enter) * 80 * scaleRef;
+    const cardH = height * 0.31;
+    ctx.fillStyle = isLightTheme ? '#FFFFFF' : '#0E1420';
+    roundRect(ctx, width * 0.06, cardY, width * 0.88, cardH, 24 * scaleRef);
+    ctx.fill();
+    ctx.strokeStyle = hexToRgba(primaryColor, 0.65);
+    ctx.lineWidth = Math.max(2, 2.5 * scaleRef);
+    ctx.stroke();
+
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    if (badgeText) {
+      ctx.fillStyle = primaryColor;
+      roundRect(ctx, width * 0.32, cardY - 22 * scaleRef, width * 0.36, 44 * scaleRef, 22 * scaleRef);
+      ctx.fill();
+      ctx.fillStyle = getContrastInk(primaryColor);
+      ctx.font = `800 ${Math.round(20 * scaleRef)}px "Outfit", sans-serif`;
+      ctx.fillText(badgeText, width / 2, cardY, width * 0.32);
+    }
+    ctx.fillStyle = tpl.textColor;
+    const titlePx = fitFontSizeToWidth(ctx, prodName, 800, lang.titleFont, 44 * scaleRef, 24 * scaleRef, width * 0.78);
+    ctx.font = `800 ${titlePx}px ${lang.titleFont}`;
+    ctx.fillText(prodName, width / 2, cardY + 72 * scaleRef, width * 0.78);
+    if (priceText) {
+      ctx.fillStyle = isLightTheme ? primaryColor : accentColor;
+      ctx.font = `800 ${Math.round(76 * scaleRef)}px "JetBrains Mono", monospace`;
+      ctx.fillText(priceText, width / 2, cardY + 158 * scaleRef, width * 0.78);
+    }
+    if (mrpText) {
+      ctx.fillStyle = hexToRgba(tpl.textColor, 0.55);
+      ctx.font = `600 ${Math.round(28 * scaleRef)}px "JetBrains Mono", monospace`;
+      ctx.fillText(`MRP ${mrpText}`, width / 2, cardY + 216 * scaleRef, width * 0.78);
+    }
+  } else if (style === 'feature-reveal') {
+    const heroW = width * 0.88;
+    const heroH = height * 0.50;
+    const heroX = (width - heroW) / 2;
+    const heroY = height * 0.11;
+    ctx.save();
+    roundRect(ctx, heroX, heroY, heroW, heroH, 24 * scaleRef);
+    ctx.clip();
+    if (heroImg) {
+      drawProductImageInBox(
+        ctx,
+        heroImg,
+        heroX,
+        heroY,
+        heroW,
+        heroH,
+        config.photos[0],
+        'zoom-in',
+        progress,
+        timeSec,
+        scaleRef,
+        effects,
+        0,
+        isExporting,
+        isLightTheme,
+        accentColor,
+        false,
+      );
+    }
+    ctx.restore();
+    ctx.strokeStyle = hexToRgba(accentColor, 0.55);
+    ctx.lineWidth = Math.max(1.5, 2 * scaleRef);
+    roundRect(ctx, heroX, heroY, heroW, heroH, 24 * scaleRef);
+    ctx.stroke();
+
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = accentColor;
+    ctx.font = `700 ${Math.round(18 * scaleRef)}px ${lang.kickerFont}`;
+    ctx.fillText(brandLabel, heroX, height * 0.068, heroW);
+
+    ctx.fillStyle = tpl.textColor;
+    const titlePx = fitFontSizeToWidth(ctx, prodName, 800, lang.titleFont, 46 * scaleRef, 26 * scaleRef, heroW);
+    ctx.font = `800 ${titlePx}px ${lang.titleFont}`;
+    ctx.fillText(prodName, heroX, heroY + heroH + 54 * scaleRef, heroW);
+
+    const feats = (config.features ?? []).filter((f) => f.enabled && f.label.trim()).slice(0, 3);
+    feats.forEach((f, idx) => {
+      const fEnter = easeOutCubic(clamp((progress - idx * 0.16) / 0.3, 0, 1));
+      const fy = heroY + heroH + 116 * scaleRef + idx * 56 * scaleRef;
+      ctx.save();
+      ctx.globalAlpha = fadeOut * fEnter;
+      ctx.translate((1 - fEnter) * -32 * scaleRef, 0);
+      ctx.fillStyle = isLightTheme ? 'rgba(17,24,39,0.06)' : 'rgba(255,255,255,0.08)';
+      roundRect(ctx, heroX, fy - 22 * scaleRef, heroW, 44 * scaleRef, 10 * scaleRef);
+      ctx.fill();
+      ctx.fillStyle = primaryColor;
+      ctx.fillRect(heroX, fy - 22 * scaleRef, 6 * scaleRef, 44 * scaleRef);
+      ctx.fillStyle = tpl.textColor;
+      ctx.font = `600 ${Math.round(22 * scaleRef)}px ${lang.bodyFont}`;
+      ctx.fillText(f.label.trim(), heroX + 24 * scaleRef, fy, heroW - 40 * scaleRef);
+      ctx.restore();
+    });
+  } else if (style === 'warm-showcase') {
+    const rad = Math.min(width, height) * (0.34 + enter * 0.08);
+    const halo = ctx.createRadialGradient(width / 2, height * 0.42, rad * 0.15, width / 2, height * 0.42, rad * 1.45);
+    halo.addColorStop(0, hexToRgba(accentColor, isLightTheme ? 0.14 : 0.22));
+    halo.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = halo;
+    ctx.fillRect(0, 0, width, height);
+
+    const archW = width * 0.72;
+    const archH = height * 0.56;
+    const archX = (width - archW) / 2;
+    const archY = height * 0.12;
+    ctx.save();
+    archPath(ctx, archX, archY, archW, archH, 28 * scaleRef);
+    ctx.clip();
+    if (heroImg) {
+      drawProductImageInBox(
+        ctx,
+        heroImg,
+        archX,
+        archY,
+        archW,
+        archH,
+        config.photos[0],
+        'zoom-in',
+        progress,
+        timeSec,
+        scaleRef,
+        effects,
+        0,
+        isExporting,
+        isLightTheme,
+        accentColor,
+        false,
+      );
+    }
+    ctx.restore();
+    ctx.strokeStyle = hexToRgba(accentColor, 0.55);
+    ctx.lineWidth = Math.max(1.5, 2.2 * scaleRef);
+    archPath(ctx, archX, archY, archW, archH, 28 * scaleRef);
+    ctx.stroke();
+
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = isLightTheme ? hexToRgba(tpl.textColor, 0.72) : accentColor;
+    ctx.font = `700 ${Math.round(18 * scaleRef)}px ${lang.kickerFont}`;
+    drawTrackedText(ctx, brandLabel, width / 2, height * 0.072, 2.4 * scaleRef, width * 0.75);
+
+    ctx.fillStyle = tpl.textColor;
+    const titlePx = fitFontSizeToWidth(ctx, prodName, 700, lang.titleFont, 50 * scaleRef, 26 * scaleRef, width * 0.84);
+    ctx.font = `700 ${titlePx}px ${lang.titleFont}`;
+    ctx.fillText(prodName, width / 2, height * 0.745, width * 0.84);
+
+    if (offerText) {
+      ctx.fillStyle = hexToRgba(tpl.textColor, 0.82);
+      ctx.font = `500 ${Math.round(24 * scaleRef)}px ${lang.bodyFont}`;
+      ctx.fillText(offerText, width / 2, height * 0.805, width * 0.8);
+    }
+    if (priceText) {
+      ctx.fillStyle = isLightTheme ? primaryColor : accentColor;
+      ctx.font = `700 ${Math.round(42 * scaleRef)}px "JetBrains Mono", monospace`;
+      ctx.fillText(priceText, width / 2, height * 0.862, width * 0.8);
+    }
+  } else {
+    // 'product-reveal' — crisp aperture reveal unveiling the actual product
+    const frameW = width * (0.76 + enter * 0.12);
+    const frameH = height * (0.50 + enter * 0.08);
+    const frameX = (width - frameW) / 2;
+    const frameY = height * 0.14;
+
+    ctx.save();
+    roundRect(ctx, frameX, frameY, frameW, frameH, 24 * scaleRef);
+    ctx.clip();
+    if (heroImg) {
+      drawProductImageInBox(
+        ctx,
+        heroImg,
+        frameX,
+        frameY,
+        frameW,
+        frameH,
+        config.photos[0],
+        'zoom-in',
+        progress,
+        timeSec,
+        scaleRef,
+        effects,
+        0,
+        isExporting,
+        isLightTheme,
+        accentColor,
+        false,
+      );
+    }
+    ctx.restore();
+    ctx.strokeStyle = hexToRgba(accentColor, isLightTheme ? 0.3 : 0.6);
+    ctx.lineWidth = Math.max(1.5, 2 * scaleRef);
+    roundRect(ctx, frameX, frameY, frameW, frameH, 24 * scaleRef);
+    ctx.stroke();
+
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = accentColor;
+    ctx.font = `700 ${Math.round(18 * scaleRef)}px ${lang.kickerFont}`;
+    drawTrackedText(ctx, brandLabel, width / 2, height * 0.082, 2.2 * scaleRef, width * 0.8);
+
+    ctx.fillStyle = tpl.textColor;
+    const titlePx = fitFontSizeToWidth(ctx, prodName, 700, lang.titleFont, 50 * scaleRef, 26 * scaleRef, width * 0.84);
+    ctx.font = `700 ${titlePx}px ${lang.titleFont}`;
+    ctx.fillText(prodName, width / 2, height * 0.785, width * 0.84);
+
+    if (priceText || offerText) {
+      ctx.fillStyle = isLightTheme ? primaryColor : accentColor;
+      ctx.font = `700 ${Math.round(32 * scaleRef)}px "JetBrains Mono", monospace`;
+      ctx.fillText(priceText || offerText, width / 2, height * 0.85, width * 0.8);
+    }
+  }
+
+  ctx.restore();
 }
 
 function drawProductImageInBox(
@@ -1396,6 +1835,29 @@ export function renderAffiliateBusinessScene(
   const activePhoto = resolveActiveAffiliatePhoto(config.photos, timeSec);
   const activeScene = resolveActiveAffiliateScene(config.scenes, timeSec);
   const intensity = clamp(effects.intensity ?? 0.72, 0.2, 1.3);
+  const effectivePrimaryColor = config.brandPrimaryColor?.trim() || config.badgeColor || tpl.badgeColor;
+  const effectiveAccentColor = config.brandAccentColor?.trim() || config.accentColor || tpl.accentColor;
+
+  // Dynamic photo luminance contrast adaptation (cached per image; zero per-frame readback cost)
+  const heroPhotoImg = productImages[activePhoto.activeIdx] ?? productImages[0] ?? null;
+  const heroLum = sampleImageLuminance(heroPhotoImg);
+  const adaptiveFrameBorder =
+    heroLum === null
+      ? isLightTheme
+        ? 'rgba(17,24,39,0.14)'
+        : hexToRgba(effectiveAccentColor, tpl.layoutKind === 'aff-luxury-showcase' ? 0.72 : 0.45)
+      : isLightTheme && heroLum > 0.82
+        ? 'rgba(17,24,39,0.28)'
+        : !isLightTheme && heroLum < 0.2
+          ? hexToRgba(effectiveAccentColor, 0.75)
+          : isLightTheme
+            ? 'rgba(17,24,39,0.14)'
+            : hexToRgba(effectiveAccentColor, tpl.layoutKind === 'aff-luxury-showcase' ? 0.72 : 0.48);
+
+  // Baked 2–3s opening commercial Hook Intro (preview + exported MP4)
+  const firstSceneDur = config.scenes?.[0]?.type === 'intro' ? config.scenes[0].duration : 2.5;
+  const hookDurationSec = clamp(firstSceneDur || 2.5, 2, 3);
+  const inOpeningHook = heroPhotoImg !== null && timeSec >= 0 && timeSec < hookDurationSec;
 
   // ── PLANE 1: Background & Restrained Atmosphere ──────────────────────────
   drawTemplateBackground(
@@ -1604,9 +2066,7 @@ export function renderAffiliateBusinessScene(
       ctx.shadowColor = tpl.accentColor;
       ctx.shadowBlur = (10 + beatPulse * 8) * scaleRef;
     }
-    ctx.strokeStyle = isLightTheme
-      ? 'rgba(17,24,39,0.14)'
-      : hexToRgba(tpl.accentColor, tpl.layoutKind === 'aff-luxury-showcase' ? 0.72 : 0.45);
+    ctx.strokeStyle = adaptiveFrameBorder;
     ctx.lineWidth = Math.max(1.5, (tpl.layoutKind === 'aff-kids-toys' ? 4 : 2) * scaleRef);
     ctx.stroke();
     ctx.shadowBlur = 0;
@@ -1700,14 +2160,13 @@ export function renderAffiliateBusinessScene(
   ctx.textBaseline = 'middle';
 
   if (layout.splitEditorial) {
-    // Fashion Editorial asymmetric left column
+    // Fashion Editorial asymmetric left column (word-wrapped for long English/Hindi names)
     if (prodText) {
       ctx.fillStyle = tpl.textColor;
-      const fitPx = fitFontSizeToWidth(ctx, prodText, 700, lang.titleFont, 34 * scaleRef, 20 * scaleRef, infoW);
-      ctx.font = `700 ${fitPx}px ${lang.titleFont}`;
+      const fitPx = Math.max(20 * scaleRef, Math.min(34 * scaleRef, fitFontSizeToWidth(ctx, prodText, 700, lang.titleFont, 32 * scaleRef, 20 * scaleRef, infoW * 1.6)));
+      ctx.font = `700 ${Math.round(fitPx)}px ${lang.titleFont}`;
       ctx.textAlign = 'left';
-      ctx.fillText(prodText, infoX, cursorY, infoW);
-      cursorY += 54 * scaleRef;
+      cursorY = drawWrappedText(ctx, prodText, infoX, cursorY, infoW, fitPx * 1.2, 3) + 18 * scaleRef;
     }
     if (priceText) {
       ctx.fillStyle = tpl.textColor;
@@ -1940,7 +2399,7 @@ export function renderAffiliateBusinessScene(
       effectLevel !== 'minimal' && config.ctaAnimation === 'slide'
         ? Math.sin(timeSec * 2.2) * 5 * scaleRef
         : 0;
-    const ctaFill = config.badgeColor || tpl.badgeColor;
+    const ctaFill = effectivePrimaryColor;
 
     ctx.save();
     ctx.translate(width / 2, ctaY + slideOffset);
@@ -2001,6 +2460,17 @@ export function renderAffiliateBusinessScene(
     }
   }
 
+  // Optional Brand Website / Store Handle inside safe-zone above disclosure
+  if (config.brandWebsite?.trim()) {
+    ctx.save();
+    ctx.font = `600 ${Math.round(17 * scaleRef)}px ${lang.bodyFont}`;
+    ctx.fillStyle = isLightTheme ? hexToRgba(tpl.textColor, 0.72) : hexToRgba(effectiveAccentColor, 0.88);
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(config.brandWebsite.trim(), width / 2, layout.disclosureY - 28 * scaleRef, width * 0.86);
+    ctx.restore();
+  }
+
   // ── Affiliate Disclosure (ALWAYS rendered inside safe margin when enabled) ─
   if (config.includeDisclosure && config.disclosureText?.trim()) {
     ctx.save();
@@ -2015,6 +2485,27 @@ export function renderAffiliateBusinessScene(
   // Final finish pass strictly honoring effectLevel (Minimal = zero bokeh/grain)
   if (!isLightTheme || effectLevel !== 'minimal') {
     renderCinematicFinishPass(ctx, width, height, lang, timeSec, scaleRef, intensity, effectLevel);
+  }
+
+  // Baked opening 2–3s commercial Hook Intro layered cleanly on top and fading out into the main ad
+  if (inOpeningHook) {
+    renderAffiliateHookIntro(
+      ctx,
+      width,
+      height,
+      config,
+      tpl,
+      lang,
+      heroPhotoImg,
+      timeSec,
+      hookDurationSec,
+      scaleRef,
+      isLightTheme,
+      isExporting,
+      effectivePrimaryColor,
+      effectiveAccentColor,
+      effects,
+    );
   }
 }
 

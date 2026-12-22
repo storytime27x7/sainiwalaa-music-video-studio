@@ -22,7 +22,9 @@ import {
   reorderLayers,
 } from '../src/utils/easing.ts';
 import {
+  COMMERCIAL_PROMO_COPY_PRESETS,
   HOOK_CATEGORY_LIST,
+  HOOK_CATEGORY_PROFILES,
   computeHookCameraTransform,
   createDefaultHookConfig,
   getHookPhaseState,
@@ -48,6 +50,7 @@ import {
   isAffiliateLightTemplate,
   resolveActiveAffiliatePhoto,
   resolveActiveAffiliateScene,
+  resolveAffiliateHookStyle,
 } from '../src/utils/affiliateRenderer.ts';
 import {
   CATEGORY_DESIGN_IDENTITIES,
@@ -186,6 +189,7 @@ import {
   getRecommendedPresetId,
   isFfmpegCached,
   revokeObjectUrlSafely,
+  scheduleBlobUrlRevoke,
   selectWebCodecsConfig,
   validateMp4Bytes,
   validatePlayableMp4Bytes,
@@ -222,7 +226,13 @@ import {
   updateSongInLibraryList,
   updateYouTubeHistoryItemCaptionStatus,
 } from '../src/utils/libraryStorage.ts';
-import { getUrlPathForPage, resolvePageFromLocation } from '../src/utils/navigation.ts';
+import {
+  getUrlPathForPage,
+  loadLastRoute,
+  resolvePageFromLocation,
+  resolveProjectIdFromLocation,
+  saveLastRoute,
+} from '../src/utils/navigation.ts';
 import {
   MAX_LIBRARY_SONGS,
   SONG_CATEGORIES,
@@ -1038,7 +1048,9 @@ test('navigation: resolves Privacy Policy and Terms of Service routes cleanly', 
   assert.equal(resolvePageFromLocation('/'), 'dashboard');
   assert.equal(getUrlPathForPage('privacy'), '/privacy-policy');
   assert.equal(getUrlPathForPage('terms'), '/terms-of-service');
-  assert.equal(getUrlPathForPage('studio'), '/');
+  assert.equal(getUrlPathForPage('studio'), '/?page=studio');
+  assert.equal(getUrlPathForPage('affiliate', 'proj_42'), '/?page=affiliate&project=proj_42');
+  assert.equal(resolveProjectIdFromLocation('?page=affiliate&project=proj_42'), 'proj_42');
 });
 
 test('youtubeUploader: validates MP4 headers, Range headers, 480-char tag caps, and 404/410/415/429 errors', async () => {
@@ -3076,4 +3088,135 @@ test('validateShortFormExport enforces 9:16 vertical MP4, <=100s cap, Meta 90s s
   const mismatch = validateShortFormExport({ ...baseVideo, duration: 88.2 }, 90);
   assert.equal(mismatch.valid, false);
   assert.ok(mismatch.checks.some((c) => c.label === 'Duration Match' && !c.passed));
+});
+
+test('SPA routing: all 18 PageId routes round-trip via query/hash/path and save/loadLastRoute restores refresh state', () => {
+  const allPages = [
+    'dashboard',
+    'library',
+    'mixer',
+    'bundle',
+    'studio',
+    'shayari',
+    'affiliate',
+    'projects',
+    'templates',
+    'instagram-templates',
+    'hot-templates',
+    'youtube',
+    'instagram',
+    'storage',
+    'settings',
+    'help',
+    'privacy',
+    'terms',
+  ] as const;
+
+  for (const page of allPages) {
+    const url = getUrlPathForPage(page, page === 'affiliate' ? 'aff_123' : undefined);
+    const [path, qs] = url.split('?');
+    assert.equal(resolvePageFromLocation(path || '/', '', qs ? `?${qs}` : ''), page, `round-trip failed for ${page}`);
+    if (page !== 'dashboard' && page !== 'privacy' && page !== 'terms') {
+      assert.equal(resolvePageFromLocation('/', `#/${page}`), page, `hash fallback failed for ${page}`);
+    }
+  }
+  assert.equal(resolveProjectIdFromLocation('?page=affiliate&project=aff_123'), 'aff_123');
+  assert.equal(resolveProjectIdFromLocation('', '#/studio?project=stud_99'), 'stud_99');
+
+  // Persist & restore route via localStorage mock
+  const store = new Map<string, string>();
+  const origLocal = (globalThis as unknown as { localStorage?: Storage }).localStorage;
+  (globalThis as unknown as { localStorage: Storage }).localStorage = {
+    get length() { return store.size; },
+    clear: () => store.clear(),
+    key: (i: number) => Array.from(store.keys())[i] ?? null,
+    getItem: (k: string) => store.get(k) ?? null,
+    setItem: (k: string, v: string) => { store.set(k, v); },
+    removeItem: (k: string) => { store.delete(k); },
+  };
+  try {
+    saveLastRoute('affiliate', 'aff_legacy_2');
+    const restored = loadLastRoute();
+    assert.equal(restored?.page, 'affiliate');
+    assert.equal(restored?.projectId, 'aff_legacy_2');
+  } finally {
+    (globalThis as unknown as { localStorage?: Storage }).localStorage = origLocal;
+  }
+});
+
+test('Legacy Affiliate Reel 2 (258.9s trimEnd) clamps to 90s on normalize and preserves 90s when switching templates', () => {
+  const baseAff = createAffiliateProject('Affiliate Reel 2');
+  const legacy258 = {
+    ...baseAff,
+    shortFormDurationSec: undefined,
+    audioMeta: {
+      fileName: 'song_4m18s.mp3',
+      fileSize: 4_000_000,
+      mimeType: 'audio/mpeg',
+      duration: 258.9,
+      sampleRate: 48000,
+      channels: 2,
+      trimStart: 0,
+      trimEnd: 258.9,
+      volume: 1,
+      peaks: [],
+    },
+  };
+  const normalized = normalizeProject(legacy258);
+  assert.equal(normalized.shortFormDurationSec, 90);
+  assert.equal(normalized.audioMeta?.trimEnd, 90);
+  assert.ok((normalized.audioMeta!.trimEnd - normalized.audioMeta!.trimStart) <= MAX_SHORT_FORM_DURATION_SEC);
+
+  // Switching across ALL 15 templates must preserve 90s duration and keep product copy intact
+  const userCfg = {
+    ...normalized.affiliateConfig!,
+    productName: 'Pure Brass Diya Set',
+    price: '₹699',
+    mrp: '₹1,299',
+    discountBadge: '46% OFF',
+  };
+  const seenHookStyles = new Set<string>();
+  const seenLayouts = new Set<string>();
+  for (const tpl of AFFILIATE_BUSINESS_TEMPLATES) {
+    seenLayouts.add(tpl.layoutKind);
+    const updated = applyAffiliateTemplatePreservingDetails(userCfg, tpl, {
+      preferredDurationSec: 90,
+    });
+    assert.equal(updated.totalDurationPreset, 90, `${tpl.id} must preserve 90s`);
+    const sum = (updated.scenes ?? []).reduce((acc, s) => acc + s.duration, 0);
+    assert.ok(Math.abs(sum - 90) < 0.25, `${tpl.id} scene sum (${sum}) must match 90s`);
+    assert.equal(updated.productName, 'Pure Brass Diya Set');
+    assert.equal(updated.price, '₹699');
+    seenHookStyles.add(resolveAffiliateHookStyle({ ...userCfg, hookStyle: undefined }, tpl));
+  }
+  assert.equal(seenLayouts.size, 15);
+  assert.equal(seenHookStyles.size, 5);
+});
+
+test('Commercial copy hygiene: zero STOP SCROLLING defaults and safe delayed Blob URL revocation', () => {
+  for (const profile of Object.values(HOOK_CATEGORY_PROFILES)) {
+    assert.equal(
+      profile.defaultHeadline.toUpperCase().includes('STOP SCROLLING'),
+      false,
+      `Hook profile ${profile.id} must not default to STOP SCROLLING`,
+    );
+  }
+  for (const tpl of AFFILIATE_BUSINESS_TEMPLATES) {
+    assert.equal(tpl.defaultOfferText.toUpperCase().includes('STOP SCROLLING'), false);
+    assert.equal(tpl.defaultCtaText.toUpperCase().includes('STOP SCROLLING'), false);
+  }
+  assert.ok(COMMERCIAL_PROMO_COPY_PRESETS.length >= 6);
+
+  // Delayed Blob URL revocation must not revoke synchronously
+  const revoked: string[] = [];
+  const origRevoke = URL.revokeObjectURL;
+  URL.revokeObjectURL = (u: string) => {
+    revoked.push(u);
+  };
+  try {
+    scheduleBlobUrlRevoke('blob:http://localhost/test-mp4', 50);
+    assert.equal(revoked.length, 0, 'Must not revoke blob URL immediately on navigation');
+  } finally {
+    URL.revokeObjectURL = origRevoke;
+  }
 });

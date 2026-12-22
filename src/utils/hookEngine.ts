@@ -139,17 +139,26 @@ export const HOOK_CATEGORY_PROFILES: Record<HookCategoryStyle, HookCategoryProfi
     id: 'product',
     label: 'Product Promotion',
     hindiLabel: 'प्रोडक्ट प्रमोशन',
-    defaultHeadline: 'STOP SCROLLING!',
-    defaultSubtitle: 'Limited Deal • Check Caption',
+    defaultHeadline: 'Discover Your New Favourite',
+    defaultSubtitle: 'Premium Quality, Better Value.',
     primaryColor: '#FFFFFF',
     accentColor: '#FBBF24',
     bgTint: 'rgba(15, 23, 42, 0.24)',
     fontFamily: 'Outfit',
     motionStyle: 'product-drop',
     particleKind: 'streaks',
-    description: 'High-contrast flash reveal, showroom sweep & urgent hook card',
+    description: 'Clean studio spotlight reveal, balanced brand hierarchy & product-first opening',
   },
 };
+
+export const COMMERCIAL_PROMO_COPY_PRESETS = [
+  'Discover Your New Favourite.',
+  'Premium Quality, Better Value.',
+  'Special Price Today.',
+  'Limited Time Offer.',
+  'आपके लिए खास ऑफर।',
+  'शानदार क्वालिटी, बेहतरीन कीमत।',
+] as const;
 
 export const HOOK_CATEGORY_LIST: HookCategoryProfile[] = Object.values(HOOK_CATEGORY_PROFILES);
 
