@@ -44,13 +44,30 @@ import {
   getAffiliateTemplateById,
 } from '../src/data/affiliateTemplates.ts';
 import {
+  computeAffiliateLayout,
+  isAffiliateLightTemplate,
   resolveActiveAffiliatePhoto,
   resolveActiveAffiliateScene,
 } from '../src/utils/affiliateRenderer.ts';
 import {
+  CATEGORY_DESIGN_IDENTITIES,
   DESIGN_LANGUAGE_PRESETS,
+  EFFECT_LEVEL_PROFILES,
+  computeSafeLogoRect,
+  fitMultilineTextInBox,
+  getContrastInk,
+  resolveAffiliateEffectsForLevel,
+  resolveCategoryDesignIdentity,
+  resolveEffectiveEffectLevel,
   resolveTemplateDesignLanguage,
 } from '../src/utils/cinematicEngine.ts';
+import {
+  INSTAGRAM_FEATURE_AUDIT,
+  INSTAGRAM_PREREQUISITES,
+  INSTAGRAM_WORKFLOW_STEPS,
+  formatInstagramCaption,
+  validateReelForInstagram,
+} from '../src/utils/instagramValidator.ts';
 import { ALL_STUDIO_FONT_FAMILIES } from '../src/utils/fonts.ts';
 import { HOT_TEMPLATE_CATEGORIES, MAX_SLIDE_ITEMS } from '../src/types/studio.ts';
 import {
@@ -78,6 +95,7 @@ import {
   validateSubtitleFormat,
 } from '../src/utils/srt.ts';
 import {
+  computeBundleSongBoundaries,
   computeDeterministicAudioFrame,
   concatenateBundlePcm,
   encodeAudioBufferToWav,
@@ -104,6 +122,7 @@ import {
   COLOR_GRADE_OPTIONS,
   COLOR_PALETTE_PRESETS,
   INSTAGRAM_TEMPLATE_CATEGORIES,
+  MAX_BUNDLE_SONGS,
   TEMPLATE_CATEGORIES,
 } from '../src/types/studio.ts';
 import { STUDIO_TEMPLATES } from '../src/data/templates.ts';
@@ -117,6 +136,8 @@ import { computeCameraShakeOffset } from '../src/utils/canvasInstagramStyles.ts'
 import { markInterruptedRenderJobsList } from '../src/utils/jobStorage.ts';
 import {
   LONG_VIDEO_EXPORT_PRESETS,
+  MAX_SAFE_SEGMENT_SEC,
+  SegmentRenderError,
   buildConcatListFile,
   buildExportPlan,
   buildExportSegments,
@@ -134,6 +155,7 @@ import {
   validateMp4Bytes,
   validatePlayableMp4Bytes,
 } from '../src/utils/videoExporter.ts';
+import { buildDesktopMergeHelpers } from '../src/utils/segmentStorage.ts';
 import { canUseStaticBackgroundCache } from '../src/utils/canvasRenderer.ts';
 import {
   buildYouTubeDescriptionWithHashtags,
@@ -2086,7 +2108,9 @@ test('longVideoExport: 10-song bundle durations, mixed sample rates, segmentatio
     targetAudioKbps: 160,
     deviceMemoryGb: 8,
   });
-  assert.equal(plan45Min720.totalSegments, 9);
+  assert.equal(plan45Min720.segmentDurationSec, 360);
+  assert.equal(plan45Min720.totalSegments, 8);
+  assert.equal(plan45Min720.allSegmentsUnderTenMin, true);
   assert.equal(plan45Min720.canAutoMergeInBrowser, true);
 
   const plan45Min1080Opt = buildExportPlan('landscape', 24, 2700, '1080p', 'balanced', {
@@ -2094,7 +2118,9 @@ test('longVideoExport: 10-song bundle durations, mixed sample rates, segmentatio
     targetAudioKbps: 160,
     deviceMemoryGb: 8,
   });
-  assert.equal(plan45Min1080Opt.totalSegments, 15);
+  assert.equal(plan45Min1080Opt.segmentDurationSec, 300);
+  assert.equal(plan45Min1080Opt.totalSegments, 9);
+  assert.equal(plan45Min1080Opt.allSegmentsUnderTenMin, true);
   assert.equal(plan45Min1080Opt.canAutoMergeInBrowser, true);
 
   // 3. Concat list & numbered segment filename formatting
@@ -2179,5 +2205,377 @@ test('longVideoExport: 10-song bundle durations, mixed sample rates, segmentatio
   assert.equal(shortSegs.length, 1);
   assert.equal(shortSegs[0].frameCount, 2880);
 });
+
+test('smart long video export: 53:45 (3225s), <10m, >60m (75m/50 songs), 5-8 min chunking, boundary snapping & desktop merge helpers', async () => {
+  // 1. Variable-length song limit is raised far above 10 songs
+  assert.ok(MAX_BUNDLE_SONGS >= 50);
+
+  // 2. All default presets use 5–8 min segments strictly below 10 min (600s)
+  for (const preset of LONG_VIDEO_EXPORT_PRESETS) {
+    assert.ok(
+      preset.segmentDurationSec >= 300 && preset.segmentDurationSec <= 480,
+      `Preset ${preset.id} default segment ${preset.segmentDurationSec}s must be 5–8 min`,
+    );
+    assert.ok(preset.segmentDurationSec <= MAX_SAFE_SEGMENT_SEC);
+  }
+
+  // 3. Exact 53:45 (3,225s) 10-song project across 480p, 720p, 1080p Opt & 1080p HQ
+  const dur5345 = 53 * 60 + 45; // 3225s
+  const songDurations10 = [312, 338, 294, 345, 301, 326, 319, 340, 328, 322]; // exact sum = 3225s
+  const boundaries10 = computeBundleSongBoundaries(
+    songDurations10.map((d) => ({ duration: d })),
+    0,
+  );
+  assert.equal(boundaries10.length, 9);
+  assert.equal(boundaries10[0], 312);
+
+  for (const cfg of [
+    { name: '480p Eco', res: '480p' as const, fps: 24 as const, q: 'small' as const, kbps: 420, akbps: 128, expW: 854, expH: 480 },
+    { name: '720p Rec', res: '720p' as const, fps: 24 as const, q: 'balanced' as const, kbps: 1200, akbps: 160, expW: 1280, expH: 720 },
+    { name: '1080p Opt', res: '1080p' as const, fps: 24 as const, q: 'balanced' as const, kbps: 1350, akbps: 160, expW: 1920, expH: 1080 },
+    { name: '1080p HQ', res: '1080p' as const, fps: 30 as const, q: 'high' as const, kbps: 4400, akbps: 256, expW: 1920, expH: 1080 },
+  ]) {
+    const plan = buildExportPlan('landscape', cfg.fps, dur5345, cfg.res, cfg.q, {
+      targetVideoKbps: cfg.kbps,
+      targetAudioKbps: cfg.akbps,
+      preferredSplitPointsSec: boundaries10,
+      deviceMemoryGb: 8,
+    });
+
+    // Never silently lower user-selected resolution
+    assert.equal(plan.resolution, cfg.res, `${cfg.name} resolution changed silently!`);
+    assert.equal(plan.width, cfg.expW);
+    assert.equal(plan.height, cfg.expH);
+
+    // Every segment strictly under 10 minutes
+    assert.equal(plan.allSegmentsUnderTenMin, true);
+    for (const seg of plan.segments) {
+      assert.ok(seg.durationSec > 0 && seg.durationSec <= MAX_SAFE_SEGMENT_SEC, `${cfg.name} seg exceeded 9 min`);
+      assert.ok(seg.durationSec < 600);
+    }
+
+    // Gapless frame continuity & exact final duration
+    assert.equal(plan.segments[0].startFrame, 0);
+    for (let i = 1; i < plan.segments.length; i++) {
+      assert.equal(plan.segments[i].startFrame, plan.segments[i - 1].endFrame);
+      assert.equal(plan.segments[i].startSec, plan.segments[i - 1].endSec);
+    }
+    const totalFramesSum = plan.segments.reduce((s, seg) => s + seg.frameCount, 0);
+    assert.equal(totalFramesSum, plan.totalFrames);
+    assert.ok(Math.abs(plan.segments[plan.segments.length - 1].endSec - dur5345) < 0.05);
+
+    // Bounded peak RAM per active segment (never 6 GB!)
+    assert.ok(plan.estimatedMemoryBytes < 600 * 1024 * 1024, `${cfg.name} RAM exceeded 600 MB`);
+  }
+
+  // Verify smart boundary snapping hit song transitions instead of slicing mid-song
+  const snapped1080 = buildExportPlan('landscape', 24, dur5345, '1080p', 'balanced', {
+    targetVideoKbps: 1350,
+    targetAudioKbps: 160,
+    preferredSplitPointsSec: boundaries10,
+    deviceMemoryGb: 8,
+  });
+  assert.ok(boundaries10.includes(Math.round(snapped1080.segments[0].endSec)));
+
+  // 4. Short video (<10 min, 4:30 = 270s) uses single-segment fast path
+  const shortPlan = buildExportPlan('landscape', 30, 270, '1080p', 'high', { deviceMemoryGb: 8 });
+  assert.equal(shortPlan.totalSegments, 1);
+  assert.equal(shortPlan.mergeStrategy, 'single-segment');
+  assert.equal(shortPlan.allSegmentsUnderTenMin, true);
+
+  // 5. >60-minute project (75:00 = 4,500s / 20 songs & 50-song bundle math)
+  const dur75 = 75 * 60; // 4500s
+  const plan75Hq = buildExportPlan('landscape', 30, dur75, '1080p', 'high', { deviceMemoryGb: 8 });
+  assert.equal(plan75Hq.resolution, '1080p'); // never downgraded
+  assert.equal(plan75Hq.allSegmentsUnderTenMin, true);
+  assert.equal(plan75Hq.mergeStrategy, 'segmented-desktop-merge');
+  assert.equal(plan75Hq.canAutoMergeInBrowser, false);
+  assert.ok(plan75Hq.memoryWarning !== null);
+
+  const songs50 = Array.from({ length: 50 }, (_, i) => ({ duration: 150 + (i % 5) * 10 }));
+  const boundaries50 = computeBundleSongBoundaries(songs50, 2.0);
+  assert.equal(boundaries50.length, 49);
+  for (let i = 1; i < boundaries50.length; i++) {
+    assert.ok(boundaries50[i] > boundaries50[i - 1]);
+  }
+
+  // Verify mixMultiTrackPcm no longer truncates at 60 minutes (3600s)
+  const tiny = {
+    left: new Float32Array(20),
+    right: new Float32Array(20),
+    sampleRate: 10,
+    duration: 2,
+  };
+  const mixOver60m = mixMultiTrackPcm(
+    [
+      {
+        pcm: tiny,
+        volume: 1,
+        muted: false,
+        startTime: 4498,
+        endTime: 4500,
+        trimStart: 0,
+        trimEnd: 2,
+        fadeIn: 0,
+        fadeOut: 0,
+        loop: false,
+      },
+    ],
+    10,
+  );
+  assert.equal(mixOver60m.duration, 4500);
+
+  // 6. Desktop lossless merge helpers (concat_list.txt, FFmpeg CLI, .bat, .sh)
+  const helpers = buildDesktopMergeHelpers(
+    ['jukebox_part_01_of_03_1920x1080.mp4', "it's_part_02.mp4", 'jukebox_part_03_of_03_1920x1080.mp4'],
+    'My Jukebox 53:45.mp4',
+  );
+  assert.ok(helpers.concatListText.includes("file 'jukebox_part_01_of_03_1920x1080.mp4'"));
+  assert.ok(helpers.concatListText.includes("it'\\''s_part_02.mp4"));
+  assert.ok(helpers.ffmpegCommand.includes('-f concat -safe 0 -i concat_list.txt -c copy'));
+  assert.ok(helpers.ffmpegCommand.includes('-movflags +faststart'));
+  assert.ok(helpers.windowsBatScript.includes('@echo off'));
+  assert.ok(helpers.unixShScript.startsWith('#!/usr/bin/env bash'));
+
+  // 7. SegmentRenderError carries failedSegmentIndex + exact range
+  const segErr = new SegmentRenderError('boom', 3, 900, 1200);
+  assert.equal(segErr.failedSegmentIndex, 3);
+  assert.equal(segErr.segmentStartSec, 900);
+  assert.equal(segErr.segmentEndSec, 1200);
+
+  // 8. Export rejects corrupted / zero-length audio buffer cleanly
+  const origDoc = globalThis.document;
+  (globalThis as unknown as { document: unknown }).document = {
+    createElement: () => ({ getContext: () => ({}) }),
+  };
+  try {
+    const controller = new AbortController();
+    const proj = createNewProject('Invalid Audio');
+    const badBuf = {
+      sampleRate: 44100,
+      length: 0,
+      numberOfChannels: 2,
+      duration: 0,
+      getChannelData: () => new Float32Array(0),
+    } as unknown as AudioBuffer;
+    await assert.rejects(
+      () =>
+        exportProjectToMp4({
+          project: proj,
+          audioBuffer: badBuf,
+          format: 'landscape',
+          resolution: '720p',
+          fps: 24,
+          quality: 'balanced',
+          signal: controller.signal,
+          onProgress: () => undefined,
+        }),
+      /Invalid or corrupted audio buffer/i,
+    );
+  } finally {
+    (globalThis as unknown as { document: unknown }).document = origDoc;
+  }
+});
+
+test('Professional Reel Design System: 15 distinct Affiliate layouts, 7 light themes, 3-tier effect caps, safe logo & Devanagari text wrap', () => {
+  // 1. All 15 Affiliate business templates preserved with unique IDs & recommendedEffectLevel
+  assert.equal(AFFILIATE_BUSINESS_TEMPLATES.length, 15);
+  const uniqueIds = new Set(AFFILIATE_BUSINESS_TEMPLATES.map((t) => t.id));
+  assert.equal(uniqueIds.size, 15);
+
+  const lightCount = AFFILIATE_BUSINESS_TEMPLATES.filter((t) => isAffiliateLightTemplate(t)).length;
+  assert.ok(lightCount >= 7, `Expected >=7 bright/light commercial themes, got ${lightCount}`);
+
+  const geometrySignatures = new Set<string>();
+  const palettes = new Set<string>();
+  for (const tpl of AFFILIATE_BUSINESS_TEMPLATES) {
+    assert.ok(
+      tpl.recommendedEffectLevel === 'minimal' ||
+        tpl.recommendedEffectLevel === 'professional' ||
+        tpl.recommendedEffectLevel === 'cinematic',
+      `Template ${tpl.id} must have a valid recommendedEffectLevel`,
+    );
+    assert.ok(Boolean(tpl.compositionStyle && tpl.compositionStyle.length > 0));
+    const layout = computeAffiliateLayout(tpl, 1080, 1920, 1);
+    assert.ok(layout.card.w > 200 && layout.card.h > 200, `Hero photo box too small for ${tpl.id}`);
+    assert.ok(layout.ctaY + layout.ctaH <= 1920, `CTA overflows frame on ${tpl.id}`);
+    assert.ok(layout.disclosureY <= 1920, `Disclosure overflows frame on ${tpl.id}`);
+    geometrySignatures.add(
+      `${Math.round(layout.card.x)}:${Math.round(layout.card.y)}:${Math.round(layout.card.w)}:${Math.round(layout.card.h)}:${layout.priceLayout}:${layout.headerAlign}`,
+    );
+    palettes.add(tpl.palette.join('|'));
+  }
+  // Ensure templates are genuinely distinct in composition & palette
+  assert.ok(geometrySignatures.size >= 10, `Expected diverse hero geometries, got ${geometrySignatures.size}`);
+  assert.equal(palettes.size, 15, 'Every Affiliate template must have a distinct primary palette + accent');
+
+  // 2. 3-tier Effect Levels enforce hard caps against distracting effects
+  assert.deepEqual(Object.keys(EFFECT_LEVEL_PROFILES).sort(), ['cinematic', 'minimal', 'professional']);
+  const noisyFx = {
+    bgMode: 'template' as const,
+    bgColor1: '#000000',
+    bgColor2: '#111111',
+    intensity: 1.5,
+    spotlight: true,
+    zoom3d: true,
+    floatMotion: true,
+    parallax: true,
+    studioShadow: true,
+    glassReflection: true,
+    neonEdge: true,
+    goldenSweep: true,
+    volumetricRays: true,
+    particleBurst: true,
+    liquidBg: true,
+    revealMask: false,
+    cameraPush: true,
+    glowBloom: true,
+    featureIconReveal: true,
+    collageTransition: false,
+  };
+  const minimalOut = resolveAffiliateEffectsForLevel(noisyFx, 'minimal');
+  assert.equal(minimalOut.particleBurst, false);
+  assert.equal(minimalOut.volumetricRays, false);
+  assert.equal(minimalOut.glowBloom, false);
+  assert.equal(minimalOut.neonEdge, false);
+  assert.equal(minimalOut.liquidBg, false);
+  assert.equal(minimalOut.goldenSweep, false);
+  assert.equal(minimalOut.spotlight, false);
+  assert.ok(minimalOut.intensity <= EFFECT_LEVEL_PROFILES.minimal.maxMotionIntensity);
+
+  const proOut = resolveAffiliateEffectsForLevel(noisyFx, 'professional');
+  assert.equal(proOut.particleBurst, false);
+  assert.equal(proOut.volumetricRays, false);
+  assert.equal(proOut.glowBloom, false);
+  assert.equal(proOut.neonEdge, false);
+  assert.equal(proOut.liquidBg, false);
+  assert.equal(proOut.goldenSweep, true);
+
+  const cineOut = resolveAffiliateEffectsForLevel(noisyFx, 'cinematic');
+  assert.equal(cineOut.particleBurst, true);
+  assert.equal(cineOut.volumetricRays, true);
+  assert.equal(cineOut.glowBloom, true);
+  assert.equal(resolveEffectiveEffectLevel(undefined, 'minimal'), 'minimal');
+  assert.equal(resolveEffectiveEffectLevel('cinematic', 'minimal'), 'cinematic');
+
+  // 3. Contrast ink returns dark ink on bright amber/white and light ink on dark navy/crimson
+  assert.equal(getContrastInk('#FDE68A'), '#111827');
+  assert.equal(getContrastInk('#FFFFFF'), '#111827');
+  assert.equal(getContrastInk('#0F172A'), '#FFFFFF');
+  assert.equal(getContrastInk('#DC2626'), '#FFFFFF');
+
+  // 4. Safe logo bounds preserve aspect ratio & stay inside canvas safe areas
+  const rect = computeSafeLogoRect(1200, 400, 1080, 1920, 'top-right', 18, 24, 1);
+  assert.ok(Math.abs(rect.w / rect.h - 3) < 0.01, 'Logo aspect ratio must be preserved');
+  assert.ok(rect.x >= 0 && rect.y >= 0 && rect.x + rect.w <= 1080 && rect.y + rect.h <= 1920);
+
+  // 5. All 10 Category Design Identities resolve distinctly
+  assert.equal(Object.keys(CATEGORY_DESIGN_IDENTITIES).length, 10);
+  assert.equal(resolveCategoryDesignIdentity('yt-minimal-studio', 'youtube', 'music-video').key, 'youtube-music');
+  assert.equal(resolveCategoryDesignIdentity('bhajan-aarti', 'devotional', 'music-video').key, 'devotional-bhajan');
+  assert.equal(resolveCategoryDesignIdentity('hindi-romantic-night', 'hindi', 'music-video').key, 'hindi-songs');
+  assert.equal(resolveCategoryDesignIdentity('rajasthani-thar-gold', 'folk', 'music-video').key, 'rajasthani-songs');
+  assert.equal(resolveCategoryDesignIdentity('shayari-01', 'shayari', 'shayari-reel').key, 'shayari-reels');
+  assert.equal(resolveCategoryDesignIdentity('cyber-neon-2026', 'instagram', 'music-video').key, 'instagram-2026');
+  assert.equal(resolveCategoryDesignIdentity('hot-magazine-cover', 'editorial', 'music-video').key, 'hot-templates');
+  assert.equal(resolveCategoryDesignIdentity('aff-minimal-clean', 'business', 'affiliate-reel').key, 'business-product');
+  assert.equal(resolveCategoryDesignIdentity('polaroid-memories', 'slideshow', 'music-video').key, 'photo-slideshow');
+  assert.equal(resolveCategoryDesignIdentity('travel-vlog-coast', 'travel', 'music-video').key, 'travel-lifestyle');
+
+  // 6. Devanagari + English text wrap stays within maxLines and appends ellipsis when clipped
+  const fakeCtx = {
+    measureText: (s: string) => ({ width: Array.from(s).length * 10 }),
+  } as unknown as CanvasRenderingContext2D;
+  const wrapped = fitMultilineTextInBox(fakeCtx, 'प्रीमियम कॉटन कुर्ता सेट फेस्टिव कलेक्शन सीमित ऑफर', 160, 2);
+  assert.equal(wrapped.length, 2);
+  assert.ok(wrapped[1].endsWith('…'));
+
+  // 7. Preserving product fields when applying any redesigned template
+  const preserved = applyAffiliateTemplatePreservingDetails(
+    {
+      templateId: 'aff-minimal-clean',
+      title: 'My Custom Title',
+      productName: 'Premium Silk Saree',
+      brandName: 'SAINIWALAA',
+      price: '₹1,499',
+      mrp: '₹2,999',
+      discountBadge: '50% OFF',
+      offerText: 'Limited stock',
+      ctaEnabled: true,
+      ctaText: 'ORDER NOW',
+      ctaAnimation: 'pulse',
+      ctaKeywords: ['ORDER'],
+      affiliateLink: 'https://example.com/item',
+      caption: 'Handcrafted silk',
+      hashtags: '#silk',
+      tags: 'silk',
+      includeDisclosure: true,
+      disclosureText: 'Affiliate link.',
+      accentColor: '#F59E0B',
+      badgeColor: '#F59E0B',
+      showSafeZoneGuides: false,
+      photos: [],
+    },
+    AFFILIATE_BUSINESS_TEMPLATES[0],
+  );
+  assert.equal(preserved.productName, 'Premium Silk Saree');
+  assert.equal(preserved.price, '₹1,499');
+  assert.equal(preserved.affiliateLink, 'https://example.com/item');
+  assert.equal(preserved.effectLevel, AFFILIATE_BUSINESS_TEMPLATES[0].recommendedEffectLevel);
+});
+
+test('Instagram Publishing Audit & Reels MP4 Validator stay truthful and accurate', () => {
+  assert.equal(INSTAGRAM_FEATURE_AUDIT.length, 7);
+  assert.deepEqual(INSTAGRAM_FEATURE_AUDIT.map((i) => i.code), ['A', 'B', 'C', 'D', 'E', 'F', 'G']);
+  assert.equal(INSTAGRAM_WORKFLOW_STEPS.length, 8);
+  assert.ok(INSTAGRAM_PREREQUISITES.length >= 5);
+
+  // None of the blocked features falsely claim "Fully implemented"
+  const publishingRows = INSTAGRAM_FEATURE_AUDIT.filter((i) => ['A', 'D', 'E', 'F', 'G'].includes(i.code));
+  for (const row of publishingRows) {
+    assert.notEqual(row.status, 'Fully implemented');
+  }
+
+  // Validator accepts proper 9:16 MP4 15s Reel
+  const validReel = validateReelForInstagram({
+    blob: new Blob([], { type: 'video/mp4' }),
+    fileName: 'affiliate_reel.mp4',
+    url: 'blob:demo',
+    sizeBytes: 12 * 1024 * 1024,
+    width: 1080,
+    height: 1920,
+    fps: 30,
+    duration: 15,
+    codecValidated: true,
+    renderTimeSeconds: 4.2,
+  });
+  assert.equal(validReel.valid, true);
+  assert.equal(validReel.warnings.length, 0);
+
+  // Validator rejects 16:9 landscape or too-long video
+  const badRatio = validateReelForInstagram({
+    blob: new Blob([], { type: 'video/mp4' }),
+    fileName: 'youtube_song.mp4',
+    url: 'blob:demo',
+    sizeBytes: 25 * 1024 * 1024,
+    width: 1920,
+    height: 1080,
+    fps: 30,
+    duration: 120,
+    codecValidated: true,
+    renderTimeSeconds: 8.5,
+  });
+  assert.equal(badRatio.valid, false);
+  assert.equal(badRatio.checks.find((c) => c.label === 'Aspect Ratio')?.passed, false);
+  assert.equal(badRatio.checks.find((c) => c.label === 'Reel Duration')?.passed, false);
+
+  assert.equal(validateReelForInstagram(null).valid, false);
+  assert.equal(
+    formatInstagramCaption('Great deal!', '#reels', 'Affiliate link.'),
+    'Great deal!\n\nAffiliate link.\n\n#reels',
+  );
+});
+
+
 
 

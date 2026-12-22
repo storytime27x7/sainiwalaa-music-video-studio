@@ -1,16 +1,20 @@
 import { useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
+  Check,
   CheckCircle2,
   ChevronDown,
   ChevronUp,
   Clock,
+  Copy,
   Cpu,
   Download,
+  FileText,
   Film,
   Loader2,
   RotateCcw,
   SlidersHorizontal,
+  Terminal,
   UploadCloud,
   XCircle,
 } from 'lucide-react';
@@ -27,9 +31,16 @@ import {
   type StudioProject,
 } from '../types/studio';
 import { formatBytes } from '../utils/security';
+import {
+  buildDesktopMergeHelpers,
+  clearSavedRenderSegments,
+  hydrateSavedRenderSegments,
+  saveRenderSegmentBlob,
+} from '../utils/segmentStorage';
 import { formatTime } from '../utils/srt';
 import {
   LONG_VIDEO_EXPORT_PRESETS,
+  SegmentRenderError,
   buildExportPlan,
   classifyExportError,
   exportProjectToMp4,
@@ -76,6 +87,28 @@ const STAGE_ORDER: Record<ExportStage, number> = {
   error: -1,
   cancelled: -1,
 };
+
+function formatEtaLabel(seconds: number): string {
+  const s = Math.max(0, Math.round(seconds));
+  if (s < 60) return `${s}s`;
+  const m = Math.floor(s / 60);
+  const rem = s % 60;
+  if (m < 60) return `${m}m ${String(rem).padStart(2, '0')}s`;
+  const h = Math.floor(m / 60);
+  return `${h}h ${String(m % 60).padStart(2, '0')}m`;
+}
+
+function triggerTextFileDownload(content: string, fileName: string, mimeType = 'text/plain;charset=utf-8'): void {
+  const blob = new Blob([content], { type: mimeType });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = fileName;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
 
 export function ExportPanel({
   project,
@@ -125,6 +158,9 @@ export function ExportPanel({
   const [errorSuggestion, setErrorSuggestion] = useState<string | null>(null);
   const [savedSegmentCount, setSavedSegmentCount] = useState(0);
   const [savedSegmentTotal, setSavedSegmentTotal] = useState(0);
+  const [failedSegmentIndex, setFailedSegmentIndex] = useState<number | null>(null);
+  const [recoveredFromDb, setRecoveredFromDb] = useState(false);
+  const [copiedCmd, setCopiedCmd] = useState(false);
   const [downloadState, setDownloadState] = useState<'idle' | 'auto-started' | 'manual'>('idle');
 
   const abortRef = useRef<AbortController | null>(null);
@@ -132,7 +168,8 @@ export function ExportPanel({
   const savedSegmentsRef = useRef<ExportSegmentResult[]>([]);
   const savedConfigKeyRef = useRef<string>('');
 
-  const clearSavedSegments = () => {
+  const clearSavedSegments = (alsoClearStorage = false) => {
+    const keyToClear = savedConfigKeyRef.current;
     for (const seg of savedSegmentsRef.current) {
       revokeObjectUrlSafely(seg.url);
     }
@@ -140,6 +177,11 @@ export function ExportPanel({
     savedConfigKeyRef.current = '';
     setSavedSegmentCount(0);
     setSavedSegmentTotal(0);
+    setFailedSegmentIndex(null);
+    setRecoveredFromDb(false);
+    if (alsoClearStorage && keyToClear) {
+      void clearSavedRenderSegments(keyToClear);
+    }
   };
 
   useEffect(() => {
@@ -155,7 +197,7 @@ export function ExportPanel({
       abortRef.current.abort();
       abortRef.current = null;
     }
-    clearSavedSegments();
+    clearSavedSegments(false);
     setResult(null);
     setErrorMsg(null);
     setErrorSuggestion(null);
@@ -200,15 +242,43 @@ export function ExportPanel({
   const plan = buildExportPlan(format, fps, duration, resolution, normalizedQuality, {
     targetVideoKbps: customBitrateEnabled ? targetVideoKbps : undefined,
     targetAudioKbps,
+    preferredSplitPointsSec: project.audioMeta?.songBoundaries,
     ffmpegPreset,
   });
   const spec = FORMAT_SPECS[format];
   const capabilities = getExportCapabilities();
-  const configKey = `${project.id}_${format}_${resolution}_${fps}_${normalizedQuality}_${plan.estimatedVideoKbps}_${plan.audioKbps}_${plan.totalSegments}`;
+  const configKey = `${project.id}_${format}_${resolution}_${fps}_${normalizedQuality}_${plan.estimatedVideoKbps}_${plan.audioKbps}_${plan.totalSegments}_${Math.round(duration)}`;
   const canResume =
     savedSegmentCount > 0 &&
     savedSegmentCount < savedSegmentTotal &&
     savedConfigKeyRef.current === configKey;
+
+  // Hydrate previously completed segments from IndexedDB so refresh/crash recovery skips completed parts
+  useEffect(() => {
+    if (isRunning || plan.totalSegments <= 1 || duration < 0.5) return;
+    let cancelled = false;
+    void hydrateSavedRenderSegments(configKey).then((hydrated) => {
+      if (cancelled || hydrated.length === 0) return;
+      const valid = hydrated.filter((s) => s.total === plan.totalSegments);
+      if (valid.length === 0 || valid.length >= plan.totalSegments) {
+        for (const s of hydrated) revokeObjectUrlSafely(s.url);
+        return;
+      }
+      // Replace only if we don't already have newer in-memory segments for this config
+      if (savedConfigKeyRef.current !== configKey || savedSegmentsRef.current.length === 0) {
+        savedSegmentsRef.current = valid;
+        savedConfigKeyRef.current = configKey;
+        setSavedSegmentCount(valid.length);
+        setSavedSegmentTotal(plan.totalSegments);
+        setRecoveredFromDb(true);
+      } else {
+        for (const s of hydrated) revokeObjectUrlSafely(s.url);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [configKey, duration, isRunning, plan.totalSegments]);
 
   const applyExportPreset = (presetId: ExportPresetId) => {
     const preset = getExportPresetById(presetId);
@@ -230,12 +300,14 @@ export function ExportPanel({
     }
 
     if (!resumeFromCache || savedConfigKeyRef.current !== configKey) {
-      clearSavedSegments();
+      clearSavedSegments(true);
       savedConfigKeyRef.current = configKey;
     }
 
     setErrorMsg(null);
     setErrorSuggestion(null);
+    setFailedSegmentIndex(null);
+    setCopiedCmd(false);
     setDownloadState('idle');
     setLiveElapsed(0);
     setResult(null);
@@ -254,6 +326,7 @@ export function ExportPanel({
         quality: normalizedQuality,
         targetVideoKbps: customBitrateEnabled ? targetVideoKbps : undefined,
         targetAudioKbps,
+        preferredSplitPointsSec: project.audioMeta?.songBoundaries,
         ffmpegPreset,
         resumeSegments: resumeFromCache ? savedSegmentsRef.current : [],
         onSegmentComplete: (seg) => {
@@ -266,6 +339,11 @@ export function ExportPanel({
           savedConfigKeyRef.current = configKey;
           setSavedSegmentCount(savedSegmentsRef.current.length);
           setSavedSegmentTotal(seg.total);
+          setRecoveredFromDb(false);
+          // Persist segment Blob safely in IndexedDB so a crash/refresh only retries missing segments
+          if (seg.total > 1) {
+            void saveRenderSegmentBlob(configKey, project.id, seg);
+          }
         },
         signal: controller.signal,
         onProgress: (p) => {
@@ -273,10 +351,13 @@ export function ExportPanel({
           setLiveElapsed(p.elapsedSeconds);
         },
       });
-      // Once merged or finished, detach saved segments list from resume cache (keep URLs alive inside result)
+      // Once merged or finished, clear temp IndexedDB segment cache (keep live URLs inside result)
+      void clearSavedRenderSegments(configKey);
       savedSegmentsRef.current = [];
       setSavedSegmentCount(0);
       setSavedSegmentTotal(0);
+      setFailedSegmentIndex(null);
+      setRecoveredFromDb(false);
       setResult(exported);
       if (autoDownload && exported.mergedSingleFile !== false) {
         triggerMp4Download(exported.url, exported.fileName);
@@ -290,19 +371,37 @@ export function ExportPanel({
           percent: 0,
           message:
             savedSegmentsRef.current.length > 0
-              ? `Export paused/cancelled. ${savedSegmentsRef.current.length} completed segment(s) kept ready to resume.`
+              ? `Export paused/cancelled. ${savedSegmentsRef.current.length}/${plan.totalSegments} completed segment(s) saved for resume.`
               : 'Export cancelled. Temporary render memory released.',
           elapsedSeconds: liveElapsed,
         });
       } else {
         const classified = classifyExportError(err);
-        setErrorMsg(classified.userMessage);
-        setErrorSuggestion(classified.suggestion);
+        const segErrIdx = err instanceof SegmentRenderError ? err.failedSegmentIndex : null;
+        if (segErrIdx !== null) {
+          setFailedSegmentIndex(segErrIdx);
+        }
+        setErrorMsg(
+          segErrIdx !== null
+            ? `Segment ${segErrIdx + 1}/${plan.totalSegments} failed: ${classified.userMessage}`
+            : classified.userMessage,
+        );
+        setErrorSuggestion(
+          segErrIdx !== null
+            ? `Completed segments (${savedSegmentsRef.current.length}) are safely saved. Click "Retry Segment ${segErrIdx + 1}" to resume without re-rendering finished parts.`
+            : classified.suggestion,
+        );
         setProgress({
           phase: 'error',
           percent: 0,
-          message: classified.userMessage,
+          message:
+            segErrIdx !== null
+              ? `Segment ${segErrIdx + 1}/${plan.totalSegments} failed — ready to retry.`
+              : classified.userMessage,
           errorKind: classified.kind,
+          failedSegmentIndex: segErrIdx ?? undefined,
+          segmentStartSec: err instanceof SegmentRenderError ? err.segmentStartSec : undefined,
+          segmentEndSec: err instanceof SegmentRenderError ? err.segmentEndSec : undefined,
           elapsedSeconds: liveElapsed,
         });
       }
@@ -353,7 +452,7 @@ export function ExportPanel({
       <div className="p-3.5 rounded-xl bg-[#080C17] border border-white/[0.08] space-y-2.5">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <span className="text-xs font-medium text-slate-200">
-            Quick Export Presets {duration > 600 ? '(Long Video / 10-Song Bundle Ready)' : ''}
+            Quick Export Presets {duration > 600 ? '(Smart Long Video · 5–8 Min Chunks)' : ''}
           </span>
           {activePresetId !== plan.recommendedPresetId && (
             <button
@@ -742,6 +841,25 @@ export function ExportPanel({
         </div>
       )}
 
+      {canResume && !isRunning && (
+        <div className="p-3 rounded-lg bg-emerald-500/10 border border-emerald-500/30 text-xs text-emerald-200 flex flex-wrap items-center justify-between gap-2">
+          <span>
+            {recoveredFromDb ? 'Recovered ' : 'Saved '}
+            <strong>
+              {savedSegmentCount} of {savedSegmentTotal}
+            </strong>{' '}
+            completed segment(s) in browser storage. Resume will skip finished parts and render only missing/failed segments.
+          </span>
+          <button
+            type="button"
+            onClick={() => clearSavedSegments(true)}
+            className="text-[11px] underline underline-offset-2 text-emerald-300 hover:text-white"
+          >
+            Discard saved parts
+          </button>
+        </div>
+      )}
+
       {/* Primary Action Bar */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-2">
@@ -785,7 +903,9 @@ export function ExportPanel({
                   className="w-full xs:w-auto inline-flex items-center justify-center gap-2 px-5 py-2.5 min-h-[42px] rounded-lg text-xs font-semibold bg-emerald-500 text-slate-950 hover:bg-emerald-400 disabled:opacity-40 transition-colors"
                 >
                   <RotateCcw className="h-4 w-4" />
-                  Resume from Segment {savedSegmentCount + 1}/{savedSegmentTotal}
+                  {failedSegmentIndex !== null
+                    ? `Retry Segment ${failedSegmentIndex + 1}/${savedSegmentTotal}`
+                    : `Resume Remaining (${savedSegmentTotal - savedSegmentCount} left)`}
                 </button>
               )}
               <button
@@ -797,7 +917,7 @@ export function ExportPanel({
                 {progress.phase === 'error' || progress.phase === 'cancelled' ? (
                   <>
                     <RotateCcw className="h-4 w-4" />
-                    {canResume ? 'Retry From Start' : 'Retry Export'}
+                    {canResume ? 'Restart All Segments' : 'Retry Export'}
                   </>
                 ) : (
                   <>
@@ -815,7 +935,7 @@ export function ExportPanel({
         </div>
       </div>
 
-      {/* 6-Stage Progress Panel */}
+      {/* 6-Stage Progress Panel with Dual Overall & Segment Progress Bars */}
       {progress.phase !== 'idle' && (
         <div
           aria-live="polite"
@@ -823,44 +943,94 @@ export function ExportPanel({
         >
           <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
             <span className="flex items-center gap-2 font-medium text-slate-100">
-              {isRunning && <Loader2 className="h-4 w-4 text-amber-400 animate-spin" />}
-              {progress.phase === 'ready' && <CheckCircle2 className="h-4 w-4 text-emerald-400" />}
+              {isRunning && <Loader2 className="h-4 w-4 text-amber-400 animate-spin shrink-0" />}
+              {progress.phase === 'ready' && <CheckCircle2 className="h-4 w-4 text-emerald-400 shrink-0" />}
               {(progress.phase === 'error' || progress.phase === 'cancelled') && (
-                <XCircle className="h-4 w-4 text-rose-400" />
+                <XCircle className="h-4 w-4 text-rose-400 shrink-0" />
               )}
-              {progress.message}
+              <span>{progress.message}</span>
             </span>
-            <div className="flex items-center gap-3 font-mono tabular-nums">
+            <div className="flex flex-wrap items-center gap-3 font-mono tabular-nums text-[11px]">
+              <span className="text-slate-400">
+                Total {formatTime(duration, true)}
+              </span>
               {progress.totalSegments != null && progress.totalSegments > 1 && (
                 <span className="text-amber-300">
                   Seg {progress.currentSegment ?? 1}/{progress.totalSegments}
+                  {progress.segmentStartSec != null && progress.segmentEndSec != null
+                    ? ` (${formatTime(progress.segmentStartSec, true)}–${formatTime(progress.segmentEndSec, true)})`
+                    : ''}
                 </span>
               )}
               <span className="inline-flex items-center gap-1 text-slate-400">
                 <Clock className="h-3.5 w-3.5" />
-                Elapsed {displayElapsed}s
+                Elapsed {formatEtaLabel(displayElapsed)}
               </span>
-              {progress.estimatedSecondsRemaining != null && isRunning && (
-                <span className="text-slate-300">
-                  ETA ~{progress.estimatedSecondsRemaining}s
-                </span>
-              )}
-              <span className="text-amber-300 font-semibold">{progress.percent}%</span>
+              {progress.estimatedSecondsRemaining != null &&
+                progress.estimatedSecondsRemaining > 0 &&
+                isRunning && (
+                  <span className="text-slate-200">
+                    ETA ~{formatEtaLabel(progress.estimatedSecondsRemaining)}
+                  </span>
+                )}
             </div>
           </div>
 
-          <div className="h-2 rounded-full bg-white/[0.06] overflow-hidden">
-            <div
-              style={{ width: `${progress.percent}%` }}
-              className={`h-full transition-all duration-150 ${
-                progress.phase === 'error'
-                  ? 'bg-rose-500'
-                  : progress.phase === 'ready'
-                    ? 'bg-emerald-400'
-                    : 'bg-amber-400'
-              }`}
-            />
+          {/* Overall Progress Bar */}
+          <div className="space-y-1">
+            <div className="flex items-center justify-between text-[11px] font-mono">
+              <span className="text-slate-400">
+                {progress.phase === 'merging-segments'
+                  ? 'Merge Progress'
+                  : progress.phase === 'finalizing'
+                    ? 'Finalizing MP4'
+                    : 'Overall Progress'}
+              </span>
+              <span className="text-amber-300 font-semibold">{progress.percent}%</span>
+            </div>
+            <div className="h-2.5 rounded-full bg-white/[0.06] overflow-hidden">
+              <div
+                style={{ width: `${progress.percent}%` }}
+                className={`h-full transition-all duration-150 ${
+                  progress.phase === 'error'
+                    ? 'bg-rose-500'
+                    : progress.phase === 'ready'
+                      ? 'bg-emerald-400'
+                      : 'bg-amber-400'
+                }`}
+              />
+            </div>
           </div>
+
+          {/* Dedicated Segment Progress Bar (multi-segment exports) */}
+          {progress.totalSegments != null &&
+            progress.totalSegments > 1 &&
+            progress.segmentPercent != null &&
+            progress.phase !== 'merging-segments' &&
+            progress.phase !== 'finalizing' &&
+            progress.phase !== 'ready' && (
+              <div className="space-y-1">
+                <div className="flex items-center justify-between text-[11px] font-mono">
+                  <span className="text-slate-400">
+                    Current Segment ({progress.currentSegment ?? 1} of {progress.totalSegments})
+                    {progress.segmentStartSec != null && progress.segmentEndSec != null
+                      ? ` · ${formatTime(progress.segmentStartSec, true)} → ${formatTime(progress.segmentEndSec, true)}`
+                      : ''}
+                  </span>
+                  <span className="text-emerald-300 font-semibold">
+                    {Math.round(progress.segmentPercent)}%
+                  </span>
+                </div>
+                <div className="h-1.5 rounded-full bg-white/[0.06] overflow-hidden">
+                  <div
+                    style={{ width: `${Math.min(100, Math.max(0, progress.segmentPercent))}%` }}
+                    className={`h-full transition-all duration-150 ${
+                      progress.phase === 'error' ? 'bg-rose-400' : 'bg-emerald-400'
+                    }`}
+                  />
+                </div>
+              </div>
+            )}
 
           <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2 pt-1">
             {EXPORT_STAGES.map((stage, idx) => {
@@ -948,38 +1118,104 @@ export function ExportPanel({
             className="w-full max-h-60 rounded-lg bg-black border border-white/10"
           />
 
-          {result.mergedSingleFile === false && result.segments && result.segments.length > 0 ? (
-            <div className="space-y-2.5">
-              <button
-                type="button"
-                onClick={handleDownloadAllSegments}
-                className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 min-h-[42px] rounded-lg text-xs font-semibold bg-amber-400 text-slate-950 hover:bg-amber-300"
-              >
-                <Download className="h-4 w-4 shrink-0" />
-                Download All {result.segments.length} Segments ({formatBytes(result.sizeBytes)})
-              </button>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-56 overflow-y-auto pr-1">
-                {result.segments.map((seg) => (
-                  <button
-                    key={seg.index}
-                    type="button"
-                    onClick={() => triggerMp4Download(seg.url, seg.fileName)}
-                    className="flex items-center justify-between gap-2 px-3 py-2 rounded-lg bg-[#080C17] border border-white/[0.1] hover:border-amber-400/60 text-left text-xs text-slate-200"
-                  >
-                    <div className="min-w-0">
-                      <p className="font-semibold truncate">
-                        Part {seg.index + 1} of {seg.total}
-                      </p>
-                      <p className="text-[10px] font-mono text-slate-400">
-                        {formatTime(seg.startSec, true)}–{formatTime(seg.endSec, true)} · {formatBytes(seg.sizeBytes)}
-                      </p>
-                    </div>
-                    <Download className="h-3.5 w-3.5 text-amber-400 shrink-0" />
-                  </button>
-                ))}
+          {result.mergedSingleFile === false && result.segments && result.segments.length > 0 ? (() => {
+            const outName = `${(project.name || 'sainiwalaa_video').replace(/[^a-zA-Z0-9_-]+/g, '_')}_${result.width}x${result.height}.mp4`;
+            const helpers = buildDesktopMergeHelpers(
+              result.segments.map((s) => s.fileName),
+              outName,
+            );
+            return (
+              <div className="space-y-3">
+                <button
+                  type="button"
+                  onClick={handleDownloadAllSegments}
+                  className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 min-h-[42px] rounded-lg text-xs font-semibold bg-amber-400 text-slate-950 hover:bg-amber-300"
+                >
+                  <Download className="h-4 w-4 shrink-0" />
+                  Download All {result.segments.length} MP4 Parts ({formatBytes(result.sizeBytes)})
+                </button>
+
+                <div className="p-3 rounded-lg bg-[#080C17] border border-white/[0.1] space-y-2.5 text-xs">
+                  <p className="font-semibold text-amber-300">
+                    Lossless Instant Merge (No Re-encoding · Preserves Exact {result.width}×{result.height} Quality)
+                  </p>
+                  <p className="text-[11px] text-slate-400">
+                    Download all MP4 parts plus the files below into one folder, then run the script or FFmpeg command to combine them in seconds with zero quality loss.
+                  </p>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2">
+                    <button
+                      type="button"
+                      onClick={() => triggerTextFileDownload(helpers.concatListText, 'concat_list.txt')}
+                      className="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg bg-white/[0.06] hover:bg-white/[0.12] text-slate-100 border border-white/[0.1]"
+                    >
+                      <FileText className="h-3.5 w-3.5 text-amber-400 shrink-0" />
+                      concat_list.txt
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        void navigator.clipboard?.writeText(helpers.ffmpegCommand);
+                        setCopiedCmd(true);
+                        window.setTimeout(() => setCopiedCmd(false), 2000);
+                      }}
+                      className="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg bg-white/[0.06] hover:bg-white/[0.12] text-slate-100 border border-white/[0.1]"
+                    >
+                      {copiedCmd ? (
+                        <Check className="h-3.5 w-3.5 text-emerald-400 shrink-0" />
+                      ) : (
+                        <Copy className="h-3.5 w-3.5 text-amber-400 shrink-0" />
+                      )}
+                      {copiedCmd ? 'Copied Command!' : 'Copy FFmpeg Cmd'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        triggerTextFileDownload(helpers.windowsBatScript, 'merge_windows.bat', 'application/x-bat')
+                      }
+                      className="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg bg-white/[0.06] hover:bg-white/[0.12] text-slate-100 border border-white/[0.1]"
+                    >
+                      <Terminal className="h-3.5 w-3.5 text-amber-400 shrink-0" />
+                      Windows (.bat)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        triggerTextFileDownload(helpers.unixShScript, 'merge_mac_linux.sh', 'text/x-shellscript')
+                      }
+                      className="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg bg-white/[0.06] hover:bg-white/[0.12] text-slate-100 border border-white/[0.1]"
+                    >
+                      <Terminal className="h-3.5 w-3.5 text-amber-400 shrink-0" />
+                      macOS/Linux (.sh)
+                    </button>
+                  </div>
+                  <code className="block p-2.5 rounded bg-black/50 border border-white/[0.08] font-mono text-[10px] text-slate-300 overflow-x-auto whitespace-nowrap">
+                    {helpers.ffmpegCommand}
+                  </code>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-56 overflow-y-auto pr-1">
+                  {result.segments.map((seg) => (
+                    <button
+                      key={seg.index}
+                      type="button"
+                      onClick={() => triggerMp4Download(seg.url, seg.fileName)}
+                      className="flex items-center justify-between gap-2 px-3 py-2 rounded-lg bg-[#080C17] border border-white/[0.1] hover:border-amber-400/60 text-left text-xs text-slate-200"
+                    >
+                      <div className="min-w-0">
+                        <p className="font-semibold truncate">
+                          Part {seg.index + 1} of {seg.total}
+                        </p>
+                        <p className="text-[10px] font-mono text-slate-400">
+                          {formatTime(seg.startSec, true)}–{formatTime(seg.endSec, true)} · {formatBytes(seg.sizeBytes)}
+                        </p>
+                      </div>
+                      <Download className="h-3.5 w-3.5 text-amber-400 shrink-0" />
+                    </button>
+                  ))}
+                </div>
               </div>
-            </div>
-          ) : (
+            );
+          })() : (
             <div className="flex flex-col sm:flex-row sm:flex-wrap gap-2.5">
               <button
                 type="button"

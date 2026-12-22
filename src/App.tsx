@@ -356,7 +356,10 @@ export default function App() {
     [resolvedActiveProject.id],
   );
 
-  const handleUploadAudio = async (file: File) => {
+  const handleUploadAudio = async (
+    file: File,
+    extraMeta?: { songBoundaries?: number[]; songLabels?: string[] },
+  ) => {
     const buffer = await audioEngine.loadFile(file);
     const channelData = buffer.getChannelData(0);
     const peaks = extractWaveformPeaks(channelData, 220);
@@ -386,6 +389,8 @@ export default function App() {
         trimEnd: duration,
         volume: p.audioMeta?.volume ?? 0.9,
         peaks,
+        songBoundaries: extraMeta?.songBoundaries,
+        songLabels: extraMeta?.songLabels,
       },
       tracks: createDefaultTracks(duration),
     }));
@@ -684,9 +689,14 @@ export default function App() {
       artist?: string;
       description?: string;
       coverImageFile?: File | null;
+      songBoundaries?: number[];
+      songLabels?: string[];
     },
   ) => {
-    await handleUploadAudio(file);
+    await handleUploadAudio(file, {
+      songBoundaries: opts?.songBoundaries,
+      songLabels: opts?.songLabels,
+    });
     if (opts?.coverImageFile) {
       const coverUrl = URL.createObjectURL(opts.coverImageFile);
       hydratedBlobUrlsRef.current.push(coverUrl);
@@ -932,12 +942,21 @@ export default function App() {
 
           {activePage === 'bundle' && (
             <MusicBundlePage
-              onSendBundleToStudio={({ audioFile, title, description, coverImageFile }) =>
+              onSendBundleToStudio={({
+                audioFile,
+                title,
+                description,
+                coverImageFile,
+                songBoundaries,
+                songLabels,
+              }) =>
                 handleLoadAudioIntoStudio(audioFile, {
                   title,
                   description,
                   artist: 'SAINIWALAA Bundle Mix',
                   coverImageFile,
+                  songBoundaries,
+                  songLabels,
                 })
               }
             />

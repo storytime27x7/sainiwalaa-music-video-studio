@@ -24,6 +24,8 @@ export type CreatorUiMode = 'simple' | 'advanced';
 
 export type AspectFormat = 'landscape' | 'shorts' | 'square';
 
+export type EffectLevel = 'minimal' | 'professional' | 'cinematic';
+
 export type VisualizerType =
   | 'equalizer'
   | 'waveform'
@@ -579,6 +581,8 @@ export interface AudioMeta {
   trimEnd: number;
   volume: number;
   peaks: number[];
+  songBoundaries?: number[]; // cumulative transition timestamps (seconds) for smart chunk splitting
+  songLabels?: string[];
 }
 
 export interface LogoConfig {
@@ -635,6 +639,7 @@ export interface EffectsConfig {
   gradientAnimation: boolean;
   soundReactive: boolean;
   intensity: number; // 0.2 - 1.5
+  effectLevel?: EffectLevel;
   // Advanced lighting, particles, image grading & motion (all optional for v1 backward compatibility)
   softGlow?: boolean;
   neonGlow?: boolean;
@@ -838,6 +843,7 @@ export type AffiliateBgMode = 'template' | 'gradient' | 'solid';
 
 export interface AffiliateEffectsConfig {
   intensity: number; // 0.2 - 1.5
+  effectLevel?: EffectLevel;
   spotlight: boolean;
   zoom3d: boolean;
   floatMotion: boolean;
@@ -886,6 +892,9 @@ export interface AffiliateBusinessTemplate {
   defaultDurationPreset: 10 | 15 | 20 | 30;
   defaultEffects: AffiliateEffectsConfig;
   defaultFeatures: Array<{ label: string; iconKey: string }>;
+  recommendedEffectLevel?: EffectLevel;
+  compositionStyle?: string;
+  logoPlacement?: LogoPlacement;
 }
 
 export interface AffiliateProductPhoto {
@@ -934,6 +943,7 @@ export interface AffiliateReelConfig {
   beatSync?: boolean;
   bpmHint?: number;
   effects?: AffiliateEffectsConfig;
+  effectLevel?: EffectLevel;
   priceAnimation?: AffiliatePriceAnimation;
   discountAnimation?: AffiliateDiscountAnimation;
 }
@@ -1010,6 +1020,7 @@ export interface VideoTemplate {
   background: Partial<BackgroundConfig>;
   textStyle: Partial<TextOverlayConfig>;
   instagramStyleId?: InstagramStyleId;
+  recommendedEffectLevel?: EffectLevel;
 }
 
 export interface InstagramReelTemplate extends VideoTemplate {
@@ -1093,6 +1104,9 @@ export interface ExportProgress {
   currentSegment?: number; // 1-based for display
   totalSegments?: number;
   segmentPercent?: number;
+  segmentStartSec?: number;
+  segmentEndSec?: number;
+  failedSegmentIndex?: number; // 0-based when a specific segment failed
   errorKind?: ExportErrorKind;
   estimatedSecondsRemaining?: number | null;
 }
@@ -1111,6 +1125,11 @@ export interface ExportTimingBreakdown {
   usedWorker?: boolean;
 }
 
+export type ExportMergeStrategy =
+  | 'single-segment'
+  | 'browser-ffmpeg-copy'
+  | 'segmented-desktop-merge';
+
 export interface ExportedVideoResult {
   blob: Blob;
   url: string;
@@ -1125,7 +1144,10 @@ export interface ExportedVideoResult {
   timing?: ExportTimingBreakdown;
   segments?: ExportSegmentResult[];
   mergedSingleFile?: boolean;
+  mergeStrategy?: ExportMergeStrategy;
   mergeFallbackReason?: string;
+  concatListText?: string;
+  desktopMergeCommand?: string;
   peakEstimatedRamBytes?: number;
   totalSegments?: number;
 }
@@ -1194,7 +1216,7 @@ export const SONG_CATEGORIES: SongCategory[] = [
 ];
 
 export const MAX_LIBRARY_SONGS = 5;
-export const MAX_BUNDLE_SONGS = 10;
+export const MAX_BUNDLE_SONGS = 100; // Dynamic variable-length bundles (1, 10, 20, 50+ songs subject to device RAM/storage)
 export const MAX_AFFILIATE_PHOTOS = 5;
 
 export interface LibrarySong {

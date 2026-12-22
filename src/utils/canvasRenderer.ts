@@ -29,10 +29,15 @@ import {
   type SlideMediaElement,
 } from './slideRenderer';
 import {
+  EFFECT_LEVEL_PROFILES,
+  computeSafeLogoRect,
   drawTrackedText,
   fitFontSizeToWidth,
+  getRecommendedEffectLevelForTemplate,
   renderCinematicFinishPass,
   renderSoftboxAndAtmosphere,
+  resolveCategoryDesignIdentity,
+  resolveEffectiveEffectLevel,
   resolveTemplateDesignLanguage,
 } from './cinematicEngine';
 
@@ -324,7 +329,15 @@ function renderTitleTextBlock(
     project.activeTemplateId,
     project.instagramStyleId || project.mode,
   );
-  ctx.textAlign = 'center';
+  const categoryIdentity = resolveCategoryDesignIdentity(
+    project.activeTemplateId,
+    project.instagramStyleId || project.mode,
+    project.mode,
+  );
+  const align = categoryIdentity.titleAlign;
+  const anchorX =
+    align === 'left' ? width * 0.08 : align === 'right' ? width * 0.92 : width / 2;
+  ctx.textAlign = align;
   ctx.textBaseline = 'middle';
 
   const fontFace =
@@ -335,7 +348,7 @@ function renderTitleTextBlock(
         : `"${textOverlay.fontFamily}", "Noto Sans Devanagari", sans-serif`;
 
   const desiredTitlePx = Math.round(58 * scaleRef * textOverlay.size);
-  const maxTextW = width * 0.86;
+  const maxTextW = align === 'center' ? width * 0.86 : width * 0.78;
   const titlePx = textOverlay.title
     ? fitFontSizeToWidth(ctx, textOverlay.title, 700, fontFace, desiredTitlePx, 24 * scaleRef, maxTextW)
     : desiredTitlePx;
@@ -348,48 +361,86 @@ function renderTitleTextBlock(
   if (textOverlay.subtitle) {
     ctx.font = `600 ${subPx}px ${designLang.kickerFont}`;
     ctx.fillStyle = textOverlay.accentColor;
-    drawTrackedText(
-      ctx,
-      textOverlay.subtitle.toUpperCase(),
-      width / 2,
-      baseY - titlePx * 0.96,
-      designLang.kickerTracking * 0.65 * scaleRef,
-      maxTextW,
-    );
+    const subText = textOverlay.subtitle.toUpperCase();
+    if (align === 'center') {
+      drawTrackedText(
+        ctx,
+        subText,
+        anchorX,
+        baseY - titlePx * 0.96,
+        designLang.kickerTracking * 0.65 * scaleRef,
+        maxTextW,
+      );
+    } else {
+      ctx.textAlign = align;
+      ctx.fillText(subText, anchorX, baseY - titlePx * 0.96, maxTextW);
+    }
   }
 
   if (textOverlay.title) {
     ctx.font = `700 ${titlePx}px ${fontFace}`;
     ctx.fillStyle = textOverlay.color;
-    drawTrackedText(
-      ctx,
-      textOverlay.title,
-      width / 2,
-      baseY,
-      designLang.titleTracking * 0.45 * scaleRef,
-      maxTextW,
-    );
-    // Subtle editorial accent divider under hero title
+    if (align === 'center') {
+      drawTrackedText(
+        ctx,
+        textOverlay.title,
+        anchorX,
+        baseY,
+        designLang.titleTracking * 0.45 * scaleRef,
+        maxTextW,
+      );
+    } else {
+      ctx.textAlign = align;
+      ctx.fillText(textOverlay.title, anchorX, baseY, maxTextW);
+    }
+
+    // Category-specific divider under hero title
     ctx.shadowBlur = 0;
-    const ruleW = Math.min(maxTextW * 0.28, 120 * scaleRef);
-    ctx.fillStyle = textOverlay.accentColor;
-    ctx.globalAlpha = Math.min(1, ctx.globalAlpha * 0.78);
-    ctx.fillRect(width / 2 - ruleW / 2, baseY + titlePx * 0.56, ruleW, Math.max(1.5, 2.2 * scaleRef));
-    ctx.globalAlpha = 1;
+    const dividerStyle = categoryIdentity.dividerStyle;
+    if (dividerStyle !== 'none') {
+      const ruleW = Math.min(maxTextW * 0.28, 128 * scaleRef);
+      const ruleY = baseY + titlePx * 0.56;
+      const ruleX =
+        align === 'left' ? anchorX : align === 'right' ? anchorX - ruleW : anchorX - ruleW / 2;
+      ctx.fillStyle = textOverlay.accentColor;
+      ctx.save();
+      ctx.globalAlpha = Math.min(1, ctx.globalAlpha * 0.8);
+      if (dividerStyle === 'double-gold') {
+        const h1 = Math.max(1.5, 2.2 * scaleRef);
+        ctx.fillRect(ruleX, ruleY - 2 * scaleRef, ruleW, h1);
+        ctx.fillRect(ruleX + ruleW * 0.14, ruleY + 3.5 * scaleRef, ruleW * 0.72, Math.max(1, 1.3 * scaleRef));
+      } else if (dividerStyle === 'diamond') {
+        const half = Math.max(14, ruleW * 0.44);
+        ctx.fillRect(anchorX - half, ruleY, half - 8 * scaleRef, Math.max(1, 1.6 * scaleRef));
+        ctx.fillRect(anchorX + 8 * scaleRef, ruleY, half - 8 * scaleRef, Math.max(1, 1.6 * scaleRef));
+        ctx.save();
+        ctx.translate(anchorX, ruleY + 0.8 * scaleRef);
+        ctx.rotate(Math.PI / 4);
+        const d = Math.max(4, 5.5 * scaleRef);
+        ctx.fillRect(-d / 2, -d / 2, d, d);
+        ctx.restore();
+      } else if (dividerStyle === 'accent-bar') {
+        ctx.fillRect(ruleX, ruleY, Math.min(ruleW, 88 * scaleRef), Math.max(2.5, 4 * scaleRef));
+      } else {
+        ctx.fillRect(ruleX, ruleY, ruleW, Math.max(1, 1.5 * scaleRef));
+      }
+      ctx.restore();
+    }
     ctx.shadowBlur = 16 * scaleRef;
   }
 
+  ctx.textAlign = align;
   const metaParts = [textOverlay.artist, textOverlay.album].filter(Boolean);
   if (metaParts.length > 0) {
     ctx.font = `500 ${artistPx}px ${fontFace}`;
     ctx.fillStyle = 'rgba(241, 245, 249, 0.9)';
-    ctx.fillText(metaParts.join('  ·  '), width / 2, baseY + titlePx * 0.92, maxTextW);
+    ctx.fillText(metaParts.join('  ·  '), anchorX, baseY + titlePx * 0.92, maxTextW);
   }
 
   if (textOverlay.customText) {
     ctx.font = `400 ${Math.round(subPx * 0.98)}px ${fontFace}`;
     ctx.fillStyle = 'rgba(226, 232, 240, 0.84)';
-    ctx.fillText(textOverlay.customText, width / 2, baseY + titlePx * 1.46, maxTextW);
+    ctx.fillText(textOverlay.customText, anchorX, baseY + titlePx * 1.46, maxTextW);
   }
 }
 
@@ -404,6 +455,13 @@ export function renderStudioFrame(
 ): void {
   const { background, visualizer, effects, logo, textOverlay, captions, tracks } = project;
   const scaleRef = Math.min(width, height) / 1080;
+  const recommendedEffectLevel = getRecommendedEffectLevelForTemplate(
+    project.activeTemplateId,
+    project.instagramStyleId || project.mode,
+    project.mode,
+  );
+  const effectLevel = resolveEffectiveEffectLevel(effects.effectLevel, recommendedEffectLevel);
+  const effectProfile = EFFECT_LEVEL_PROFILES[effectLevel];
   const bassBoost = effects.soundReactive ? 1 + analysis.bass * 0.35 * effects.intensity : 1;
   const layerCache = resources.cache;
   const shake = isTrackActive(tracks, 'effects', timeSec)
@@ -616,7 +674,7 @@ export function renderStudioFrame(
       }
     }
 
-    if (effects.lightRays) {
+    if (effects.lightRays && effectProfile.volumetricRaysAllowed) {
       const rayCount = 5;
       for (let i = 0; i < rayCount; i++) {
         const angle = -0.35 + i * 0.18 + Math.sin(timeSec * 0.4 + i) * 0.06;
@@ -637,7 +695,7 @@ export function renderStudioFrame(
       }
     }
 
-    if (effects.particles) {
+    if (effects.particles && effectProfile.particlesAllowed) {
       const count = 42;
       for (let i = 0; i < count; i++) {
         const seed1 = ((i * 73856093) % 1000) / 1000;
@@ -669,17 +727,19 @@ export function renderStudioFrame(
       }
     }
 
-    renderAdvancedLightingAndParticles(
-      ctx,
-      width,
-      height,
-      effects,
-      analysis,
-      timeSec,
-      scaleRef,
-      fxAlpha,
-      textOverlay.title,
-    );
+    if (effectLevel !== 'minimal') {
+      renderAdvancedLightingAndParticles(
+        ctx,
+        width,
+        height,
+        effectProfile.particlesAllowed ? effects : { ...effects, particles: false, lightRays: false, glow: false },
+        analysis,
+        timeSec,
+        scaleRef,
+        fxAlpha,
+        textOverlay.title,
+      );
+    }
 
     ctx.restore();
   };
@@ -697,7 +757,10 @@ export function renderStudioFrame(
     }
     ctx.globalAlpha = visAlpha;
 
-    const useGlow = effects.glow && isTrackActive(tracks, 'effects', timeSec);
+    const useGlow =
+      Boolean(effects.glow) &&
+      effectProfile.glowBloomAllowed &&
+      isTrackActive(tracks, 'effects', timeSec);
     // Single-source-of-truth glow (identical pixels in preview AND export)
     if (useGlow && visualizer.type !== 'equalizer') {
       ctx.shadowColor = visualizer.primaryColor;
@@ -913,36 +976,28 @@ export function renderStudioFrame(
     ctx.restore();
   };
 
-  // Logo helper (rendered in default slot above visualizer or after dynamic layers)
+  // Logo helper (template-based affiliate reels draw their own non-overlapping brand logo slot)
   const renderLogoLayer = () => {
-  const logoDims = resources.logoImage ? getImageDimensions(resources.logoImage) : { w: 0, h: 0, ready: false };
-  if (
-    logo.dataUrl &&
-    resources.logoImage &&
-    logoDims.ready &&
-    isTrackActive(tracks, 'logo', timeSec)
-  ) {
-    const logoAlpha = getTrackFadeAlpha(tracks, 'logo', timeSec) * logo.opacity;
-    const targetW = (logo.size / 100) * width;
-    const ratio = logoDims.h / logoDims.w;
-    const targetH = targetW * ratio;
-    const margin = logo.margin * scaleRef;
-
-    let lx = margin;
-    let ly = margin;
-    if (logo.placement === 'top-right') {
-      lx = width - targetW - margin;
-      ly = margin;
-    } else if (logo.placement === 'bottom-left') {
-      lx = margin;
-      ly = height - targetH - margin;
-    } else if (logo.placement === 'bottom-right') {
-      lx = width - targetW - margin;
-      ly = height - targetH - margin;
-    } else if (logo.placement === 'center') {
-      lx = (width - targetW) / 2;
-      ly = (height - targetH) / 2;
-    }
+    if (project.mode === 'affiliate-reel' && project.affiliateConfig?.templateId) return;
+    const logoDims = resources.logoImage ? getImageDimensions(resources.logoImage) : { w: 0, h: 0, ready: false };
+    if (
+      logo.dataUrl &&
+      resources.logoImage &&
+      logoDims.ready &&
+      isTrackActive(tracks, 'logo', timeSec)
+    ) {
+      const logoAlpha = getTrackFadeAlpha(tracks, 'logo', timeSec) * logo.opacity;
+      const safeRect = computeSafeLogoRect(
+        logoDims.w,
+        logoDims.h,
+        width,
+        height,
+        logo.placement,
+        logo.size,
+        logo.margin,
+        scaleRef,
+      );
+      const { x: lx, y: ly, w: targetW, h: targetH } = safeRect;
 
     let drawLogo: HTMLImageElement | HTMLCanvasElement | OffscreenCanvas = resources.logoImage;
     if (layerCache) {
@@ -1029,7 +1084,7 @@ export function renderStudioFrame(
       );
 
       if (canCacheTitle && layerCache) {
-        const titleKey = `${width}x${height}|${textOverlay.title}|${textOverlay.artist}|${textOverlay.album}|${textOverlay.subtitle}|${textOverlay.customText}|${textOverlay.fontFamily}|${textOverlay.color}|${textOverlay.accentColor}|${textOverlay.size}|${textOverlay.position}`;
+        const titleKey = `${width}x${height}|${project.activeTemplateId ?? ''}|${project.mode}|${textOverlay.title}|${textOverlay.artist}|${textOverlay.album}|${textOverlay.subtitle}|${textOverlay.customText}|${textOverlay.fontFamily}|${textOverlay.color}|${textOverlay.accentColor}|${textOverlay.size}|${textOverlay.position}`;
         if (layerCache.titleCanvasKey !== titleKey || !layerCache.titleCanvas) {
           const buf = createOffscreenBuffer(width, height);
           if (buf) {
@@ -1221,7 +1276,12 @@ export function renderStudioFrame(
       resources.productImages ?? [],
       timeSec,
       scaleRef,
-      { isExporting: resources.isExporting, bassEnergy: analysis.bass },
+      {
+        isExporting: resources.isExporting,
+        bassEnergy: analysis.bass,
+        logoImage: resources.logoImage,
+        logoConfig: project.logo,
+      },
     );
   }
 
@@ -1233,8 +1293,27 @@ export function renderStudioFrame(
       project.instagramStyleId || project.mode,
     );
     const cinIntensity = Math.min(1.2, Math.max(0.2, effects.intensity ?? 0.85)) * 0.55;
-    renderSoftboxAndAtmosphere(ctx, width, height, lang, timeSec, scaleRef, cinIntensity, analysis.bass);
-    renderCinematicFinishPass(ctx, width, height, lang, timeSec, scaleRef, cinIntensity);
+    renderSoftboxAndAtmosphere(
+      ctx,
+      width,
+      height,
+      lang,
+      timeSec,
+      scaleRef,
+      cinIntensity,
+      analysis.bass,
+      effectLevel,
+    );
+    renderCinematicFinishPass(
+      ctx,
+      width,
+      height,
+      lang,
+      timeSec,
+      scaleRef,
+      cinIntensity,
+      effectLevel,
+    );
   }
 
   // 7c. 10-Second Stop-Scroll Hook Engine Overlay (identical in preview, replay & MP4 export)

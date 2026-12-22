@@ -133,7 +133,9 @@ export function AffiliateTemplateGallery({
               <div className="p-2 space-y-1.5 flex-1 flex flex-col justify-between">
                 <div>
                   <p className="text-[11px] font-semibold text-white truncate">{tpl.name}</p>
-                  <p className="text-[10px] text-slate-400 truncate">{tpl.category}</p>
+                  <p className="text-[10px] text-slate-400 truncate">
+                    {tpl.category} · <span className="capitalize">{tpl.recommendedEffectLevel ?? 'professional'}</span>
+                  </p>
                 </div>
                 <div className="flex items-center gap-1">
                   <button
@@ -194,7 +196,13 @@ export function AffiliateTemplateGallery({
                 height={480}
               />
             </div>
-            <p className="text-xs text-slate-300">{previewTpl.description}</p>
+            <div className="space-y-1 text-xs text-slate-300">
+              <p>{previewTpl.description}</p>
+              <p className="text-[11px] text-slate-400">
+                Layout: <span className="text-slate-200">{previewTpl.compositionStyle ?? previewTpl.layoutKind}</span> · Recommended Effect:{' '}
+                <span className="text-amber-300 capitalize">{previewTpl.recommendedEffectLevel ?? 'professional'}</span>
+              </p>
+            </div>
             <div className="flex items-center gap-2 justify-end">
               <button
                 type="button"

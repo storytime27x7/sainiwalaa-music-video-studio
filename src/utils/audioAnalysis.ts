@@ -638,7 +638,7 @@ export function encodeStereoPcmToWav(
 export function mixMultiTrackPcm(
   tracks: MixableTrackPcmInput[],
   sampleRate = 44100,
-  maxDurationSec = 3600,
+  maxDurationSec = Number.POSITIVE_INFINITY,
 ): PcmStereoData {
   const active = tracks.filter((t) => !t.muted && t.volume > 0 && t.pcm.left.length > 0);
   if (active.length === 0) {
@@ -655,8 +655,9 @@ export function mixMultiTrackPcm(
         : t.startTime + trimSpan;
     totalDurationSec = Math.max(totalDurationSec, clipEnd);
   }
-  // Support long-form YouTube 10-song bundles up to 60 minutes (caller may pass explicit limit)
-  totalDurationSec = Math.min(Math.max(1, maxDurationSec), totalDurationSec);
+  if (Number.isFinite(maxDurationSec) && maxDurationSec > 0) {
+    totalDurationSec = Math.min(maxDurationSec, totalDurationSec);
+  }
   const totalSamples = Math.max(1, Math.ceil(totalDurationSec * sampleRate));
   const outLeft = new Float32Array(totalSamples);
   const outRight = new Float32Array(totalSamples);
@@ -828,6 +829,31 @@ export function concatenateBundlePcm(
 }
 
 /**
+ * Computes exact cumulative transition timestamps (seconds) between tracks in a bundle
+ * so segmented video export can prefer splitting cleanly between songs instead of mid-song.
+ */
+export function computeBundleSongBoundaries(
+  tracks: Array<{ duration: number }>,
+  crossfadeSeconds = 0,
+): number[] {
+  if (tracks.length <= 1) return [];
+  const cf = Math.max(0, crossfadeSeconds);
+  const boundaries: number[] = [];
+  let cursor = 0;
+  for (let i = 0; i < tracks.length; i++) {
+    const len = Math.max(0.1, tracks[i].duration);
+    const overlap =
+      i === 0 ? 0 : Math.min(cf, tracks[i - 1].duration / 2, len / 2);
+    const start = Math.max(0, cursor - overlap);
+    if (i > 0) {
+      boundaries.push(Number((start + overlap * 0.5).toFixed(3)));
+    }
+    cursor = start + len;
+  }
+  return boundaries;
+}
+
+/**
  * Memory-efficient sequential browser decoder + bundle combiner.
  * Decodes one file at a time and releases its decoded AudioBuffer before reading the next.
  */
@@ -846,7 +872,12 @@ export async function processBundleFilesSequentially(params: {
   bgInstrumentalVolume?: number;
   crossfadeSeconds: number;
   onProgress?: (completed: number, total: number, label: string) => void;
-}): Promise<{ wavBlob: Blob; duration: number; fileNameSuffix: string }> {
+}): Promise<{
+  wavBlob: Blob;
+  duration: number;
+  songBoundaries: number[];
+  fileNameSuffix: string;
+}> {
   const {
     tracks,
     introFile,
@@ -864,9 +895,15 @@ export async function processBundleFilesSequentially(params: {
   const ctx = new AudioCtx({ sampleRate: targetRate });
 
   const decodeSingleFile = async (file: File): Promise<PcmStereoData> => {
+    if (!file || file.size <= 0) {
+      throw new Error(`Audio file "${file?.name || 'unknown'}" is empty or missing.`);
+    }
     try {
       const arr = await file.arrayBuffer();
       const decoded = await ctx.decodeAudioData(arr);
+      if (!Number.isFinite(decoded.duration) || decoded.duration <= 0 || decoded.length <= 0) {
+        throw new Error('Decoded audio has zero or invalid duration.');
+      }
       return extractPcmFromAudioBuffer(decoded, targetRate);
     } catch (err) {
       const reason = err instanceof Error ? err.message : 'unsupported or corrupted audio data';
@@ -919,6 +956,10 @@ export async function processBundleFilesSequentially(params: {
       });
     }
 
+    const songBoundaries = computeBundleSongBoundaries(
+      allSegments.map((s) => ({ duration: Math.max(0.1, s.trimEnd - s.trimStart) })),
+      crossfadeSeconds,
+    );
     let combined = concatenateBundlePcm(allSegments, crossfadeSeconds, targetRate);
     // Release individual decoded song arrays immediately to lower peak browser RAM
     allSegments.length = 0;
@@ -953,7 +994,6 @@ export async function processBundleFilesSequentially(params: {
           },
         ],
         targetRate,
-        Math.max(3600, Math.ceil(combined.duration + 1)),
       );
     }
 
@@ -962,6 +1002,7 @@ export async function processBundleFilesSequentially(params: {
     return {
       wavBlob,
       duration: combined.duration,
+      songBoundaries,
       fileNameSuffix: crossfadeSeconds > 0 ? 'crossfade_bundle.wav' : 'gapless_bundle.wav',
     };
   } finally {

@@ -38,10 +38,15 @@ interface MusicBundlePageProps {
     description: string;
     coverImageUrl: string | null;
     coverImageFile: File | null;
+    songBoundaries?: number[];
+    songLabels?: string[];
   }) => Promise<void>;
 }
 
 async function readAudioDuration(file: File): Promise<number> {
+  if (!file || file.size <= 0) {
+    throw new Error('File is empty (0 bytes).');
+  }
   const AudioCtx =
     window.AudioContext ||
     (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
@@ -49,6 +54,9 @@ async function readAudioDuration(file: File): Promise<number> {
   try {
     const arr = await file.arrayBuffer();
     const decoded = await ctx.decodeAudioData(arr);
+    if (!Number.isFinite(decoded.duration) || decoded.duration <= 0 || decoded.length <= 0) {
+      throw new Error('Decoded audio has zero or invalid duration.');
+    }
     return decoded.duration;
   } finally {
     void ctx.close();
@@ -64,7 +72,7 @@ export function MusicBundlePage({ onSendBundleToStudio }: MusicBundlePageProps) 
   const [config, setConfig] = useState<MusicBundleConfig>({
     name: 'Devotional & Acoustic Jukebox Mix',
     category: 'Desh Bhakti',
-    description: '10-song continuous music bundle created with SAINIWALAA Studio.',
+    description: 'Continuous multi-song music bundle created with SAINIWALAA Studio.',
     coverImageUrl: null,
     coverFileName: null,
     crossfadeSeconds: 2.0,
@@ -88,6 +96,8 @@ export function MusicBundlePage({ onSendBundleToStudio }: MusicBundlePageProps) 
     url: string;
     fileName: string;
     duration: number;
+    songBoundaries: number[];
+    songLabels: string[];
   } | null>(null);
 
   const stopPreview = () => {
@@ -127,13 +137,18 @@ export function MusicBundlePage({ onSendBundleToStudio }: MusicBundlePageProps) 
     }
 
     const picked = Array.from(files).slice(0, remainingSlots);
-    const rejectedCount = files.length - picked.length;
+    const rejectedLimitCount = files.length - picked.length;
     const added: BundleTrackItem[] = [];
+    const skippedReasons: string[] = [];
 
     for (const file of picked) {
+      if (!file || file.size <= 0) {
+        skippedReasons.push(`${file?.name || 'unknown'} (empty file)`);
+        continue;
+      }
       const valid = validateAudioFile(file);
       if (!valid.valid) {
-        setErrorMsg(valid.error || `Skipped ${file.name}: invalid audio file.`);
+        skippedReasons.push(`${file.name} (${valid.error || 'invalid audio file'})`);
         continue;
       }
       const fp = computeQuickFileFingerprint(file);
@@ -153,18 +168,26 @@ export function MusicBundlePage({ onSendBundleToStudio }: MusicBundlePageProps) 
           fingerprint: fp,
           file,
         });
-      } catch {
-        setErrorMsg(`Could not decode ${file.name} in browser audio engine.`);
+      } catch (decodeErr) {
+        const reason = decodeErr instanceof Error ? decodeErr.message : 'corrupted or unsupported format';
+        skippedReasons.push(`${file.name} (${reason})`);
       }
+    }
+
+    if (skippedReasons.length > 0) {
+      setErrorMsg(
+        `Skipped ${skippedReasons.length} invalid/corrupted file(s): ${skippedReasons.slice(0, 4).join('; ')}${
+          skippedReasons.length > 4 ? ` (+${skippedReasons.length - 4} more)` : ''
+        }`,
+      );
     }
 
     if (added.length > 0) {
       setTracks((prev) => [...prev, ...added]);
-      setStatusMsg(
-        rejectedCount > 0
-          ? `Added ${added.length} song(s). ${rejectedCount} skipped because bundle limit is ${MAX_BUNDLE_SONGS} songs.`
-          : `Added ${added.length} song(s) to temporary bundle workspace.`,
-      );
+      const notes: string[] = [`Added ${added.length} song(s) to bundle workspace.`];
+      if (skippedReasons.length > 0) notes.push(`${skippedReasons.length} invalid file(s) skipped.`);
+      if (rejectedLimitCount > 0) notes.push(`${rejectedLimitCount} over limit (${MAX_BUNDLE_SONGS} max).`);
+      setStatusMsg(notes.join(' '));
     }
   };
 
@@ -202,7 +225,7 @@ export function MusicBundlePage({ onSendBundleToStudio }: MusicBundlePageProps) 
     setErrorMsg(null);
     setStatusMsg(null);
     if (tracks.length === 0) {
-      setErrorMsg('Select 1 to 10 songs first before creating a bundle.');
+      setErrorMsg('Select at least 1 valid audio song before creating a bundle.');
       return;
     }
 
@@ -243,12 +266,19 @@ export function MusicBundlePage({ onSendBundleToStudio }: MusicBundlePageProps) 
       const url = URL.createObjectURL(res.wavBlob);
       const safeName =
         sanitizeText(config.name, 60).replace(/[^a-zA-Z0-9_-]+/g, '_') || 'music_bundle';
+      const songLabels = [
+        ...(introFile ? [`Intro: ${introFile.name}`] : []),
+        ...tracks.map((t) => t.fileName),
+        ...(outroFile ? [`Outro: ${outroFile.name}`] : []),
+      ];
 
       setBundleOutput({
         blob: res.wavBlob,
         url,
         fileName: `${safeName}_${res.fileNameSuffix}`,
         duration: res.duration,
+        songBoundaries: res.songBoundaries,
+        songLabels,
       });
 
       // Clean temporary processing records right after final output is produced
@@ -256,7 +286,7 @@ export function MusicBundlePage({ onSendBundleToStudio }: MusicBundlePageProps) 
       setProgressPct(100);
       setProgressLabel('Combined bundle ready! Temporary processing files cleaned.');
       setStatusMsg(
-        `Combined ${tracks.length}-song bundle (${formatTime(res.duration, true)}, ${formatBytes(res.wavBlob.size)}) is ready to download or send to Video Studio.`,
+        `Combined ${tracks.length}-song bundle (${formatTime(res.duration, true)}, ${formatBytes(res.wavBlob.size)}) is ready with ${res.songBoundaries.length} transition marker(s) for smart video chunking.`,
       );
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Bundle processing failed.');
@@ -269,6 +299,7 @@ export function MusicBundlePage({ onSendBundleToStudio }: MusicBundlePageProps) 
     (sum, t) => sum + Math.max(0.5, t.trimEnd - t.trimStart),
     0,
   );
+  const estimatedWavBytes = Math.round(totalEstimatedDuration * 44100 * 2 * 2);
 
   return (
     <div className="p-4 sm:p-8 max-w-[1320px] mx-auto space-y-6">
@@ -276,10 +307,10 @@ export function MusicBundlePage({ onSendBundleToStudio }: MusicBundlePageProps) 
         <div className="min-w-0">
           <h1 className="font-display text-[clamp(1.25rem,2.6vw,1.5rem)] font-bold text-white flex items-center gap-2.5">
             <Layers className="h-6 w-6 text-amber-400 shrink-0" />
-            <span>10 Songs — Music Bundle Maker</span>
+            <span>Multi-Song Music Bundle Maker</span>
           </h1>
           <p className="text-sm text-slate-400 mt-1">
-            Combine up to <strong>{MAX_BUNDLE_SONGS} songs</strong> sequentially with Drag & Drop ordering, trimming, Crossfade or Gapless playback, Intro/Outro, and Background Instrumental — without using your 5-song Music Library slots.
+            Combine any number of songs (<strong>1, 10, 20, 50+</strong>, up to {MAX_BUNDLE_SONGS} max depending on device RAM) with dynamic duration detection, Drag & Drop ordering, trimming, Crossfade or Gapless playback, Intro/Outro, and Background Instrumental.
           </p>
         </div>
 
@@ -290,8 +321,22 @@ export function MusicBundlePage({ onSendBundleToStudio }: MusicBundlePageProps) 
           <span className="px-3.5 py-2 rounded-lg bg-[#0D1322] border border-white/[0.08]">
             Est. Length: <strong className="text-white">{formatTime(totalEstimatedDuration, true)}</strong>
           </span>
+          {totalEstimatedDuration > 0 && (
+            <span className="px-3.5 py-2 rounded-lg bg-[#0D1322] border border-white/[0.08]">
+              Est. WAV: <strong className="text-slate-200">~{formatBytes(estimatedWavBytes)}</strong>
+            </span>
+          )}
         </div>
       </div>
+
+      {totalEstimatedDuration > 3600 && (
+        <div className="p-3.5 rounded-xl bg-amber-500/10 border border-amber-500/30 text-xs text-amber-200 flex items-start gap-2">
+          <AlertTriangle className="h-4 w-4 text-amber-400 shrink-0 mt-0.5" />
+          <span>
+            Long bundle over 60 minutes ({formatTime(totalEstimatedDuration, true)}). Uncompressed stereo WAV output is approximately <strong>{formatBytes(estimatedWavBytes)}</strong> (~10.6 MB/min). Ensure sufficient browser RAM/disk space, or close unused tabs before generating the bundle. Video Studio will automatically export in memory-safe 5–8 minute segments.
+          </span>
+        </div>
+      )}
 
       {/* Bundle Metadata & Cover */}
       <section className="p-4 sm:p-5 rounded-xl bg-[#0D1322] border border-white/[0.08] grid grid-cols-1 lg:grid-cols-12 gap-5">
@@ -744,6 +789,8 @@ export function MusicBundlePage({ onSendBundleToStudio }: MusicBundlePageProps) 
                     description: config.description,
                     coverImageUrl: config.coverImageUrl,
                     coverImageFile: coverFile,
+                    songBoundaries: bundleOutput.songBoundaries,
+                    songLabels: bundleOutput.songLabels,
                   });
                 }}
                 className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-4 py-2.5 min-h-[42px] rounded-lg text-xs font-medium bg-white/[0.08] hover:bg-white/[0.15] text-white border border-white/[0.1]"
@@ -754,7 +801,7 @@ export function MusicBundlePage({ onSendBundleToStudio }: MusicBundlePageProps) 
             </div>
             {bundleOutput.duration > 600 && (
               <p className="text-[11px] text-emerald-200/80">
-                Long bundle ({formatTime(bundleOutput.duration, true)}): Video Studio exports this automatically using memory-safe segmented rendering with no 10-minute limit. Use <strong>720p Recommended</strong> or <strong>1080p Long Video / Optimized</strong> for fastest results.
+                Long bundle ({formatTime(bundleOutput.duration, true)}): Video Studio exports this automatically using smart memory-safe 5–8 minute segments (aligned to your song transitions) with no 10-minute limit. Your selected resolution is always preserved.
               </p>
             )}
           </div>

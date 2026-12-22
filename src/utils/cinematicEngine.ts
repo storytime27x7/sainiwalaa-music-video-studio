@@ -1,7 +1,241 @@
-import type { SlideTransitionId } from '../types/studio';
+import type {
+  AffiliateEffectsConfig,
+  EffectLevel,
+  LogoPlacement,
+  ProjectMode,
+  SlideTransitionId,
+} from '../types/studio';
 import { CINEMATIC_FONT_STACKS } from './fonts';
 
 export type CinematicCtx = CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D;
+
+export interface EffectLevelProfile {
+  level: EffectLevel;
+  label: string;
+  description: string;
+  atmosphereScale: number;
+  rimScale: number;
+  flareScale: number;
+  bokehEnabled: boolean;
+  grainScale: number;
+  smokeEnabled: boolean;
+  particlesAllowed: boolean;
+  volumetricRaysAllowed: boolean;
+  glowBloomAllowed: boolean;
+  neonEdgeAllowed: boolean;
+  liquidBgAllowed: boolean;
+  goldenSweepAllowed: boolean;
+  vignetteScale: number;
+  maxMotionIntensity: number;
+}
+
+export const EFFECT_LEVEL_PROFILES: Record<EffectLevel, EffectLevelProfile> = {
+  minimal: {
+    level: 'minimal',
+    label: 'Minimal',
+    description: 'Clean photography, sharp typography, zero flares, particles, rays, or grain.',
+    atmosphereScale: 0,
+    rimScale: 0.28,
+    flareScale: 0,
+    bokehEnabled: false,
+    grainScale: 0,
+    smokeEnabled: false,
+    particlesAllowed: false,
+    volumetricRaysAllowed: false,
+    glowBloomAllowed: false,
+    neonEdgeAllowed: false,
+    liquidBgAllowed: false,
+    goldenSweepAllowed: false,
+    vignetteScale: 0.15,
+    maxMotionIntensity: 0.65,
+  },
+  professional: {
+    level: 'professional',
+    label: 'Professional',
+    description: 'Balanced studio softbox light, subtle contact shadow, restrained motion, crisp hierarchy.',
+    atmosphereScale: 0.55,
+    rimScale: 0.65,
+    flareScale: 0,
+    bokehEnabled: false,
+    grainScale: 0.35,
+    smokeEnabled: false,
+    particlesAllowed: false,
+    volumetricRaysAllowed: false,
+    glowBloomAllowed: false,
+    neonEdgeAllowed: false,
+    liquidBgAllowed: false,
+    goldenSweepAllowed: true,
+    vignetteScale: 0.55,
+    maxMotionIntensity: 0.9,
+  },
+  cinematic: {
+    level: 'cinematic',
+    label: 'Cinematic',
+    description: 'Controlled rim light, subtle sweep/rays, depth vignette, and restrained atmosphere.',
+    atmosphereScale: 0.88,
+    rimScale: 0.95,
+    flareScale: 0.58,
+    bokehEnabled: true,
+    grainScale: 0.72,
+    smokeEnabled: true,
+    particlesAllowed: true,
+    volumetricRaysAllowed: true,
+    glowBloomAllowed: true,
+    neonEdgeAllowed: true,
+    liquidBgAllowed: true,
+    goldenSweepAllowed: true,
+    vignetteScale: 0.85,
+    maxMotionIntensity: 1.25,
+  },
+};
+
+export type StudioCategoryKey =
+  | 'youtube-music'
+  | 'devotional-bhajan'
+  | 'hindi-songs'
+  | 'rajasthani-songs'
+  | 'shayari-reels'
+  | 'instagram-2026'
+  | 'hot-templates'
+  | 'business-product'
+  | 'photo-slideshow'
+  | 'travel-lifestyle';
+
+export interface CategoryDesignIdentity {
+  key: StudioCategoryKey;
+  label: string;
+  mood: DesignMood;
+  recommendedEffectLevel: EffectLevel;
+  titleAlign: 'left' | 'center' | 'right';
+  titleBandYRatio: number; // fraction of frame height for landscape/portrait titles
+  logoPlacement: LogoPlacement;
+  dividerStyle: 'hairline' | 'double-gold' | 'accent-bar' | 'none' | 'diamond';
+  compositionNotes: string;
+  motionRestraint: 'calm' | 'editorial' | 'energetic';
+}
+
+export const CATEGORY_DESIGN_IDENTITIES: Record<StudioCategoryKey, CategoryDesignIdentity> = {
+  'youtube-music': {
+    key: 'youtube-music',
+    label: 'YouTube Music Videos',
+    mood: 'business',
+    recommendedEffectLevel: 'professional',
+    titleAlign: 'left',
+    titleBandYRatio: 0.24,
+    logoPlacement: 'top-right',
+    dividerStyle: 'accent-bar',
+    compositionNotes: 'Wide widescreen stage, left-anchored title stack, balanced visualizer floor, corner logo.',
+    motionRestraint: 'editorial',
+  },
+  'devotional-bhajan': {
+    key: 'devotional-bhajan',
+    label: 'Devotional & Bhajan',
+    mood: 'devotional',
+    recommendedEffectLevel: 'professional',
+    titleAlign: 'center',
+    titleBandYRatio: 0.23,
+    logoPlacement: 'top-right',
+    dividerStyle: 'diamond',
+    compositionNotes: 'Centered sacred symmetry, Devanagari serif display with zero letter-spacing, warm golden calm.',
+    motionRestraint: 'calm',
+  },
+  'hindi-songs': {
+    key: 'hindi-songs',
+    label: 'Hindi Songs',
+    mood: 'beauty',
+    recommendedEffectLevel: 'professional',
+    titleAlign: 'center',
+    titleBandYRatio: 0.25,
+    logoPlacement: 'top-right',
+    dividerStyle: 'hairline',
+    compositionNotes: 'Poetic centered title hierarchy, lyrical contrast scrim, smooth slow Ken Burns motion.',
+    motionRestraint: 'editorial',
+  },
+  'rajasthani-songs': {
+    key: 'rajasthani-songs',
+    label: 'Rajasthani Songs',
+    mood: 'rajasthani',
+    recommendedEffectLevel: 'cinematic',
+    titleAlign: 'center',
+    titleBandYRatio: 0.22,
+    logoPlacement: 'top-left',
+    dividerStyle: 'double-gold',
+    compositionNotes: 'Heritage double-gold framing, regal maroon & amber palette, festive Devanagari heading.',
+    motionRestraint: 'editorial',
+  },
+  'shayari-reels': {
+    key: 'shayari-reels',
+    label: 'Shayari Reels',
+    mood: 'devotional',
+    recommendedEffectLevel: 'minimal',
+    titleAlign: 'center',
+    titleBandYRatio: 0.48,
+    logoPlacement: 'top-left',
+    dividerStyle: 'hairline',
+    compositionNotes: 'Poetry-first breathing room, high-contrast frosted reading band, calm fade/typewriter motion.',
+    motionRestraint: 'calm',
+  },
+  'instagram-2026': {
+    key: 'instagram-2026',
+    label: 'Instagram 2026 Reels',
+    mood: 'electronics',
+    recommendedEffectLevel: 'cinematic',
+    titleAlign: 'center',
+    titleBandYRatio: 0.2,
+    logoPlacement: 'top-left',
+    dividerStyle: 'accent-bar',
+    compositionNotes: '9:16 Reels safe-zone discipline, bold stop-scroll hook, crisp kinetic typography.',
+    motionRestraint: 'energetic',
+  },
+  'hot-templates': {
+    key: 'hot-templates',
+    label: 'Hot Templates',
+    mood: 'fashion',
+    recommendedEffectLevel: 'professional',
+    titleAlign: 'left',
+    titleBandYRatio: 0.18,
+    logoPlacement: 'top-right',
+    dividerStyle: 'hairline',
+    compositionNotes: 'Editorial magazine layouts, collages, polaroids, and clean slide storytelling frames.',
+    motionRestraint: 'editorial',
+  },
+  'business-product': {
+    key: 'business-product',
+    label: 'Business & Product Promotion',
+    mood: 'minimal',
+    recommendedEffectLevel: 'professional',
+    titleAlign: 'left',
+    titleBandYRatio: 0.68,
+    logoPlacement: 'top-right',
+    dividerStyle: 'hairline',
+    compositionNotes: 'Product-first ad layout, clear offer/MRP/discount hierarchy, strong CTA & disclosure.',
+    motionRestraint: 'calm',
+  },
+  'photo-slideshow': {
+    key: 'photo-slideshow',
+    label: 'Photo Slideshow',
+    mood: 'minimal',
+    recommendedEffectLevel: 'minimal',
+    titleAlign: 'center',
+    titleBandYRatio: 0.76,
+    logoPlacement: 'bottom-right',
+    dividerStyle: 'none',
+    compositionNotes: 'Photo occupies primary canvas area with uncluttered lower caption strip and smooth dissolves.',
+    motionRestraint: 'calm',
+  },
+  'travel-lifestyle': {
+    key: 'travel-lifestyle',
+    label: 'Travel & Lifestyle',
+    mood: 'travel',
+    recommendedEffectLevel: 'professional',
+    titleAlign: 'left',
+    titleBandYRatio: 0.2,
+    logoPlacement: 'top-right',
+    dividerStyle: 'hairline',
+    compositionNotes: 'Horizon-led daylight palette, clean location/date eyebrow, spacious photo storytelling.',
+    motionRestraint: 'editorial',
+  },
+};
 
 export type DesignMood =
   | 'luxury'
@@ -364,6 +598,142 @@ export function resolveTemplateDesignLanguage(
   return DESIGN_LANGUAGE_PRESETS.business;
 }
 
+export function resolveCategoryDesignIdentity(
+  templateIdOrHint?: string | null,
+  categoryHint?: string | null,
+  mode?: ProjectMode,
+): CategoryDesignIdentity {
+  if (mode === 'affiliate-reel') return CATEGORY_DESIGN_IDENTITIES['business-product'];
+  if (mode === 'shayari-reel') return CATEGORY_DESIGN_IDENTITIES['shayari-reels'];
+  const key = `${templateIdOrHint ?? ''} ${categoryHint ?? ''}`.toLowerCase();
+  if (/aff-|affiliate|product|business|sale|promo|store|shop|discount/.test(key)) {
+    return CATEGORY_DESIGN_IDENTITIES['business-product'];
+  }
+  if (/shayari|poet|ghazal/.test(key)) return CATEGORY_DESIGN_IDENTITIES['shayari-reels'];
+  if (/bhajan|devotional|aarti|mandir|krishna|mahadev|\bram\b|hanuman|\bmata\b/.test(key)) {
+    return CATEGORY_DESIGN_IDENTITIES['devotional-bhajan'];
+  }
+  if (/rajasthani|marwari|thar|palace|ghoomar|bandhani|dhol|folk/.test(key)) {
+    return CATEGORY_DESIGN_IDENTITIES['rajasthani-songs'];
+  }
+  if (/travel|vlog|trip|adventure|voyage|nature/.test(key)) {
+    return CATEGORY_DESIGN_IDENTITIES['travel-lifestyle'];
+  }
+  if (/slideshow|polaroid|collage|recap|memories|film-strip|family|photo/.test(key)) {
+    return CATEGORY_DESIGN_IDENTITIES['photo-slideshow'];
+  }
+  if (/hot-|fashion-sale|new-collection|magazine|editorial|daily-diary/.test(key)) {
+    return CATEGORY_DESIGN_IDENTITIES['hot-templates'];
+  }
+  if (/hindi|romantic|rainy|sad|friendship/.test(key)) {
+    return CATEGORY_DESIGN_IDENTITIES['hindi-songs'];
+  }
+  if (/neon-|cyber|aurora|chrome|retro-film|pastel|galaxy|\big-|instagram/.test(key)) {
+    return CATEGORY_DESIGN_IDENTITIES['instagram-2026'];
+  }
+  return CATEGORY_DESIGN_IDENTITIES['youtube-music'];
+}
+
+export function getRecommendedEffectLevelForTemplate(
+  templateIdOrHint?: string | null,
+  categoryHint?: string | null,
+  mode?: ProjectMode,
+): EffectLevel {
+  return resolveCategoryDesignIdentity(templateIdOrHint, categoryHint, mode).recommendedEffectLevel;
+}
+
+export function resolveEffectiveEffectLevel(
+  requested?: EffectLevel | null,
+  recommended: EffectLevel = 'professional',
+): EffectLevel {
+  if (requested === 'minimal' || requested === 'professional' || requested === 'cinematic') {
+    return requested;
+  }
+  return recommended;
+}
+
+/**
+ * Enforces hard effect caps per level so Minimal and Professional ads never
+ * get drowned in distracting particles, flares, volumetric rays, or neon edges.
+ */
+export function resolveAffiliateEffectsForLevel(
+  effects: AffiliateEffectsConfig,
+  level: EffectLevel,
+): AffiliateEffectsConfig {
+  const profile = EFFECT_LEVEL_PROFILES[level];
+  return {
+    ...effects,
+    effectLevel: level,
+    intensity: clamp(effects.intensity ?? 0.85, 0.2, profile.maxMotionIntensity),
+    spotlight: level === 'minimal' ? false : effects.spotlight,
+    zoom3d: level === 'minimal' ? false : effects.zoom3d,
+    floatMotion: level === 'minimal' ? false : effects.floatMotion,
+    parallax: level === 'minimal' ? false : effects.parallax,
+    glassReflection: level === 'minimal' ? false : effects.glassReflection,
+    neonEdge: profile.neonEdgeAllowed && effects.neonEdge,
+    goldenSweep: profile.goldenSweepAllowed && effects.goldenSweep,
+    volumetricRays: profile.volumetricRaysAllowed && effects.volumetricRays,
+    particleBurst: profile.particlesAllowed && effects.particleBurst,
+    liquidBg: profile.liquidBgAllowed && effects.liquidBg,
+    glowBloom: profile.glowBloomAllowed && effects.glowBloom,
+    cameraPush: level === 'minimal' ? false : effects.cameraPush,
+  };
+}
+
+/**
+ * Returns crisp accessible text ink (#111827 or #FFFFFF) for any hex badge/button fill.
+ */
+export function getContrastInk(hex: string): '#111827' | '#FFFFFF' {
+  const clean = (hex || '#18181B').replace('#', '').trim();
+  const full = clean.length === 3 ? clean.split('').map((c) => c + c).join('') : clean.padEnd(6, '0');
+  const n = parseInt(full.slice(0, 6), 16);
+  if (Number.isNaN(n)) return '#FFFFFF';
+  const r = ((n >> 16) & 255) / 255;
+  const g = ((n >> 8) & 255) / 255;
+  const b = (n & 255) / 255;
+  const lum = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  return lum > 0.56 ? '#111827' : '#FFFFFF';
+}
+
+/**
+ * Computes aspect-ratio-preserving logo bounds inside a safe area corner/slot
+ * without distorting transparent logos or overlapping reserved regions.
+ */
+export function computeSafeLogoRect(
+  naturalW: number,
+  naturalH: number,
+  canvasW: number,
+  canvasH: number,
+  placement: LogoPlacement,
+  sizePercent: number,
+  marginPx: number,
+  scaleRef: number,
+): { x: number; y: number; w: number; h: number } {
+  const safeNatW = Math.max(1, naturalW);
+  const safeNatH = Math.max(1, naturalH);
+  const maxW = Math.min(canvasW * 0.34, Math.max(24 * scaleRef, (clamp(sizePercent, 5, 40) / 100) * canvasW));
+  const maxH = Math.min(canvasH * 0.12, maxW * 1.15);
+  const ratio = Math.min(maxW / safeNatW, maxH / safeNatH);
+  const w = safeNatW * ratio;
+  const h = safeNatH * ratio;
+  const mx = Math.max(16 * scaleRef, marginPx * scaleRef);
+  const my = Math.max(canvasH > canvasW ? canvasH * 0.045 : 22 * scaleRef, marginPx * scaleRef);
+
+  if (placement === 'top-right') {
+    return { x: canvasW - w - mx, y: my, w, h };
+  }
+  if (placement === 'bottom-left') {
+    return { x: mx, y: canvasH - h - (canvasH > canvasW ? canvasH * 0.06 : my), w, h };
+  }
+  if (placement === 'bottom-right') {
+    return { x: canvasW - w - mx, y: canvasH - h - (canvasH > canvasW ? canvasH * 0.06 : my), w, h };
+  }
+  if (placement === 'center') {
+    return { x: (canvasW - w) / 2, y: (canvasH - h) / 2, w, h };
+  }
+  return { x: mx, y: my, w, h };
+}
+
 function clamp(v: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, v));
 }
@@ -388,8 +758,10 @@ export function renderSoftboxAndAtmosphere(
   scaleRef: number,
   intensity = 0.85,
   beatPulse = 0,
+  effectLevel: EffectLevel = 'professional',
 ): void {
-  const k = clamp(intensity, 0, 1.5);
+  const profile = EFFECT_LEVEL_PROFILES[effectLevel];
+  const k = clamp(intensity, 0, 1.5) * profile.atmosphereScale;
   if (k <= 0.01) return;
 
   ctx.save();
@@ -398,8 +770,8 @@ export function renderSoftboxAndAtmosphere(
   const sy = height * 0.14;
   const sr = Math.max(width, height) * (0.62 + beatPulse * 0.06);
   const keyGrad = ctx.createRadialGradient(sx, sy, 12 * scaleRef, sx, sy, sr);
-  keyGrad.addColorStop(0, hexAlpha(lang.keyLightColor, (lang.isLight ? 0.28 : 0.16) * k));
-  keyGrad.addColorStop(0.45, hexAlpha(lang.rimLightColor, (lang.isLight ? 0.08 : 0.07) * k));
+  keyGrad.addColorStop(0, hexAlpha(lang.keyLightColor, (lang.isLight ? 0.22 : 0.15) * k));
+  keyGrad.addColorStop(0.45, hexAlpha(lang.rimLightColor, (lang.isLight ? 0.06 : 0.06) * k));
   keyGrad.addColorStop(1, 'rgba(0,0,0,0)');
   ctx.fillStyle = keyGrad;
   ctx.fillRect(0, 0, width, height);
@@ -409,19 +781,19 @@ export function renderSoftboxAndAtmosphere(
   const fy = height * 0.68;
   const fr = Math.max(width, height) * 0.5;
   const fillGrad = ctx.createRadialGradient(fx, fy, 10, fx, fy, fr);
-  fillGrad.addColorStop(0, hexAlpha(lang.ambientColor, (lang.isLight ? 0.08 : 0.14) * k));
+  fillGrad.addColorStop(0, hexAlpha(lang.ambientColor, (lang.isLight ? 0.06 : 0.12) * k));
   fillGrad.addColorStop(1, 'rgba(0,0,0,0)');
   ctx.fillStyle = fillGrad;
   ctx.fillRect(0, 0, width, height);
 
-  // Controlled volumetric haze/smoke ribbons (no bright fog blowout)
-  if (!lang.isLight && lang.smokeAlpha > 0.01) {
+  // Controlled volumetric haze/smoke ribbons (cinematic level only)
+  if (profile.smokeEnabled && !lang.isLight && lang.smokeAlpha > 0.01) {
     for (let i = 0; i < 3; i++) {
       const mx = width * (0.2 + 0.6 * (0.5 + 0.5 * Math.sin(timeSec * (0.16 + i * 0.05) + i * 2.1)));
       const my = height * (0.52 + i * 0.14);
       const mr = width * (0.42 + i * 0.1);
       const sg = ctx.createRadialGradient(mx, my, 4, mx, my, mr);
-      sg.addColorStop(0, hexAlpha(lang.rimLightColor, lang.smokeAlpha * 0.65 * k));
+      sg.addColorStop(0, hexAlpha(lang.rimLightColor, lang.smokeAlpha * 0.55 * k));
       sg.addColorStop(1, 'rgba(0,0,0,0)');
       ctx.fillStyle = sg;
       ctx.fillRect(0, 0, width, height);
@@ -444,8 +816,10 @@ export function renderRimLightAndPedestalReflection(
   scaleRef: number,
   intensity = 0.85,
   beatPulse = 0,
+  effectLevel: EffectLevel = 'professional',
 ): void {
-  const k = clamp(intensity, 0, 1.5);
+  const profile = EFFECT_LEVEL_PROFILES[effectLevel];
+  const k = clamp(intensity, 0, 1.5) * profile.rimScale;
   if (k <= 0.01) return;
 
   ctx.save();
@@ -504,8 +878,10 @@ export function renderAnamorphicStreakAndFlare(
   scaleRef: number,
   intensity = 0.85,
   beatPulse = 0,
+  effectLevel: EffectLevel = 'professional',
 ): void {
-  const k = clamp(intensity, 0, 1.5);
+  const profile = EFFECT_LEVEL_PROFILES[effectLevel];
+  const k = clamp(intensity, 0, 1.5) * profile.flareScale;
   if (lang.isLight || k <= 0.05) return;
 
   ctx.save();
@@ -570,20 +946,22 @@ export function renderCinematicFinishPass(
   timeSec: number,
   scaleRef: number,
   intensity = 0.85,
+  effectLevel: EffectLevel = 'professional',
 ): void {
+  const profile = EFFECT_LEVEL_PROFILES[effectLevel];
   const k = clamp(intensity, 0, 1.5);
   ctx.save();
 
-  // Foreground out-of-focus bokeh (very gentle)
-  if (!lang.isLight && k > 0.1) {
-    for (let i = 0; i < 6; i++) {
+  // Foreground out-of-focus bokeh (cinematic level only, never on light/minimal ads)
+  if (profile.bokehEnabled && !lang.isLight && k > 0.1) {
+    for (let i = 0; i < 4; i++) {
       const seed = i * 47.7;
       const bx = (((i * 213.4) % 100) / 100 + Math.sin(timeSec * 0.2 + i) * 0.04) * width;
       const by = ((((i * 389.2) % 100) / 100 - timeSec * 0.015 * (0.6 + (i % 3) * 0.25)) % 1 + 1) % 1 * height;
-      const br = (22 + (i % 3) * 18) * scaleRef;
+      const br = (20 + (i % 3) * 14) * scaleRef;
       const bg = ctx.createRadialGradient(bx, by, 0, bx, by, br);
-      bg.addColorStop(0, hexAlpha(lang.streakColor, 0.075 * k));
-      bg.addColorStop(0.7, hexAlpha(lang.rimLightColor, 0.028 * k));
+      bg.addColorStop(0, hexAlpha(lang.streakColor, 0.06 * k));
+      bg.addColorStop(0.7, hexAlpha(lang.rimLightColor, 0.02 * k));
       bg.addColorStop(1, 'rgba(0,0,0,0)');
       ctx.fillStyle = bg;
       ctx.beginPath();
@@ -593,35 +971,37 @@ export function renderCinematicFinishPass(
   }
 
   // Controlled cinematic vignette framing the subject
-  if (lang.vignetteStrength > 0.01) {
+  const vigStrength = lang.vignetteStrength * profile.vignetteScale;
+  if (vigStrength > 0.01) {
     const outerR = Math.hypot(width, height) * 0.56;
     const vg = ctx.createRadialGradient(
       width / 2,
       height * 0.44,
-      Math.min(width, height) * 0.3,
+      Math.min(width, height) * 0.34,
       width / 2,
       height / 2,
       outerR,
     );
     vg.addColorStop(0, 'rgba(0,0,0,0)');
-    vg.addColorStop(1, `rgba(2, 4, 10, ${clamp(lang.vignetteStrength * (0.7 + k * 0.3), 0, 0.68)})`);
+    vg.addColorStop(1, `rgba(2, 4, 10, ${clamp(vigStrength * (0.7 + k * 0.3), 0, 0.62)})`);
     ctx.fillStyle = vg;
     ctx.fillRect(0, 0, width, height);
   }
 
   // Fast deterministic analog grain specks (identical in preview & export, zero ImageData stall)
-  if (lang.grainStrength > 0.005) {
+  const effectiveGrain = lang.grainStrength * profile.grainScale;
+  if (effectiveGrain > 0.005) {
     const tick = Math.floor(timeSec * 24);
-    const specks = Math.round(65 * clamp(k, 0.4, 1.3));
+    const specks = Math.round(52 * clamp(k, 0.4, 1.2));
     const gColor = lang.isLight ? 'rgba(0,0,0,' : 'rgba(255,255,255,';
     for (let i = 0; i < specks; i++) {
       const h1 = Math.sin((i + 1) * 12.9898 + tick * 78.233) * 43758.5453;
       const h2 = Math.sin((i + 1) * 93.9898 + tick * 37.719) * 24634.6345;
       const gx = (h1 - Math.floor(h1)) * width;
       const gy = (h2 - Math.floor(h2)) * height;
-      const alpha = lang.grainStrength * (0.45 + ((i * 19) % 10) / 18);
+      const alpha = effectiveGrain * (0.45 + ((i * 19) % 10) / 18);
       ctx.fillStyle = `${gColor}${alpha.toFixed(3)})`;
-      ctx.fillRect(gx, gy, Math.max(1, 1.6 * scaleRef), Math.max(1, 1.6 * scaleRef));
+      ctx.fillRect(gx, gy, Math.max(1, 1.5 * scaleRef), Math.max(1, 1.5 * scaleRef));
     }
   }
   ctx.restore();
@@ -692,6 +1072,39 @@ export function fitFontSizeToWidth(
     size -= Math.max(2, Math.round(desiredPx * 0.06));
   }
   return floor;
+}
+
+/**
+ * Word-wraps English and Hindi (Devanagari) text safely into a box without
+ * horizontal overflow or splitting conjunct ligatures.
+ */
+export function fitMultilineTextInBox(
+  ctx: CinematicCtx,
+  text: string,
+  maxWidth: number,
+  maxLines: number,
+): string[] {
+  const clean = (text || '').trim();
+  if (!clean || maxWidth <= 10 || maxLines <= 0) return [];
+  const words = clean.split(/\s+/).filter(Boolean);
+  const lines: string[] = [];
+  let current = '';
+  for (const word of words) {
+    const candidate = current ? `${current} ${word}` : word;
+    if (!current || ctx.measureText(candidate).width <= maxWidth) {
+      current = candidate;
+    } else {
+      lines.push(current);
+      current = word;
+      if (lines.length === maxLines) {
+        const last = lines[maxLines - 1];
+        lines[maxLines - 1] = last.length > 3 ? `${last.replace(/[.,;:!?-]*$/, '')}…` : last;
+        return lines;
+      }
+    }
+  }
+  if (current) lines.push(current);
+  return lines;
 }
 
 /**

@@ -1,14 +1,24 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import {
   AlertTriangle,
+  Check,
   CheckCircle2,
+  Copy,
   Download,
-  ExternalLink,
   Instagram,
   ShieldCheck,
   UserCheck,
+  XCircle,
 } from 'lucide-react';
 import type { ExportedVideoResult, StudioSettings } from '../types/studio';
+import {
+  INSTAGRAM_FEATURE_AUDIT,
+  INSTAGRAM_PREREQUISITES,
+  INSTAGRAM_WORKFLOW_STEPS,
+  formatInstagramCaption,
+  validateReelForInstagram,
+  type InstagramAuditStatus,
+} from '../utils/instagramValidator';
 import { formatBytes, sanitizeText } from '../utils/security';
 import { triggerMp4Download } from '../utils/videoExporter';
 
@@ -17,6 +27,19 @@ interface InstagramPublishPageProps {
   lastExportedVideo: ExportedVideoResult | null;
   onUpdateSettings: (next: StudioSettings) => void;
   onNavigateToStudio: () => void;
+}
+
+function getAuditBadgeClass(status: InstagramAuditStatus): string {
+  if (status === 'Fully implemented') {
+    return 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30';
+  }
+  if (status === 'Partially implemented') {
+    return 'bg-amber-500/15 text-amber-300 border-amber-500/30';
+  }
+  if (status === 'Blocked by Meta permissions or configuration') {
+    return 'bg-rose-500/15 text-rose-300 border-rose-500/30';
+  }
+  return 'bg-slate-700/40 text-slate-300 border-white/[0.1]';
 }
 
 export function InstagramPublishPage({
@@ -28,10 +51,24 @@ export function InstagramPublishPage({
   const [manualHandle, setManualHandle] = useState(settings.defaultUsername || '');
   const [backendUrlInput, setBackendUrlInput] = useState(settings.instagramBackendUrl || '');
   const [caption, setCaption] = useState('');
+  const [hashtags, setHashtags] = useState('');
+  const [disclosure, setDisclosure] = useState('');
+  const [confirmReady, setConfirmReady] = useState(false);
+  const [copiedCaption, setCopiedCaption] = useState(false);
   const [statusNotice, setStatusNotice] = useState<string | null>(null);
 
   const backendConfigured = Boolean(
     settings.instagramBackendUrl && /^https:\/\//i.test(settings.instagramBackendUrl.trim()),
+  );
+
+  const validation = useMemo(
+    () => validateReelForInstagram(lastExportedVideo),
+    [lastExportedVideo],
+  );
+
+  const formattedCaption = useMemo(
+    () => formatInstagramCaption(caption, hashtags, disclosure),
+    [caption, hashtags, disclosure],
   );
 
   const handleSaveManualHandle = () => {
@@ -55,41 +92,60 @@ export function InstagramPublishPage({
     });
     setStatusNotice(
       trimmed
-        ? 'Backend endpoint URL saved. Connect button requires live deployed OAuth + Meta App Review.'
-        : 'Backend endpoint cleared. Manual Reels workflow remains active.',
+        ? 'Backend endpoint URL saved. Connect & publish still require a live deployed backend with Meta App Review.'
+        : 'Backend endpoint cleared. Manual Reels workflow remains ready.',
     );
   };
 
+  const handleCopyCaption = async () => {
+    if (!formattedCaption) {
+      setStatusNotice('Enter a caption, hashtags, or disclosure first.');
+      return;
+    }
+    try {
+      await navigator.clipboard.writeText(formattedCaption);
+      setCopiedCaption(true);
+      setTimeout(() => setCopiedCaption(false), 2000);
+    } catch {
+      setStatusNotice('Clipboard access blocked. Select and copy the caption text manually.');
+    }
+  };
+
+  const getStepStatus = (step: number): 'ready' | 'pending' | 'blocked' => {
+    if (step === 1 || step === 2 || step === 7 || step === 8) return 'blocked';
+    if (step === 3) return validation.valid ? 'ready' : 'pending';
+    if (step === 4) return formattedCaption ? 'ready' : 'pending';
+    if (step === 5) return lastExportedVideo ? 'ready' : 'pending';
+    if (step === 6) return confirmReady && validation.valid ? 'ready' : 'pending';
+    return 'pending';
+  };
+
   return (
-    <div className="p-3.5 sm:p-6 max-w-[1100px] mx-auto space-y-5">
+    <div className="p-3.5 sm:p-6 max-w-[1200px] mx-auto space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="font-display text-lg sm:text-xl font-semibold text-white flex items-center gap-2">
             <Instagram className="h-5 w-5 text-amber-400" />
-            Instagram Business & Reels Publishing
+            Instagram Business &amp; Reels Publishing
           </h1>
           <p className="text-xs text-slate-400 mt-0.5">
-            Official Meta Instagram API only · Never asks for your Instagram password · Manual MP4 download always ready
+            Official Meta Instagram API only · Never asks for your password · Honest status &amp; manual MP4 workflow ready now
           </p>
         </div>
       </div>
 
-      {/* Honest Connection & Prerequisites Banner */}
-      <div className="p-4 rounded-xl bg-amber-500/10 border border-amber-500/30 space-y-2">
-        <div className="flex items-start gap-2.5 text-xs text-amber-100">
-          <AlertTriangle className="h-4 w-4 text-amber-400 shrink-0 mt-0.5" />
-          <div className="space-y-1">
-            <p className="font-semibold text-amber-300">
-              {backendConfigured
-                ? 'Backend URL configured — Live Meta OAuth & App Review still required to publish.'
-                : 'Backend not configured — Direct Instagram publishing is disabled (no fake login).'}
-            </p>
-            <p className="text-amber-100/85">
-              Official Instagram Reels publishing requires a secure server-side backend holding your Meta App Secret, a Meta Developer App with Business Verification &amp; App Review for{' '}
-              <code className="text-amber-200">instagram_business_basic</code> and{' '}
-              <code className="text-amber-200">instagram_business_content_publish</code>, and temporary public HTTPS video hosting for the 3-step Graph API flow.
-            </p>
-          </div>
+      {/* Honest Prerequisite & Blocker Banner */}
+      <div className="p-4 rounded-xl bg-amber-500/10 border border-amber-500/30 flex items-start gap-2.5 text-xs text-amber-100">
+        <AlertTriangle className="h-4 w-4 text-amber-400 shrink-0 mt-0.5" />
+        <div className="space-y-1">
+          <p className="font-semibold text-amber-300">
+            {backendConfigured
+              ? 'Backend URL saved — Live Meta OAuth, App Review & public HTTPS MP4 hosting are still required before direct publishing can run.'
+              : 'Direct Instagram publishing is NOT active — no fake login, no mock publish, and no hidden tokens.'}
+          </p>
+          <p className="text-amber-100/85">
+            Export your 9:16 MP4 from the Studio, validate specs below, and download/copy directly via the Manual Reels Workflow today while Meta backend infrastructure remains unprovisioned.
+          </p>
         </div>
       </div>
 
@@ -99,8 +155,52 @@ export function InstagramPublishPage({
         </div>
       )}
 
+      {/* 8-Step Honest Publishing Workflow Tracker */}
+      <div className="p-4 sm:p-5 rounded-xl bg-[#0D1322] border border-white/[0.08] space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2 className="text-sm font-semibold text-white">8-Step Reels Publishing Workflow</h2>
+          <span className="text-[11px] text-slate-400">
+            Steps 1, 2, 7 &amp; 8 require deployed Meta backend + approved scopes
+          </span>
+        </div>
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+          {INSTAGRAM_WORKFLOW_STEPS.map((item) => {
+            const state = getStepStatus(item.step);
+            return (
+              <div
+                key={item.step}
+                className={`p-2.5 rounded-lg border text-xs space-y-1 ${
+                  state === 'ready'
+                    ? 'bg-emerald-500/10 border-emerald-500/30'
+                    : state === 'blocked'
+                      ? 'bg-[#080C17] border-rose-500/25'
+                      : 'bg-[#080C17] border-white/[0.08]'
+                }`}
+              >
+                <div className="flex items-center justify-between gap-1">
+                  <span className="font-mono text-[10px] text-slate-400">STEP {item.step}</span>
+                  <span
+                    className={`text-[10px] font-semibold ${
+                      state === 'ready'
+                        ? 'text-emerald-300'
+                        : state === 'blocked'
+                          ? 'text-rose-300'
+                          : 'text-amber-300'
+                    }`}
+                  >
+                    {state === 'ready' ? 'Ready' : state === 'blocked' ? 'Blocked' : 'Pending'}
+                  </span>
+                </div>
+                <p className="font-semibold text-white text-[11px]">{item.label}</p>
+                <p className="text-[10px] text-slate-400 leading-snug">{item.detail}</p>
+              </div>
+            );
+          })}
+        </div>
+      </div>
+
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
-        {/* Manual MP4 + @Username Fallback (100% Working Today) */}
+        {/* Manual Reels Workflow (Working Today) */}
         <div className="p-5 rounded-xl bg-[#0D1322] border border-white/[0.08] space-y-4">
           <div className="flex items-center gap-2">
             <UserCheck className="h-4 w-4 text-emerald-400" />
@@ -108,9 +208,7 @@ export function InstagramPublishPage({
           </div>
 
           <div className="space-y-2 text-xs">
-            <label className="text-slate-400 block">
-              Default Instagram @Username Watermark
-            </label>
+            <label className="text-slate-400 block">Default Instagram @Username Watermark</label>
             <div className="flex gap-2">
               <input
                 type="text"
@@ -127,21 +225,59 @@ export function InstagramPublishPage({
                 Save
               </button>
             </div>
-            <p className="text-[11px] text-slate-400">
-              Used automatically on Shayari &amp; Affiliate Reels watermarks when posting manually.
-            </p>
           </div>
 
-          <div className="pt-3 border-t border-white/[0.06] space-y-2.5">
-            <h3 className="text-xs font-semibold text-white">Latest Exported Video</h3>
+          {/* Step 3 & 5: Select, Validate & Preview Exported MP4 */}
+          <div className="pt-3 border-t border-white/[0.06] space-y-2.5 text-xs">
+            <h3 className="text-xs font-semibold text-white">
+              Step 3 &amp; 5 — Exported MP4 Spec Check &amp; Preview
+            </h3>
             {lastExportedVideo ? (
-              <div className="p-3 rounded-lg bg-[#080C17] border border-white/[0.08] space-y-2.5">
-                <p className="text-xs font-medium text-white truncate">
-                  {lastExportedVideo.fileName}
-                </p>
-                <p className="text-[11px] font-mono text-slate-400">
-                  {lastExportedVideo.width}×{lastExportedVideo.height} · {formatBytes(lastExportedVideo.sizeBytes)} · {lastExportedVideo.duration.toFixed(1)}s
-                </p>
+              <div className="p-3 rounded-lg bg-[#080C17] border border-white/[0.08] space-y-3">
+                <div className="space-y-0.5">
+                  <p className="text-xs font-medium text-white truncate">
+                    {lastExportedVideo.fileName}
+                  </p>
+                  <p className="text-[11px] font-mono text-slate-400">
+                    {lastExportedVideo.width}×{lastExportedVideo.height} ·{' '}
+                    {formatBytes(lastExportedVideo.sizeBytes)} ·{' '}
+                    {lastExportedVideo.duration.toFixed(1)}s
+                  </p>
+                </div>
+
+                {lastExportedVideo.url && (
+                  <video
+                    src={lastExportedVideo.url}
+                    controls
+                    playsInline
+                    className="w-full max-h-[280px] rounded-lg bg-black border border-white/[0.08]"
+                  />
+                )}
+
+                <div className="space-y-1.5">
+                  {validation.checks.map((chk) => (
+                    <div
+                      key={chk.label}
+                      className="flex items-start justify-between gap-2 text-[11px]"
+                    >
+                      <span className="inline-flex items-center gap-1.5 text-slate-300">
+                        {chk.passed ? (
+                          <CheckCircle2 className="h-3.5 w-3.5 text-emerald-400 shrink-0" />
+                        ) : (
+                          <XCircle className="h-3.5 w-3.5 text-rose-400 shrink-0" />
+                        )}
+                        {chk.label}: <strong className="text-white">{chk.value}</strong>
+                      </span>
+                      <span className="text-slate-500 text-right">{chk.requirement}</span>
+                    </div>
+                  ))}
+                  {validation.warnings.map((warn) => (
+                    <p key={warn} className="text-[10px] text-amber-300">
+                      Note: {warn}
+                    </p>
+                  ))}
+                </div>
+
                 <button
                   type="button"
                   onClick={() => triggerMp4Download(lastExportedVideo.url, lastExportedVideo.fileName)}
@@ -167,28 +303,76 @@ export function InstagramPublishPage({
             )}
           </div>
 
-          <div className="space-y-1.5 text-xs">
-            <label className="text-slate-400 block">Draft Reel Caption (Manual Copy)</label>
+          {/* Step 4: Caption, Hashtags & Disclosure */}
+          <div className="pt-3 border-t border-white/[0.06] space-y-2.5 text-xs">
+            <div className="flex items-center justify-between">
+              <h3 className="text-xs font-semibold text-white">
+                Step 4 — Caption, Hashtags &amp; Disclosure
+              </h3>
+              <button
+                type="button"
+                onClick={() => void handleCopyCaption()}
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-white/[0.06] hover:bg-white/[0.12] text-[11px] text-white border border-white/[0.1]"
+              >
+                {copiedCaption ? (
+                  <Check className="h-3 w-3 text-emerald-400" />
+                ) : (
+                  <Copy className="h-3 w-3 text-amber-400" />
+                )}
+                {copiedCaption ? 'Copied' : 'Copy All'}
+              </button>
+            </div>
             <textarea
-              rows={3}
+              rows={2}
               value={caption}
               onChange={(e) => setCaption(e.target.value)}
-              placeholder="Write caption, hashtags & affiliate disclosure..."
+              placeholder="Write Reel caption..."
               className="w-full px-3 py-2 rounded-lg bg-[#080C17] border border-white/[0.1] text-white"
             />
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              <input
+                type="text"
+                value={hashtags}
+                onChange={(e) => setHashtags(e.target.value)}
+                placeholder="#reels #product #deals"
+                className="w-full px-3 py-2 rounded-lg bg-[#080C17] border border-white/[0.1] text-white"
+              />
+              <input
+                type="text"
+                value={disclosure}
+                onChange={(e) => setDisclosure(e.target.value)}
+                placeholder="Affiliate link · paid partnership"
+                className="w-full px-3 py-2 rounded-lg bg-[#080C17] border border-white/[0.1] text-white"
+              />
+            </div>
           </div>
+
+          {/* Step 6: Confirm Checklist */}
+          <label className="flex items-start gap-2 text-[11px] text-slate-300 cursor-pointer pt-1">
+            <input
+              type="checkbox"
+              checked={confirmReady}
+              onChange={(e) => setConfirmReady(e.target.checked)}
+              className="accent-amber-400 mt-0.5"
+            />
+            <span>
+              Step 6 — I confirm I own the rights to this video/audio, included any required affiliate disclosure, and reviewed the preview.
+            </span>
+          </label>
         </div>
 
-        {/* Official Meta Backend Configuration */}
+        {/* Official Meta API Connection + Honest Blocker */}
         <div className="p-5 rounded-xl bg-[#0D1322] border border-white/[0.08] space-y-4">
           <div className="flex items-center gap-2">
             <ShieldCheck className="h-4 w-4 text-amber-400" />
-            <h2 className="text-sm font-semibold text-white">Official Meta API Connection</h2>
+            <h2 className="text-sm font-semibold text-white">
+              Official Meta API Connection (Steps 1, 2, 7 &amp; 8)
+            </h2>
           </div>
 
           <div className="space-y-2 text-xs">
             <label className="text-slate-400 block">
-              Secure Backend API Base URL (Optional)
+              Secure Backend API Base URL (Server-Side OAuth Only)
             </label>
             <div className="flex gap-2">
               <input
@@ -207,40 +391,90 @@ export function InstagramPublishPage({
               </button>
             </div>
             <p className="text-[11px] text-slate-400">
-              Never paste Meta App Secret or long-lived access tokens into the browser. Tokens remain server-side only.
+              Never paste an Instagram password, Meta App Secret, or access token into this browser app. All OAuth credentials and tokens stay server-side only.
             </p>
           </div>
 
-          <button
-            type="button"
-            disabled
-            className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg text-xs font-semibold bg-white/[0.06] text-slate-400 border border-white/[0.08] cursor-not-allowed"
-          >
-            <Instagram className="h-4 w-4" />
-            Connect Instagram Business (Requires Live Backend)
-          </button>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+            <button
+              type="button"
+              disabled
+              className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg text-xs font-semibold bg-white/[0.06] text-slate-400 border border-white/[0.08] cursor-not-allowed"
+            >
+              <Instagram className="h-4 w-4" />
+              Connect (Blocked)
+            </button>
+            <button
+              type="button"
+              disabled
+              className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg text-xs font-semibold bg-white/[0.06] text-slate-400 border border-white/[0.08] cursor-not-allowed"
+            >
+              Publish Reel (Blocked)
+            </button>
+          </div>
+
+          <div className="p-3 rounded-lg bg-[#080C17] border border-white/[0.08] text-[11px] space-y-1">
+            <p className="font-semibold text-white">Step 8 — Actual Publishing Result</p>
+            <p className="text-slate-400">
+              No live publish attempted. Real container status and returned Instagram Media ID will appear here only after a live authorized backend publishes successfully.
+            </p>
+          </div>
 
           <div className="pt-3 border-t border-white/[0.06] space-y-2 text-xs text-slate-300">
-            <p className="font-semibold text-white">Required Prerequisites (Scaffold Ready)</p>
-            <ul className="space-y-1.5 text-[11px] text-slate-400">
-              <li className="flex items-start gap-2">
-                <CheckCircle2 className="h-3.5 w-3.5 text-amber-400 shrink-0 mt-0.5" />
-                <span>Backend blueprint prepared in <code className="text-slate-200">backend/instagram-api-scaffold.ts</code> (not deployed).</span>
-              </li>
-              <li className="flex items-start gap-2">
-                <ExternalLink className="h-3.5 w-3.5 text-slate-500 shrink-0 mt-0.5" />
-                <span>Meta App with Business Login for Instagram &amp; approved <code className="text-slate-200">instagram_business_content_publish</code>.</span>
-              </li>
-              <li className="flex items-start gap-2">
-                <ExternalLink className="h-3.5 w-3.5 text-slate-500 shrink-0 mt-0.5" />
-                <span>Temporary public HTTPS MP4 staging URL (Reels: H.264/AAC, 9:16, 5–90s, ~25 posts/24h rolling API limit).</span>
-              </li>
-              <li className="flex items-start gap-2">
-                <ExternalLink className="h-3.5 w-3.5 text-slate-500 shrink-0 mt-0.5" />
-                <span>Firebase billing/Cloud Functions/Storage are NOT enabled — see <code className="text-slate-200">docs/INSTAGRAM_INFRASTRUCTURE_REPORT.md</code>.</span>
-              </li>
+            <p className="font-semibold text-white">Required Meta &amp; Backend Prerequisites</p>
+            <ul className="space-y-1.5 text-[11px] text-slate-400 list-disc pl-4">
+              {INSTAGRAM_PREREQUISITES.map((req) => (
+                <li key={req}>{req}</li>
+              ))}
             </ul>
+            <p className="text-[10px] text-slate-500 pt-1">
+              Code scaffold: <code>backend/instagram-api-scaffold.ts</code> (undeployed) · Audit report: <code>docs/INSTAGRAM_INFRASTRUCTURE_REPORT.md</code> · Reels API limit: ~25 posts / 24h rolling window via <code>GET /&#123;ig-user-id&#125;/content_publishing_limit</code>.
+            </p>
           </div>
+        </div>
+      </div>
+
+      {/* Feature-by-Feature Code Audit Matrix (A–G) */}
+      <div className="p-4 sm:p-5 rounded-xl bg-[#0D1322] border border-white/[0.08] space-y-3">
+        <div>
+          <h2 className="text-sm font-semibold text-white">
+            Instagram Publishing Feature Audit (A–G)
+          </h2>
+          <p className="text-[11px] text-slate-400">
+            Exact status verified against repository source code and official Meta Instagram API requirements.
+          </p>
+        </div>
+        <div className="overflow-x-auto">
+          <table className="w-full text-left border-collapse text-xs min-w-[680px]">
+            <thead>
+              <tr className="border-b border-white/[0.08] text-[11px] text-slate-400">
+                <th className="py-2 pr-3 font-medium">ID</th>
+                <th className="py-2 pr-3 font-medium">Feature</th>
+                <th className="py-2 pr-3 font-medium">Status</th>
+                <th className="py-2 pr-3 font-medium">Current Code Reality</th>
+                <th className="py-2 font-medium">Still Required</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-white/[0.06]">
+              {INSTAGRAM_FEATURE_AUDIT.map((row) => (
+                <tr key={row.code} className="align-top">
+                  <td className="py-2.5 pr-3 font-mono text-amber-300">{row.code}</td>
+                  <td className="py-2.5 pr-3 font-medium text-white whitespace-nowrap">
+                    {row.feature}
+                  </td>
+                  <td className="py-2.5 pr-3">
+                    <span
+                      className={`inline-block px-2 py-0.5 rounded border text-[10px] font-medium whitespace-nowrap ${getAuditBadgeClass(row.status)}`}
+                    >
+                      {row.status}
+                    </span>
+                  </td>
+                  <td className="py-2.5 pr-3 text-[11px] text-slate-300">{row.evidence}</td>
+                  <td className="py-2.5 text-[11px] text-slate-400">{row.missing}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
         </div>
       </div>
     </div>

@@ -5,21 +5,27 @@ import type {
   AffiliateReelConfig,
   AffiliateSceneItem,
   BackgroundFit,
+  EffectLevel,
+  LogoConfig,
+  LogoPlacement,
   ProductSlideMotion,
 } from '../types/studio';
 import {
-  createDefaultAffiliateEffects,
   getAffiliateTemplateById,
   resolveAffiliateIconSymbol,
 } from '../data/affiliateTemplates';
 import {
+  computeSafeLogoRect,
   drawTrackedText,
   fitFontSizeToWidth,
+  getContrastInk,
   renderAnamorphicStreakAndFlare,
   renderCinematicFinishPass,
   renderDualLayerTransition,
   renderRimLightAndPedestalReflection,
   renderSoftboxAndAtmosphere,
+  resolveAffiliateEffectsForLevel,
+  resolveEffectiveEffectLevel,
   resolveTemplateDesignLanguage,
   type CinematicDesignLanguage,
 } from './cinematicEngine';
@@ -30,6 +36,332 @@ export type AffiliateDrawable = HTMLImageElement | HTMLCanvasElement | Offscreen
 export interface AffiliateRenderOptions {
   isExporting?: boolean;
   bassEnergy?: number;
+  logoImage?: AffiliateDrawable;
+  logoConfig?: LogoConfig;
+}
+
+export interface AffiliateLayoutSpec {
+  card: { x: number; y: number; w: number; h: number };
+  headerAlign: 'left' | 'center' | 'right';
+  textAlign: 'left' | 'center' | 'right';
+  infoY: number;
+  infoX: number;
+  infoW: number;
+  priceLayout: 'inline-center' | 'inline-left' | 'split-row' | 'deal-box';
+  ctaY: number;
+  ctaW: number;
+  ctaH: number;
+  ctaRadius: number;
+  badgeCorner: 'top-left' | 'top-right' | 'top-float' | 'stamp-right' | 'bottom-left';
+  logoPlacement: LogoPlacement;
+  disclosureY: number;
+  splitEditorial?: boolean;
+}
+
+export function isAffiliateLightTemplate(tpl: AffiliateBusinessTemplate): boolean {
+  return (
+    tpl.layoutKind === 'aff-minimal-clean' ||
+    tpl.layoutKind === 'aff-fashion-editorial' ||
+    tpl.layoutKind === 'aff-beauty-skincare' ||
+    tpl.layoutKind === 'aff-home-kitchen' ||
+    tpl.layoutKind === 'aff-food-snacks' ||
+    tpl.layoutKind === 'aff-kids-toys' ||
+    tpl.layoutKind === 'aff-travel-essentials'
+  );
+}
+
+/**
+ * Returns genuinely distinct commercial ad compositions for all 15 Affiliate templates.
+ * Avoids repeating one identical centered card across categories.
+ */
+export function computeAffiliateLayout(
+  tpl: AffiliateBusinessTemplate,
+  width: number,
+  height: number,
+  scaleRef: number,
+): AffiliateLayoutSpec {
+  const padX = width * 0.065;
+  const contentW = width - padX * 2;
+  const defaultDisclosureY = height * 0.948;
+
+  switch (tpl.layoutKind) {
+    case 'aff-fashion-editorial':
+      // Asymmetric magazine lookbook: tall right-anchored photo + left editorial copy column
+      return {
+        card: { x: width * 0.34, y: height * 0.095, w: width * 0.60, h: height * 0.56 },
+        headerAlign: 'left',
+        textAlign: 'left',
+        infoX: padX,
+        infoW: width * 0.25,
+        infoY: height * 0.26,
+        priceLayout: 'inline-left',
+        ctaY: height * 0.84,
+        ctaW: contentW,
+        ctaH: 66 * scaleRef,
+        ctaRadius: 4 * scaleRef,
+        badgeCorner: 'bottom-left',
+        logoPlacement: 'top-left',
+        disclosureY: defaultDisclosureY,
+        splitEditorial: true,
+      };
+    case 'aff-minimal-clean':
+      // Gallery-white hero occupying ~70% visual focus with hairline divider & split price footer
+      return {
+        card: { x: width * 0.07, y: height * 0.09, w: width * 0.86, h: height * 0.54 },
+        headerAlign: 'left',
+        textAlign: 'left',
+        infoX: padX,
+        infoW: contentW,
+        infoY: height * 0.675,
+        priceLayout: 'split-row',
+        ctaY: height * 0.858,
+        ctaW: contentW,
+        ctaH: 64 * scaleRef,
+        ctaRadius: 4 * scaleRef,
+        badgeCorner: 'top-left',
+        logoPlacement: 'top-right',
+        disclosureY: defaultDisclosureY,
+      };
+    case 'aff-home-kitchen':
+      // Bright daylight full-width lifestyle photo + structured warm lower footer panel
+      return {
+        card: { x: width * 0.045, y: height * 0.085, w: width * 0.91, h: height * 0.47 },
+        headerAlign: 'left',
+        textAlign: 'left',
+        infoX: padX,
+        infoW: contentW,
+        infoY: height * 0.605,
+        priceLayout: 'split-row',
+        ctaY: height * 0.848,
+        ctaW: contentW,
+        ctaH: 66 * scaleRef,
+        ctaRadius: 14 * scaleRef,
+        badgeCorner: 'top-right',
+        logoPlacement: 'top-left',
+        disclosureY: defaultDisclosureY,
+      };
+    case 'aff-beauty-skincare':
+      // Airy ivory-blush studio arch centered high with calm centered serif hierarchy
+      return {
+        card: { x: width * 0.14, y: height * 0.11, w: width * 0.72, h: height * 0.46 },
+        headerAlign: 'center',
+        textAlign: 'center',
+        infoX: padX,
+        infoW: contentW,
+        infoY: height * 0.625,
+        priceLayout: 'inline-center',
+        ctaY: height * 0.845,
+        ctaW: width * 0.72,
+        ctaH: 64 * scaleRef,
+        ctaRadius: 32 * scaleRef,
+        badgeCorner: 'top-right',
+        logoPlacement: 'top-left',
+        disclosureY: defaultDisclosureY,
+      };
+    case 'aff-flash-sale':
+      // Urgent retail deal header + bold framed photo + Offer vs MRP comparison card
+      return {
+        card: { x: width * 0.065, y: height * 0.135, w: width * 0.87, h: height * 0.415 },
+        headerAlign: 'left',
+        textAlign: 'left',
+        infoX: padX,
+        infoW: contentW,
+        infoY: height * 0.595,
+        priceLayout: 'deal-box',
+        ctaY: height * 0.855,
+        ctaW: contentW,
+        ctaH: 72 * scaleRef,
+        ctaRadius: 12 * scaleRef,
+        badgeCorner: 'top-float',
+        logoPlacement: 'top-right',
+        disclosureY: defaultDisclosureY,
+      };
+    case 'aff-electronics-hud':
+      // Wide slate tech stage + numbered vertical spec rail below + mono price
+      return {
+        card: { x: width * 0.06, y: height * 0.105, w: width * 0.88, h: height * 0.375 },
+        headerAlign: 'left',
+        textAlign: 'left',
+        infoX: padX,
+        infoW: contentW,
+        infoY: height * 0.525,
+        priceLayout: 'split-row',
+        ctaY: height * 0.855,
+        ctaW: contentW,
+        ctaH: 64 * scaleRef,
+        ctaRadius: 8 * scaleRef,
+        badgeCorner: 'top-right',
+        logoPlacement: 'top-left',
+        disclosureY: defaultDisclosureY,
+      };
+    case 'aff-food-snacks': {
+      // Warm menu card with circular dish hero + circular stamp discount badge
+      const dim = Math.min(width * 0.78, height * 0.44);
+      return {
+        card: { x: (width - dim) / 2, y: height * 0.115, w: dim, h: dim },
+        headerAlign: 'center',
+        textAlign: 'center',
+        infoX: padX,
+        infoW: contentW,
+        infoY: height * 0.115 + dim + 48 * scaleRef,
+        priceLayout: 'inline-center',
+        ctaY: height * 0.848,
+        ctaW: width * 0.78,
+        ctaH: 66 * scaleRef,
+        ctaRadius: 33 * scaleRef,
+        badgeCorner: 'stamp-right',
+        logoPlacement: 'top-left',
+        disclosureY: defaultDisclosureY,
+      };
+    }
+    case 'aff-watches-accessories': {
+      // Midnight velvet macro dial + minimalist tick ring + split plaque footer
+      const dim = Math.min(width * 0.76, height * 0.44);
+      return {
+        card: { x: (width - dim) / 2, y: height * 0.13, w: dim, h: dim },
+        headerAlign: 'center',
+        textAlign: 'left',
+        infoX: padX,
+        infoW: contentW,
+        infoY: height * 0.13 + dim + 58 * scaleRef,
+        priceLayout: 'split-row',
+        ctaY: height * 0.852,
+        ctaW: width * 0.82,
+        ctaH: 64 * scaleRef,
+        ctaRadius: 6 * scaleRef,
+        badgeCorner: 'top-right',
+        logoPlacement: 'top-left',
+        disclosureY: defaultDisclosureY,
+      };
+    }
+    case 'aff-fitness-sports':
+      // High-energy charcoal & lime diagonal split + bold left headline
+      return {
+        card: { x: width * 0.06, y: height * 0.115, w: width * 0.88, h: height * 0.42 },
+        headerAlign: 'left',
+        textAlign: 'left',
+        infoX: padX,
+        infoW: contentW,
+        infoY: height * 0.58,
+        priceLayout: 'deal-box',
+        ctaY: height * 0.855,
+        ctaW: contentW,
+        ctaH: 70 * scaleRef,
+        ctaRadius: 10 * scaleRef,
+        badgeCorner: 'top-right',
+        logoPlacement: 'top-left',
+        disclosureY: defaultDisclosureY,
+      };
+    case 'aff-kids-toys':
+      // Cheerful bright sky/cream bento frame + rounded corners + friendly badge
+      return {
+        card: { x: width * 0.07, y: height * 0.11, w: width * 0.86, h: height * 0.455 },
+        headerAlign: 'center',
+        textAlign: 'center',
+        infoX: padX,
+        infoW: contentW,
+        infoY: height * 0.618,
+        priceLayout: 'inline-center',
+        ctaY: height * 0.848,
+        ctaW: width * 0.82,
+        ctaH: 68 * scaleRef,
+        ctaRadius: 34 * scaleRef,
+        badgeCorner: 'top-right',
+        logoPlacement: 'top-left',
+        disclosureY: defaultDisclosureY,
+      };
+    case 'aff-automotive':
+      // Wide-angle showroom card spanning 92% width + crisp spec strip
+      return {
+        card: { x: width * 0.04, y: height * 0.13, w: width * 0.92, h: height * 0.39 },
+        headerAlign: 'left',
+        textAlign: 'left',
+        infoX: padX,
+        infoW: contentW,
+        infoY: height * 0.575,
+        priceLayout: 'split-row',
+        ctaY: height * 0.852,
+        ctaW: contentW,
+        ctaH: 66 * scaleRef,
+        ctaRadius: 8 * scaleRef,
+        badgeCorner: 'top-right',
+        logoPlacement: 'top-left',
+        disclosureY: defaultDisclosureY,
+      };
+    case 'aff-travel-essentials':
+      // Coastal daylight boarding-pass notched ticket frame
+      return {
+        card: { x: width * 0.07, y: height * 0.105, w: width * 0.86, h: height * 0.465 },
+        headerAlign: 'left',
+        textAlign: 'left',
+        infoX: padX,
+        infoW: contentW,
+        infoY: height * 0.618,
+        priceLayout: 'split-row',
+        ctaY: height * 0.85,
+        ctaW: contentW,
+        ctaH: 66 * scaleRef,
+        ctaRadius: 12 * scaleRef,
+        badgeCorner: 'top-right',
+        logoPlacement: 'top-left',
+        disclosureY: defaultDisclosureY,
+      };
+    case 'aff-indian-ethnic':
+      // Royal maroon & gold jharokha arch with balanced festive symmetry
+      return {
+        card: { x: width * 0.11, y: height * 0.115, w: width * 0.78, h: height * 0.465 },
+        headerAlign: 'center',
+        textAlign: 'center',
+        infoX: padX,
+        infoW: contentW,
+        infoY: height * 0.632,
+        priceLayout: 'inline-center',
+        ctaY: height * 0.85,
+        ctaW: width * 0.8,
+        ctaH: 68 * scaleRef,
+        ctaRadius: 34 * scaleRef,
+        badgeCorner: 'top-left',
+        logoPlacement: 'top-right',
+        disclosureY: defaultDisclosureY,
+      };
+    case 'aff-multi-collection':
+      // Balanced 2–5 tile collection collage + unified bundle footer
+      return {
+        card: { x: width * 0.06, y: height * 0.105, w: width * 0.88, h: height * 0.48 },
+        headerAlign: 'left',
+        textAlign: 'left',
+        infoX: padX,
+        infoW: contentW,
+        infoY: height * 0.63,
+        priceLayout: 'split-row',
+        ctaY: height * 0.85,
+        ctaW: contentW,
+        ctaH: 68 * scaleRef,
+        ctaRadius: 14 * scaleRef,
+        badgeCorner: 'top-right',
+        logoPlacement: 'top-left',
+        disclosureY: defaultDisclosureY,
+      };
+    case 'aff-luxury-showcase':
+    default:
+      // Tall dark obsidian & champagne gold editorial arch pedestal
+      return {
+        card: { x: width * 0.13, y: height * 0.115, w: width * 0.74, h: height * 0.475 },
+        headerAlign: 'center',
+        textAlign: 'center',
+        infoX: padX,
+        infoW: contentW,
+        infoY: height * 0.64,
+        priceLayout: 'inline-center',
+        ctaY: height * 0.852,
+        ctaW: width * 0.76,
+        ctaH: 64 * scaleRef,
+        ctaRadius: 4 * scaleRef,
+        badgeCorner: 'top-right',
+        logoPlacement: 'top-left',
+        disclosureY: defaultDisclosureY,
+      };
+  }
 }
 
 interface ActivePhotoState {
@@ -440,11 +772,13 @@ function drawTemplateBackground(
   timeSec: number,
   scaleRef: number,
   beatPulse: number,
+  effectLevel: EffectLevel,
+  isLightTheme: boolean,
 ): void {
   const c1 = effects.bgMode !== 'template' && effects.bgColor1 ? effects.bgColor1 : tpl.palette[0];
   const c2 = effects.bgMode !== 'template' && effects.bgColor2 ? effects.bgColor2 : tpl.palette[1];
   const accent = tpl.accentColor;
-  const intensity = clamp(effects.intensity ?? 0.85, 0.2, 1.5);
+  const intensity = clamp(effects.intensity ?? 0.72, 0.2, 1.5);
 
   ctx.save();
   if (effects.bgMode === 'solid') {
@@ -459,8 +793,20 @@ function drawTemplateBackground(
     ctx.fillRect(0, 0, width, height);
   }
 
-  // Softbox directional key light + controlled atmospheric haze
-  renderSoftboxAndAtmosphere(ctx, width, height, lang, timeSec, scaleRef, intensity, beatPulse);
+  // Softbox directional key light + controlled atmospheric haze (respects effectLevel)
+  if (!isLightTheme) {
+    renderSoftboxAndAtmosphere(
+      ctx,
+      width,
+      height,
+      lang,
+      timeSec,
+      scaleRef,
+      intensity,
+      beatPulse,
+      effectLevel,
+    );
+  }
 
   // Signature background geometry per template
   switch (tpl.layoutKind) {
@@ -519,67 +865,69 @@ function drawTemplateBackground(
       break;
     }
     case 'aff-fashion-editorial': {
-      ctx.fillStyle = hexToRgba('#E7C8A0', 0.08);
-      ctx.fillRect(width * 0.56, 0, width * 0.44, height);
-      ctx.fillStyle = hexToRgba('#FAF7F2', 0.05);
-      ctx.fillRect(0, height * 0.72, width, height * 0.28);
-      // Editorial vertical rule
-      ctx.strokeStyle = hexToRgba('#E7C8A0', 0.25);
+      ctx.fillStyle = hexToRgba('#8B5E3C', 0.06);
+      ctx.fillRect(0, 0, width * 0.30, height);
+      ctx.strokeStyle = hexToRgba('#2B211B', 0.16);
       ctx.lineWidth = Math.max(1, 1.5 * scaleRef);
       ctx.beginPath();
-      ctx.moveTo(width * 0.89, height * 0.08);
-      ctx.lineTo(width * 0.89, height * 0.62);
+      ctx.moveTo(width * 0.30, height * 0.09);
+      ctx.lineTo(width * 0.30, height * 0.72);
+      ctx.stroke();
+      break;
+    }
+    case 'aff-beauty-skincare': {
+      // Delicate botanical horizon ring behind daylight arch
+      ctx.strokeStyle = hexToRgba('#9D4B5D', 0.14);
+      ctx.lineWidth = Math.max(1, 1.5 * scaleRef);
+      ctx.beginPath();
+      ctx.arc(width * 0.5, height * 0.34, width * 0.44, 0, Math.PI * 2);
       ctx.stroke();
       break;
     }
     case 'aff-home-kitchen': {
-      ctx.fillStyle = hexToRgba('#E08E5A', 0.13);
-      ctx.fillRect(0, height * 0.56, width, height * 0.44);
-      ctx.strokeStyle = hexToRgba('#FDE4CF', 0.22);
+      ctx.fillStyle = '#EFE6D8';
+      ctx.fillRect(0, height * 0.54, width, height * 0.46);
+      ctx.strokeStyle = hexToRgba('#B45A32', 0.25);
       ctx.lineWidth = Math.max(1, 2 * scaleRef);
       ctx.beginPath();
-      ctx.moveTo(0, height * 0.56);
-      ctx.lineTo(width, height * 0.56);
+      ctx.moveTo(0, height * 0.54);
+      ctx.lineTo(width, height * 0.54);
+      ctx.stroke();
+      break;
+    }
+    case 'aff-food-snacks': {
+      ctx.strokeStyle = hexToRgba('#C2410C', 0.16);
+      ctx.lineWidth = Math.max(1, 2 * scaleRef);
+      ctx.beginPath();
+      ctx.arc(width * 0.5, height * 0.335, Math.min(width, height) * 0.43, 0, Math.PI * 2);
       ctx.stroke();
       break;
     }
     case 'aff-fitness-sports': {
-      ctx.fillStyle = hexToRgba('#A3E635', 0.095 * intensity);
-      const drift = ((timeSec * 45) % 120) * scaleRef;
-      for (let i = -2; i < 6; i++) {
-        const yOff = i * 240 * scaleRef + drift;
-        ctx.beginPath();
-        ctx.moveTo(0, yOff);
-        ctx.lineTo(width, yOff - 140 * scaleRef);
-        ctx.lineTo(width, yOff - 96 * scaleRef);
-        ctx.lineTo(0, yOff + 44 * scaleRef);
-        ctx.closePath();
-        ctx.fill();
-      }
+      ctx.fillStyle = hexToRgba('#84CC16', effectLevel === 'cinematic' ? 0.12 : 0.06);
+      ctx.beginPath();
+      ctx.moveTo(0, height * 0.56);
+      ctx.lineTo(width, height * 0.47);
+      ctx.lineTo(width, height * 0.495);
+      ctx.lineTo(0, height * 0.585);
+      ctx.closePath();
+      ctx.fill();
       break;
     }
     case 'aff-automotive': {
-      ctx.strokeStyle = 'rgba(255,255,255,0.035)';
-      ctx.lineWidth = 4 * scaleRef;
-      for (let i = -height; i < width + height; i += 28 * scaleRef) {
-        ctx.beginPath();
-        ctx.moveTo(i, 0);
-        ctx.lineTo(i - height * 0.35, height);
-        ctx.stroke();
-      }
-      ctx.fillStyle = hexToRgba('#F97316', 0.18);
-      ctx.fillRect(width * 0.08, 0, 12 * scaleRef, height);
-      ctx.fillStyle = hexToRgba('#FFFFFF', 0.11);
-      ctx.fillRect(width * 0.1, 0, 3 * scaleRef, height);
+      ctx.fillStyle = hexToRgba('#EA580C', 0.18);
+      ctx.fillRect(width * 0.04, 0, 8 * scaleRef, height);
+      ctx.fillStyle = 'rgba(255,255,255,0.05)';
+      ctx.fillRect(0, height * 0.545, width, 1.5 * scaleRef);
       break;
     }
     case 'aff-kids-toys': {
-      const colors = ['#38BDF8', '#FB7185', '#FDE047', '#34D399'];
-      for (let i = 0; i < 16; i++) {
-        const cx = ((i * 197.3) % 100) / 100 * width;
-        const cy = ((i * 311.7) % 100) / 100 * height + Math.sin(timeSec * 1.4 + i) * 16 * scaleRef;
-        const r = (9 + (i % 4) * 8) * scaleRef;
-        ctx.fillStyle = hexToRgba(colors[i % colors.length], 0.2);
+      const colors = ['#38BDF8', '#FB7185', '#FBBF24', '#34D399'];
+      for (let i = 0; i < 8; i++) {
+        const cx = ((i * 213.7 + 17) % 92 + 4) / 100 * width;
+        const cy = ((i * 271.3 + 23) % 88 + 6) / 100 * height;
+        const r = (10 + (i % 3) * 8) * scaleRef;
+        ctx.fillStyle = hexToRgba(colors[i % colors.length], 0.18);
         ctx.beginPath();
         ctx.arc(cx, cy, r, 0, Math.PI * 2);
         ctx.fill();
@@ -587,45 +935,44 @@ function drawTemplateBackground(
       break;
     }
     case 'aff-travel-essentials': {
-      ctx.strokeStyle = hexToRgba('#7DD3FC', 0.24);
-      ctx.setLineDash([10 * scaleRef, 10 * scaleRef]);
-      ctx.lineWidth = Math.max(1.5, 2 * scaleRef);
+      ctx.strokeStyle = hexToRgba('#0F4C5C', 0.24);
+      ctx.setLineDash([8 * scaleRef, 8 * scaleRef]);
+      ctx.lineWidth = Math.max(1.2, 2 * scaleRef);
       ctx.beginPath();
-      ctx.moveTo(width * 0.05, height * 0.11);
-      ctx.quadraticCurveTo(width * 0.5, height * 0.02, width * 0.95, height * 0.13);
+      ctx.moveTo(width * 0.06, height * 0.085);
+      ctx.lineTo(width * 0.94, height * 0.085);
       ctx.stroke();
       ctx.setLineDash([]);
       break;
     }
     case 'aff-indian-ethnic': {
       const m = 24 * scaleRef;
-      ctx.strokeStyle = hexToRgba('#F5B942', 0.55);
-      ctx.lineWidth = Math.max(2, 3 * scaleRef);
+      ctx.strokeStyle = hexToRgba('#E5B45B', 0.5);
+      ctx.lineWidth = Math.max(2, 2.8 * scaleRef);
       ctx.strokeRect(m, m, width - m * 2, height - m * 2);
-      ctx.lineWidth = Math.max(1, 1.5 * scaleRef);
-      ctx.strokeStyle = hexToRgba('#FDE68A', 0.34);
-      ctx.strokeRect(m + 10 * scaleRef, m + 10 * scaleRef, width - (m + 10 * scaleRef) * 2, height - (m + 10 * scaleRef) * 2);
-      // Corner lotus diamond motifs
+      ctx.lineWidth = Math.max(1, 1.4 * scaleRef);
+      ctx.strokeStyle = hexToRgba('#FDE68A', 0.28);
+      ctx.strokeRect(m + 9 * scaleRef, m + 9 * scaleRef, width - (m + 9 * scaleRef) * 2, height - (m + 9 * scaleRef) * 2);
       const corners = [
-        [m + 5 * scaleRef, m + 5 * scaleRef],
-        [width - m - 5 * scaleRef, m + 5 * scaleRef],
-        [m + 5 * scaleRef, height - m - 5 * scaleRef],
-        [width - m - 5 * scaleRef, height - m - 5 * scaleRef],
+        [m + 4.5 * scaleRef, m + 4.5 * scaleRef],
+        [width - m - 4.5 * scaleRef, m + 4.5 * scaleRef],
+        [m + 4.5 * scaleRef, height - m - 4.5 * scaleRef],
+        [width - m - 4.5 * scaleRef, height - m - 4.5 * scaleRef],
       ];
-      ctx.fillStyle = hexToRgba('#F5B942', 0.72);
+      ctx.fillStyle = hexToRgba('#E5B45B', 0.72);
       corners.forEach(([cx, cy]) => {
         ctx.save();
         ctx.translate(cx, cy);
         ctx.rotate(Math.PI / 4);
-        ctx.fillRect(-7 * scaleRef, -7 * scaleRef, 14 * scaleRef, 14 * scaleRef);
+        ctx.fillRect(-6 * scaleRef, -6 * scaleRef, 12 * scaleRef, 12 * scaleRef);
         ctx.restore();
       });
       break;
     }
     case 'aff-minimal-clean': {
-      const m = 34 * scaleRef;
-      ctx.strokeStyle = 'rgba(24,24,27,0.14)';
-      ctx.lineWidth = Math.max(1, 1.5 * scaleRef);
+      const m = 28 * scaleRef;
+      ctx.strokeStyle = 'rgba(17,24,39,0.09)';
+      ctx.lineWidth = Math.max(1, 1.2 * scaleRef);
       ctx.strokeRect(m, m, width - m * 2, height - m * 2);
       break;
     }
@@ -679,44 +1026,49 @@ function drawFrameEffects(
   w: number,
   h: number,
   effects: AffiliateEffectsConfig,
-  tpl: AffiliateBusinessTemplate,
+  _tpl: AffiliateBusinessTemplate,
   timeSec: number,
   scaleRef: number,
+  isLightTheme: boolean,
+  effectLevel: EffectLevel,
 ): void {
-  const intensity = clamp(effects.intensity ?? 0.85, 0.2, 1.5);
+  if (effectLevel === 'minimal') return;
+  const intensity = clamp(effects.intensity ?? 0.72, 0.2, 1.5);
   if (effects.glassReflection) {
-    const sweepPos = ((timeSec * 0.4) % 2.0) - 0.5;
+    const sweepPos = ((timeSec * 0.36) % 2.2) - 0.6;
     const gx = x + w * sweepPos;
-    const gg = ctx.createLinearGradient(gx - 70 * scaleRef, y, gx + 70 * scaleRef, y + h);
+    const gg = ctx.createLinearGradient(gx - 60 * scaleRef, y, gx + 60 * scaleRef, y + h);
     gg.addColorStop(0, 'transparent');
-    gg.addColorStop(0.5, `rgba(255,255,255,${0.18 * intensity})`);
+    gg.addColorStop(0.5, `rgba(255,255,255,${(isLightTheme ? 0.14 : 0.12) * intensity})`);
     gg.addColorStop(1, 'transparent');
     ctx.fillStyle = gg;
     ctx.fillRect(x, y, w, h);
   }
   if (effects.goldenSweep) {
-    const sweepPos = ((timeSec * 0.34 + 0.55) % 2.2) - 0.55;
+    const sweepPos = ((timeSec * 0.32 + 0.55) % 2.4) - 0.6;
     const gx = x + w * sweepPos;
-    const gg = ctx.createLinearGradient(gx - 90 * scaleRef, y, gx + 90 * scaleRef, y + h * 0.55);
+    const gg = ctx.createLinearGradient(gx - 80 * scaleRef, y, gx + 80 * scaleRef, y + h * 0.5);
     gg.addColorStop(0, 'transparent');
-    gg.addColorStop(0.5, hexToRgba('#FDE68A', 0.2 * intensity));
+    gg.addColorStop(0.5, hexToRgba('#FDE68A', 0.13 * intensity));
     gg.addColorStop(1, 'transparent');
     ctx.fillStyle = gg;
     ctx.fillRect(x, y, w, h);
   }
-  // Subtle photographic inner edge darkening so hero reads as framed cinema, not raw pasted JPEG
-  const innerVig = ctx.createRadialGradient(
-    x + w / 2,
-    y + h * 0.45,
-    Math.min(w, h) * 0.28,
-    x + w / 2,
-    y + h / 2,
-    Math.hypot(w, h) * 0.55,
-  );
-  innerVig.addColorStop(0, 'rgba(0,0,0,0)');
-  innerVig.addColorStop(1, tpl.layoutKind === 'aff-minimal-clean' ? 'rgba(0,0,0,0.06)' : 'rgba(0,0,0,0.28)');
-  ctx.fillStyle = innerVig;
-  ctx.fillRect(x, y, w, h);
+  // Never darken light/minimal product photography; gentle edge framing only on dark cinematic ads
+  if (!isLightTheme && effectLevel === 'cinematic') {
+    const innerVig = ctx.createRadialGradient(
+      x + w / 2,
+      y + h * 0.46,
+      Math.min(w, h) * 0.34,
+      x + w / 2,
+      y + h / 2,
+      Math.hypot(w, h) * 0.58,
+    );
+    innerVig.addColorStop(0, 'rgba(0,0,0,0)');
+    innerVig.addColorStop(1, 'rgba(0,0,0,0.16)');
+    ctx.fillStyle = innerVig;
+    ctx.fillRect(x, y, w, h);
+  }
 }
 
 function drawParticles(
@@ -854,6 +1206,7 @@ function drawDiscountBadge(
   config: AffiliateReelConfig,
   tpl: AffiliateBusinessTemplate,
   cardRect: { x: number; y: number; w: number; h: number },
+  corner: AffiliateLayoutSpec['badgeCorner'],
   timeSec: number,
   scaleRef: number,
   isLightTheme: boolean,
@@ -864,50 +1217,64 @@ function drawDiscountBadge(
   let scale = 1;
   let rot = 0;
   let dy = 0;
-  if (anim === 'pulse') scale = 1 + Math.sin(timeSec * 4.8) * 0.05;
-  else if (anim === 'bounce') dy = -Math.abs(Math.sin(timeSec * 4.2)) * 9 * scaleRef;
-  else if (anim === 'shake') rot = Math.sin(timeSec * 12) * 0.05;
+  if (anim === 'pulse') scale = 1 + Math.sin(timeSec * 4.5) * 0.04;
+  else if (anim === 'bounce') dy = -Math.abs(Math.sin(timeSec * 4.0)) * 7 * scaleRef;
+  else if (anim === 'shake') rot = Math.sin(timeSec * 11) * 0.04;
 
-  const badgeW = 190 * scaleRef;
-  const badgeH = 52 * scaleRef;
+  const badgeW = Math.min(200 * scaleRef, cardRect.w * 0.46);
+  const badgeH = 48 * scaleRef;
   let bx = cardRect.x + 18 * scaleRef;
   let by = cardRect.y + 18 * scaleRef;
 
-  if (tpl.layoutKind === 'aff-flash-sale') {
+  if (corner === 'top-right') {
+    bx = cardRect.x + cardRect.w - badgeW - 18 * scaleRef;
+    by = cardRect.y + 18 * scaleRef;
+  } else if (corner === 'top-float') {
     bx = cardRect.x + cardRect.w - badgeW - 6 * scaleRef;
-    by = cardRect.y - 12 * scaleRef;
-    rot += 0.08;
-  } else if (tpl.layoutKind === 'aff-food-snacks' || tpl.layoutKind === 'aff-watches-accessories') {
-    bx = cardRect.x + cardRect.w - badgeW * 0.88;
-    by = cardRect.y + 10 * scaleRef;
+    by = cardRect.y - 14 * scaleRef;
+    rot += 0.04;
+  } else if (corner === 'bottom-left') {
+    bx = cardRect.x + 16 * scaleRef;
+    by = cardRect.y + cardRect.h - badgeH - 16 * scaleRef;
+  } else if (corner === 'stamp-right') {
+    bx = cardRect.x + cardRect.w - badgeH * 1.6;
+    by = cardRect.y + 8 * scaleRef;
   }
 
   ctx.save();
   ctx.translate(bx + badgeW / 2, by + badgeH / 2 + dy);
   ctx.rotate(rot);
   ctx.scale(scale, scale);
-  ctx.shadowColor = 'rgba(0,0,0,0.45)';
-  ctx.shadowBlur = 16 * scaleRef;
-  ctx.shadowOffsetY = 6 * scaleRef;
+  ctx.shadowColor = isLightTheme ? 'rgba(0,0,0,0.16)' : 'rgba(0,0,0,0.4)';
+  ctx.shadowBlur = 12 * scaleRef;
+  ctx.shadowOffsetY = 4 * scaleRef;
 
   const bg = config.badgeColor || tpl.badgeColor;
   ctx.fillStyle = bg;
-  if (tpl.layoutKind === 'aff-food-snacks') {
+  if (corner === 'stamp-right') {
     ctx.beginPath();
-    ctx.arc(0, 0, badgeH * 0.92, 0, Math.PI * 2);
+    ctx.arc(0, 0, badgeH * 0.88, 0, Math.PI * 2);
     ctx.fill();
   } else {
-    roundRect(ctx, -badgeW / 2, -badgeH / 2, badgeW, badgeH, tpl.layoutKind === 'aff-minimal-clean' ? 2 * scaleRef : 12 * scaleRef);
+    roundRect(ctx, -badgeW / 2, -badgeH / 2, badgeW, badgeH, tpl.layoutKind === 'aff-minimal-clean' || tpl.layoutKind === 'aff-fashion-editorial' ? 3 * scaleRef : 10 * scaleRef);
     ctx.fill();
   }
   ctx.shadowBlur = 0;
   ctx.shadowOffsetY = 0;
-  ctx.fillStyle = isLightTheme ? '#FFFFFF' : tpl.layoutKind === 'aff-flash-sale' ? '#FFFFFF' : '#070B14';
-  const fitPx = fitFontSizeToWidth(ctx, text, 800, '"Outfit", "Noto Sans Devanagari", sans-serif', 23 * scaleRef, 13 * scaleRef, badgeW - 18 * scaleRef);
+  ctx.fillStyle = getContrastInk(bg);
+  const fitPx = fitFontSizeToWidth(
+    ctx,
+    text,
+    800,
+    '"Outfit", "Noto Sans Devanagari", sans-serif',
+    21 * scaleRef,
+    12 * scaleRef,
+    (corner === 'stamp-right' ? badgeH * 1.55 : badgeW) - 18 * scaleRef,
+  );
   ctx.font = `800 ${fitPx}px "Outfit", "Noto Sans Devanagari", sans-serif`;
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.fillText(text, 0, 0, badgeW - 14 * scaleRef);
+  ctx.fillText(text, 0, 0, (corner === 'stamp-right' ? badgeH * 1.55 : badgeW) - 14 * scaleRef);
   ctx.restore();
 }
 
@@ -1016,79 +1383,113 @@ export function renderAffiliateBusinessScene(
   if (!tpl) return;
 
   const isExporting = Boolean(options.isExporting);
-  const effects = { ...tpl.defaultEffects, ...(config.effects ?? {}) };
+  const effectLevel = resolveEffectiveEffectLevel(
+    config.effectLevel ?? config.effects?.effectLevel,
+    tpl.recommendedEffectLevel ?? 'professional',
+  );
+  const rawEffects = { ...tpl.defaultEffects, ...(config.effects ?? {}) };
+  const effects = resolveAffiliateEffectsForLevel(rawEffects, effectLevel);
   const lang = resolveTemplateDesignLanguage(tpl.id, tpl.category);
-  const isLightTheme = tpl.layoutKind === 'aff-minimal-clean';
+  const isLightTheme = isAffiliateLightTemplate(tpl);
+  const layout = computeAffiliateLayout(tpl, width, height, scaleRef);
   const beatPulse = getBeatPulse(config, timeSec, options.bassEnergy ?? 0);
   const activePhoto = resolveActiveAffiliatePhoto(config.photos, timeSec);
   const activeScene = resolveActiveAffiliateScene(config.scenes, timeSec);
-  const intensity = clamp(effects.intensity ?? 0.85, 0.2, 1.5);
+  const intensity = clamp(effects.intensity ?? 0.72, 0.2, 1.3);
 
-  // ── PLANE 1: Background & Atmospheric Depth ─────────────────────────────
-  drawTemplateBackground(ctx, width, height, tpl, lang, effects, timeSec, scaleRef, beatPulse);
-
-  // ── Top Editorial Brand Kicker + Divider ─────────────────────────────────
-  const topY = height * 0.068;
-  ctx.save();
-  const headerTag = (config.brandName?.trim() || tpl.shortTag).toUpperCase();
-  ctx.fillStyle = isLightTheme ? 'rgba(24,24,27,0.78)' : hexToRgba(tpl.accentColor, 0.95);
-  ctx.font = `700 ${Math.round(19 * scaleRef)}px ${lang.kickerFont}`;
-  ctx.textBaseline = 'middle';
-  drawTrackedText(ctx, headerTag, width / 2, topY, lang.kickerTracking * scaleRef, width * 0.8);
-
-  // Hairline editorial rule beneath brand tag
-  const ruleW = 84 * scaleRef;
-  ctx.fillStyle = hexToRgba(tpl.accentColor, isLightTheme ? 0.35 : 0.65);
-  ctx.fillRect(width / 2 - ruleW / 2, topY + 20 * scaleRef, ruleW, Math.max(1.2, 2 * scaleRef));
-  ctx.restore();
-
-  // ── PLANE 2: Hero Product Frame, Rim Lighting & Pedestal Reflection ──────
-  let cardX = width * 0.08;
-  let cardY = height * 0.125;
-  let cardW = width * 0.84;
-  let cardH = height * 0.45;
-  const sceneType = activeScene.scene?.type;
-  const sceneEnter = easeOutCubic(clamp(activeScene.sceneRel / 0.55, 0, 1));
-  const sceneZoom =
-    sceneType === 'intro'
-      ? 0.94 + sceneEnter * 0.06
-      : sceneType === 'showcase'
-        ? 1.0 + activeScene.sceneProgress * 0.045
-        : 1;
-
-  if (tpl.layoutKind === 'aff-fashion-editorial') {
-    cardX = width * 0.06;
-    cardW = width * 0.78;
-    cardH = height * 0.475;
-  } else if (tpl.layoutKind === 'aff-electronics-hud') {
-    cardX = width * 0.07;
-    cardW = width * 0.86;
-    cardH = height * 0.41;
-  } else if (tpl.layoutKind === 'aff-food-snacks' || tpl.layoutKind === 'aff-watches-accessories') {
-    const dim = Math.min(width * 0.76, height * 0.44);
-    cardW = dim;
-    cardH = dim;
-    cardX = (width - dim) / 2;
-    cardY = height * 0.135;
-  } else if (tpl.layoutKind === 'aff-minimal-clean') {
-    cardX = width * 0.11;
-    cardW = width * 0.78;
-    cardH = height * 0.45;
-  }
-
-  // Rim light halo & glossy floor pedestal reflection behind hero frame
-  renderRimLightAndPedestalReflection(
+  // ── PLANE 1: Background & Restrained Atmosphere ──────────────────────────
+  drawTemplateBackground(
     ctx,
-    cardX,
-    cardY,
-    cardW,
-    cardH,
+    width,
+    height,
+    tpl,
     lang,
+    effects,
     timeSec,
     scaleRef,
-    intensity,
     beatPulse,
+    effectLevel,
+    isLightTheme,
   );
+
+  // ── Brand Logo (aspect-ratio-preserving, zero overlap with kicker/badge) ─
+  const logoImg = options.logoImage;
+  const logoCfg = options.logoConfig;
+  if (logoImg && logoCfg?.dataUrl) {
+    const { w: natW, h: natH } = getImageSize(logoImg);
+    if (natW > 0 && natH > 0) {
+      const slot = computeSafeLogoRect(
+        natW,
+        natH,
+        width,
+        height,
+        logoCfg.placement || tpl.logoPlacement || layout.logoPlacement,
+        Math.min(20, logoCfg.size || 14),
+        logoCfg.margin || 28,
+        scaleRef,
+      );
+      ctx.save();
+      ctx.globalAlpha = clamp(logoCfg.opacity ?? 0.92, 0.15, 1);
+      ctx.drawImage(logoImg as CanvasImageSource, slot.x, slot.y, slot.w, slot.h);
+      ctx.restore();
+    }
+  }
+
+  // ── Top Editorial Brand Kicker ───────────────────────────────────────────
+  const topY = height * 0.056;
+  ctx.save();
+  const headerTag = (config.brandName?.trim() || tpl.shortTag).toUpperCase();
+  ctx.fillStyle = isLightTheme ? hexToRgba(tpl.textColor, 0.72) : hexToRgba(tpl.accentColor, 0.92);
+  ctx.font = `700 ${Math.round(18 * scaleRef)}px ${lang.kickerFont}`;
+  ctx.textBaseline = 'middle';
+  const hasDevanagariHeader = /[\u0900-\u097F]/.test(headerTag);
+  if (layout.headerAlign === 'left') {
+    ctx.textAlign = 'left';
+    ctx.fillText(headerTag, layout.infoX, topY, width * 0.56);
+    ctx.fillStyle = hexToRgba(tpl.badgeColor, 0.7);
+    ctx.fillRect(layout.infoX, topY + 18 * scaleRef, 56 * scaleRef, Math.max(2, 2.5 * scaleRef));
+  } else {
+    if (hasDevanagariHeader) {
+      ctx.textAlign = 'center';
+      ctx.fillText(headerTag, width / 2, topY, width * 0.6);
+    } else {
+      drawTrackedText(ctx, headerTag, width / 2, topY, lang.kickerTracking * 0.65 * scaleRef, width * 0.6);
+    }
+    const ruleW = 72 * scaleRef;
+    ctx.fillStyle = hexToRgba(tpl.accentColor, isLightTheme ? 0.35 : 0.6);
+    ctx.fillRect(width / 2 - ruleW / 2, topY + 18 * scaleRef, ruleW, Math.max(1.2, 2 * scaleRef));
+  }
+  ctx.restore();
+
+  // ── PLANE 2: Hero Product Frame (Product-First Focus) ────────────────────
+  const { x: cardX, y: cardY, w: cardW, h: cardH } = layout.card;
+  const sceneType = activeScene.scene?.type;
+  const sceneEnter = easeOutCubic(clamp(activeScene.sceneRel / 0.5, 0, 1));
+  const sceneZoom =
+    effectLevel === 'minimal'
+      ? 1
+      : sceneType === 'intro'
+        ? 0.96 + sceneEnter * 0.04
+        : sceneType === 'showcase'
+          ? 1.0 + activeScene.sceneProgress * 0.03
+          : 1;
+
+  // Rim halo & floor reflection (strictly gated by effectLevel and light theme)
+  if (!isLightTheme && effectLevel !== 'minimal') {
+    renderRimLightAndPedestalReflection(
+      ctx,
+      cardX,
+      cardY,
+      cardW,
+      cardH,
+      lang,
+      timeSec,
+      scaleRef,
+      intensity,
+      beatPulse,
+      effectLevel,
+    );
+  }
 
   ctx.save();
   if (Math.abs(sceneZoom - 1) > 0.002) {
@@ -1097,13 +1498,13 @@ export function renderAffiliateBusinessScene(
     ctx.translate(-(cardX + cardW / 2), -(cardY + cardH / 2));
   }
 
-  // Soft studio drop shadow matching template shape
+  // Clean studio elevation shadow
   if (effects.studioShadow) {
     ctx.save();
-    ctx.shadowColor = isLightTheme ? 'rgba(0,0,0,0.16)' : 'rgba(0,0,0,0.68)';
-    ctx.shadowBlur = 46 * scaleRef;
-    ctx.shadowOffsetY = 22 * scaleRef;
-    ctx.fillStyle = isLightTheme ? '#FFFFFF' : 'rgba(10,14,26,0.92)';
+    ctx.shadowColor = isLightTheme ? 'rgba(15,23,42,0.12)' : 'rgba(0,0,0,0.58)';
+    ctx.shadowBlur = (isLightTheme ? 28 : 40) * scaleRef;
+    ctx.shadowOffsetY = (isLightTheme ? 12 : 18) * scaleRef;
+    ctx.fillStyle = isLightTheme ? '#FFFFFF' : 'rgba(12,18,30,0.95)';
     traceTemplateFramePath(ctx, tpl, cardX, cardY, cardW, cardH, scaleRef);
     ctx.fill();
     ctx.restore();
@@ -1125,12 +1526,11 @@ export function renderAffiliateBusinessScene(
   } else {
     ctx.save();
     traceTemplateFramePath(ctx, tpl, cardX, cardY, cardW, cardH, scaleRef);
-    ctx.fillStyle = isLightTheme ? '#FFFFFF' : 'rgba(12,18,32,0.9)';
+    ctx.fillStyle = isLightTheme ? '#FFFFFF' : 'rgba(14,20,32,0.94)';
     ctx.fill();
     ctx.save();
     ctx.clip();
 
-    // Dual-layer overlapping transition between product photos (ZERO hard cuts!)
     const currImg = productImages[activePhoto.activeIdx] ?? null;
     const prevImg = productImages[activePhoto.prevIdx] ?? null;
     const photoTransition =
@@ -1195,20 +1595,19 @@ export function renderAffiliateBusinessScene(
       drawCurr();
     }
 
-    drawFrameEffects(ctx, cardX, cardY, cardW, cardH, effects, tpl, timeSec, scaleRef);
+    drawFrameEffects(ctx, cardX, cardY, cardW, cardH, effects, tpl, timeSec, scaleRef, isLightTheme, effectLevel);
     ctx.restore();
 
     // Precision Frame Border
     traceTemplateFramePath(ctx, tpl, cardX, cardY, cardW, cardH, scaleRef);
     if (effects.neonEdge) {
       ctx.shadowColor = tpl.accentColor;
-      ctx.shadowBlur = (14 + beatPulse * 12) * scaleRef;
+      ctx.shadowBlur = (10 + beatPulse * 8) * scaleRef;
     }
-    ctx.strokeStyle =
-      tpl.layoutKind === 'aff-minimal-clean'
-        ? 'rgba(24,24,27,0.22)'
-        : hexToRgba(tpl.accentColor, tpl.layoutKind === 'aff-luxury-showcase' ? 0.88 : 0.65);
-    ctx.lineWidth = Math.max(2, (tpl.layoutKind === 'aff-kids-toys' ? 5 : 2.8) * scaleRef);
+    ctx.strokeStyle = isLightTheme
+      ? 'rgba(17,24,39,0.14)'
+      : hexToRgba(tpl.accentColor, tpl.layoutKind === 'aff-luxury-showcase' ? 0.72 : 0.45);
+    ctx.lineWidth = Math.max(1.5, (tpl.layoutKind === 'aff-kids-toys' ? 4 : 2) * scaleRef);
     ctx.stroke();
     ctx.shadowBlur = 0;
 
@@ -1217,8 +1616,8 @@ export function renderAffiliateBusinessScene(
       const cx = cardX + cardW / 2;
       const cy = cardY + cardH / 2;
       const rOuter = cardW / 2 + 16 * scaleRef;
-      ctx.strokeStyle = hexToRgba('#F3E5AB', 0.48);
-      ctx.lineWidth = Math.max(1.5, 2 * scaleRef);
+      ctx.strokeStyle = hexToRgba('#EBD9B2', 0.45);
+      ctx.lineWidth = Math.max(1.4, 2 * scaleRef);
       for (let i = 0; i < 24; i++) {
         const a = (i / 24) * Math.PI * 2;
         const inner = rOuter - (i % 6 === 0 ? 12 : 6) * scaleRef;
@@ -1229,16 +1628,16 @@ export function renderAffiliateBusinessScene(
       }
     }
 
-    // Electronics HUD corner brackets
+    // Electronics subtle corner ticks
     if (tpl.layoutKind === 'aff-electronics-hud') {
-      const cLen = 30 * scaleRef;
-      ctx.strokeStyle = '#22D3EE';
-      ctx.lineWidth = Math.max(2, 4 * scaleRef);
+      const cLen = 26 * scaleRef;
+      ctx.strokeStyle = '#38BDF8';
+      ctx.lineWidth = Math.max(2, 3 * scaleRef);
       const corners = [
-        [cardX - 6 * scaleRef, cardY - 6 * scaleRef, 1, 1],
-        [cardX + cardW + 6 * scaleRef, cardY - 6 * scaleRef, -1, 1],
-        [cardX - 6 * scaleRef, cardY + cardH + 6 * scaleRef, 1, -1],
-        [cardX + cardW + 6 * scaleRef, cardY + cardH + 6 * scaleRef, -1, -1],
+        [cardX - 5 * scaleRef, cardY - 5 * scaleRef, 1, 1],
+        [cardX + cardW + 5 * scaleRef, cardY - 5 * scaleRef, -1, 1],
+        [cardX - 5 * scaleRef, cardY + cardH + 5 * scaleRef, 1, -1],
+        [cardX + cardW + 5 * scaleRef, cardY + cardH + 5 * scaleRef, -1, -1],
       ];
       corners.forEach(([cx, cy, dx, dy]) => {
         ctx.beginPath();
@@ -1253,190 +1652,348 @@ export function renderAffiliateBusinessScene(
   }
   ctx.restore();
 
-  // Anamorphic light streak + lens flare gliding gently along top rim of hero
-  const flareX = cardX + cardW * (0.28 + 0.44 * (0.5 + 0.5 * Math.sin(timeSec * 0.55)));
-  renderAnamorphicStreakAndFlare(
-    ctx,
-    flareX,
-    cardY + 14 * scaleRef,
-    width,
-    lang,
-    timeSec,
-    scaleRef,
-    intensity * (effects.glowBloom ? 1 : 0.45),
-    beatPulse,
-  );
+  // Optional restrained anamorphic streak (ONLY cinematic dark templates)
+  if (!isLightTheme && effectLevel === 'cinematic') {
+    const flareX = cardX + cardW * (0.28 + 0.44 * (0.5 + 0.5 * Math.sin(timeSec * 0.5)));
+    renderAnamorphicStreakAndFlare(
+      ctx,
+      flareX,
+      cardY + 12 * scaleRef,
+      width,
+      lang,
+      timeSec,
+      scaleRef,
+      intensity * 0.65,
+      beatPulse,
+      effectLevel,
+    );
+  }
 
   // Discount Badge
-  drawDiscountBadge(ctx, config, tpl, { x: cardX, y: cardY, w: cardW, h: cardH }, timeSec, scaleRef, isLightTheme);
+  drawDiscountBadge(
+    ctx,
+    config,
+    tpl,
+    { x: cardX, y: cardY, w: cardW, h: cardH },
+    layout.badgeCorner,
+    timeSec,
+    scaleRef,
+    isLightTheme,
+  );
 
-  // Particle layer
-  if (effects.particleBurst) {
-    drawParticles(ctx, width, height, tpl.accentColor, timeSec, scaleRef, intensity);
+  // Particles ONLY if enabled AND cinematic level
+  if (effects.particleBurst && effectLevel === 'cinematic') {
+    drawParticles(ctx, width, height, tpl.accentColor, timeSec, scaleRef, intensity * 0.7);
   }
 
-  // Overlay Feature Chips
-  const placement = config.featurePlacement ?? tpl.defaultFeaturePlacement;
-  if (placement === 'overlay-chips') {
-    drawFeatureItems(ctx, width, cardY + cardH, config, tpl, lang, timeSec, scaleRef, { x: cardX, y: cardY, w: cardW, h: cardH }, isLightTheme);
-  }
+  // ── PLANE 3: Product-First Typography, Price, Offer & Features ───────────
+  const infoX = layout.infoX;
+  const infoW = layout.infoW;
+  let cursorY = layout.infoY;
+  const titleReveal = effectLevel === 'minimal' ? 1 : easeOutCubic(clamp(timeSec / 0.55, 0, 1));
+  const prodText = config.productName?.trim() || '';
+  const priceText = config.price?.trim() || '';
+  const mrpText = config.mrp?.trim() || '';
+  const offerText = config.offerText?.trim() || '';
 
-  // ── PLANE 3: Integrated Editorial Typography, Pricing & CTA ──────────────
-  const infoStartY = cardY + cardH + (placement === 'vertical-list' ? 40 * scaleRef : 52 * scaleRef);
-  const titleReveal = easeOutCubic(clamp(timeSec / 0.65, 0, 1));
   ctx.save();
   ctx.textBaseline = 'middle';
 
-  if (config.productName?.trim()) {
-    const prodText = config.productName.trim();
-    const fitTitlePx = fitFontSizeToWidth(
-      ctx,
-      prodText,
-      700,
-      lang.titleFont,
-      42 * scaleRef,
-      24 * scaleRef,
-      width * 0.86,
-    );
-    ctx.save();
-    ctx.globalAlpha = titleReveal;
-    ctx.fillStyle = tpl.textColor;
-    ctx.shadowColor = isLightTheme ? 'rgba(0,0,0,0)' : 'rgba(0,0,0,0.55)';
-    ctx.shadowBlur = isLightTheme ? 0 : 18 * scaleRef;
-    ctx.font = `700 ${fitTitlePx}px ${lang.titleFont}`;
-    drawTrackedText(
-      ctx,
-      prodText,
-      width / 2,
-      infoStartY + (1 - titleReveal) * 18 * scaleRef,
-      lang.titleTracking * 0.5 * scaleRef,
-      width * 0.88,
-    );
-    ctx.restore();
-  }
-
-  const priceAnim = config.priceAnimation ?? tpl.defaultPriceAnimation;
-  const priceY = infoStartY + 58 * scaleRef;
-  if (config.price?.trim() || config.mrp?.trim()) {
-    let pScale = sceneType === 'price' ? 1.08 + Math.sin(timeSec * 5) * 0.03 : 1;
-    let pShiftX = 0;
-    if (priceAnim === 'pop') {
-      pScale *= 1 + Math.sin(timeSec * 4) * 0.04 + beatPulse * 0.035;
-    } else if (priceAnim === 'slide') {
-      pShiftX = (1 - easeOutCubic(clamp((timeSec % 6) / 0.55, 0, 1))) * -30 * scaleRef;
+  if (layout.splitEditorial) {
+    // Fashion Editorial asymmetric left column
+    if (prodText) {
+      ctx.fillStyle = tpl.textColor;
+      const fitPx = fitFontSizeToWidth(ctx, prodText, 700, lang.titleFont, 34 * scaleRef, 20 * scaleRef, infoW);
+      ctx.font = `700 ${fitPx}px ${lang.titleFont}`;
+      ctx.textAlign = 'left';
+      ctx.fillText(prodText, infoX, cursorY, infoW);
+      cursorY += 54 * scaleRef;
     }
-    ctx.save();
-    ctx.translate(width / 2 + pShiftX, priceY);
-    ctx.scale(pScale, pScale);
-    if (priceAnim === 'glow') {
-      ctx.shadowColor = tpl.accentColor;
-      ctx.shadowBlur = 18 * scaleRef;
+    if (priceText) {
+      ctx.fillStyle = tpl.textColor;
+      ctx.font = `700 ${Math.round(38 * scaleRef)}px "JetBrains Mono", monospace`;
+      ctx.textAlign = 'left';
+      ctx.fillText(priceText, infoX, cursorY, infoW);
+      cursorY += 36 * scaleRef;
     }
-    const priceText = config.price?.trim() || '';
-    const mrpText = config.mrp?.trim() || '';
-    ctx.textAlign = 'center';
-    ctx.font = `700 ${Math.round(46 * scaleRef)}px "JetBrains Mono", monospace`;
-    ctx.fillStyle = isLightTheme ? '#18181B' : config.accentColor || tpl.accentColor;
-    const pOff = mrpText ? -74 * scaleRef : 0;
-    if (priceText) ctx.fillText(priceText, pOff, 0);
     if (mrpText) {
-      ctx.shadowBlur = 0;
-      ctx.font = `500 ${Math.round(28 * scaleRef)}px "JetBrains Mono", monospace`;
-      ctx.fillStyle = isLightTheme ? 'rgba(24,24,27,0.48)' : 'rgba(203,213,225,0.68)';
-      const mrpX = 88 * scaleRef;
-      ctx.fillText(mrpText, mrpX, 0);
-      const mrpW = ctx.measureText(mrpText).width;
-      ctx.strokeStyle = 'rgba(239,68,68,0.88)';
+      ctx.fillStyle = hexToRgba(tpl.textColor, 0.52);
+      ctx.font = `500 ${Math.round(22 * scaleRef)}px "JetBrains Mono", monospace`;
+      ctx.textAlign = 'left';
+      ctx.fillText(mrpText, infoX, cursorY);
+      const mw = ctx.measureText(mrpText).width;
+      ctx.strokeStyle = '#DC2626';
+      ctx.lineWidth = Math.max(1.5, 2 * scaleRef);
+      ctx.beginPath();
+      ctx.moveTo(infoX, cursorY);
+      ctx.lineTo(infoX + mw, cursorY);
+      ctx.stroke();
+      cursorY += 42 * scaleRef;
+    }
+    if (offerText) {
+      ctx.fillStyle = hexToRgba(tpl.textColor, 0.72);
+      ctx.font = `500 ${Math.round(19 * scaleRef)}px ${lang.bodyFont}`;
+      ctx.textAlign = 'left';
+      ctx.fillText(offerText, infoX, cursorY, infoW);
+    }
+    // Feature strip neatly below photo across bottom width
+    drawFeatureItems(
+      ctx,
+      width,
+      height * 0.725,
+      { ...config, featurePlacement: 'under-photo' },
+      tpl,
+      lang,
+      timeSec,
+      scaleRef,
+      layout.card,
+      isLightTheme,
+    );
+  } else if (layout.priceLayout === 'split-row') {
+    // Left name + right bold price (Minimal Clean, Home & Kitchen, Electronics, Watches, Auto, Travel, Multi)
+    const nameMaxW = infoW * (priceText ? 0.62 : 1);
+    if (prodText) {
+      const fitPx = fitFontSizeToWidth(ctx, prodText, 700, lang.titleFont, 38 * scaleRef, 22 * scaleRef, nameMaxW);
+      ctx.fillStyle = tpl.textColor;
+      ctx.globalAlpha = titleReveal;
+      ctx.font = `700 ${fitPx}px ${lang.titleFont}`;
+      ctx.textAlign = 'left';
+      ctx.fillText(prodText, infoX, cursorY, nameMaxW);
+      ctx.globalAlpha = 1;
+    }
+    if (priceText || mrpText) {
+      ctx.textAlign = 'right';
+      const rightEdge = infoX + infoW;
+      if (priceText) {
+        ctx.fillStyle = isLightTheme ? tpl.textColor : config.accentColor || tpl.accentColor;
+        ctx.font = `700 ${Math.round(42 * scaleRef)}px "JetBrains Mono", monospace`;
+        ctx.fillText(priceText, rightEdge, cursorY);
+      }
+      if (mrpText) {
+        ctx.fillStyle = isLightTheme ? 'rgba(17,24,39,0.45)' : 'rgba(203,213,225,0.62)';
+        ctx.font = `500 ${Math.round(22 * scaleRef)}px "JetBrains Mono", monospace`;
+        const my = cursorY + 34 * scaleRef;
+        ctx.fillText(mrpText, rightEdge, my);
+        const mw = ctx.measureText(mrpText).width;
+        ctx.strokeStyle = 'rgba(220,38,38,0.85)';
+        ctx.lineWidth = Math.max(1.5, 2 * scaleRef);
+        ctx.beginPath();
+        ctx.moveTo(rightEdge - mw - 3, my);
+        ctx.lineTo(rightEdge + 3, my);
+        ctx.stroke();
+      }
+    }
+    // Hairline separator
+    const ruleY = cursorY + 46 * scaleRef;
+    ctx.fillStyle = isLightTheme ? 'rgba(17,24,39,0.12)' : 'rgba(255,255,255,0.14)';
+    ctx.fillRect(infoX, ruleY, infoW, Math.max(1, 1.5 * scaleRef));
+    cursorY = ruleY + 28 * scaleRef;
+    if (offerText) {
+      ctx.fillStyle = isLightTheme ? hexToRgba(tpl.textColor, 0.72) : hexToRgba(tpl.textColor, 0.84);
+      ctx.font = `500 ${Math.round(21 * scaleRef)}px ${lang.bodyFont}`;
+      ctx.textAlign = 'left';
+      ctx.fillText(offerText, infoX, cursorY, infoW);
+      cursorY += 36 * scaleRef;
+    }
+    const placement = config.featurePlacement === 'overlay-chips' ? 'under-photo' : (config.featurePlacement ?? tpl.defaultFeaturePlacement);
+    drawFeatureItems(
+      ctx,
+      width,
+      placement === 'vertical-list' ? cursorY + 12 * scaleRef : cursorY + 16 * scaleRef,
+      { ...config, featurePlacement: placement },
+      tpl,
+      lang,
+      timeSec,
+      scaleRef,
+      layout.card,
+      isLightTheme,
+    );
+  } else if (layout.priceLayout === 'deal-box') {
+    // High-contrast Offer vs MRP card (Flash Sale & Fitness)
+    if (prodText) {
+      const fitPx = fitFontSizeToWidth(ctx, prodText, 800, lang.titleFont, 38 * scaleRef, 22 * scaleRef, infoW);
+      ctx.fillStyle = tpl.textColor;
+      ctx.font = `800 ${fitPx}px ${lang.titleFont}`;
+      ctx.textAlign = 'left';
+      ctx.fillText(prodText, infoX, cursorY, infoW);
+      cursorY += 46 * scaleRef;
+    }
+    // Clean high-contrast deal strip
+    const stripH = 68 * scaleRef;
+    ctx.fillStyle = 'rgba(255,255,255,0.08)';
+    roundRect(ctx, infoX, cursorY - 12 * scaleRef, infoW, stripH, 10 * scaleRef);
+    ctx.fill();
+    ctx.strokeStyle = hexToRgba(tpl.badgeColor, 0.6);
+    ctx.lineWidth = Math.max(1.2, 1.8 * scaleRef);
+    ctx.stroke();
+
+    if (priceText) {
+      ctx.fillStyle = tpl.accentColor;
+      ctx.font = `800 ${Math.round(42 * scaleRef)}px "JetBrains Mono", monospace`;
+      ctx.textAlign = 'left';
+      ctx.fillText(priceText, infoX + 18 * scaleRef, cursorY + stripH * 0.34);
+    }
+    if (mrpText) {
+      ctx.fillStyle = 'rgba(226,232,240,0.68)';
+      ctx.font = `600 ${Math.round(24 * scaleRef)}px "JetBrains Mono", monospace`;
+      ctx.textAlign = 'right';
+      const rightX = infoX + infoW - 18 * scaleRef;
+      const my = cursorY + stripH * 0.34;
+      ctx.fillText(`MRP ${mrpText}`, rightX, my);
+      const mw = ctx.measureText(mrpText).width;
+      ctx.strokeStyle = '#EF4444';
       ctx.lineWidth = Math.max(2, 2.5 * scaleRef);
       ctx.beginPath();
-      ctx.moveTo(mrpX - mrpW / 2 - 4, 0);
-      ctx.lineTo(mrpX + mrpW / 2 + 4, 0);
+      ctx.moveTo(rightX - mw - 2, my);
+      ctx.lineTo(rightX + 2, my);
       ctx.stroke();
     }
-    ctx.restore();
-  }
-
-  let cursorY = priceY + 46 * scaleRef;
-  if (config.offerText?.trim()) {
-    ctx.fillStyle = isLightTheme ? 'rgba(24,24,27,0.72)' : hexToRgba(tpl.textColor, 0.86);
-    ctx.font = `500 ${Math.round(23 * scaleRef)}px ${lang.bodyFont}`;
-    ctx.textAlign = 'center';
-    ctx.fillText(config.offerText.trim(), width / 2, cursorY, width * 0.86);
-    cursorY += 40 * scaleRef;
+    cursorY += stripH + 22 * scaleRef;
+    if (offerText) {
+      ctx.fillStyle = hexToRgba(tpl.textColor, 0.85);
+      ctx.font = `600 ${Math.round(20 * scaleRef)}px ${lang.bodyFont}`;
+      ctx.textAlign = 'left';
+      ctx.fillText(offerText, infoX, cursorY, infoW);
+      cursorY += 34 * scaleRef;
+    }
+    drawFeatureItems(
+      ctx,
+      width,
+      cursorY + 8 * scaleRef,
+      { ...config, featurePlacement: config.featurePlacement === 'vertical-list' ? 'vertical-list' : 'under-photo' },
+      tpl,
+      lang,
+      timeSec,
+      scaleRef,
+      layout.card,
+      isLightTheme,
+    );
+  } else {
+    // Centered hierarchy (Luxury, Beauty, Food, Kids, Indian Ethnic)
+    if (prodText) {
+      const fitPx = fitFontSizeToWidth(ctx, prodText, 700, lang.titleFont, 40 * scaleRef, 22 * scaleRef, infoW);
+      ctx.fillStyle = tpl.textColor;
+      ctx.globalAlpha = titleReveal;
+      ctx.font = `700 ${fitPx}px ${lang.titleFont}`;
+      const hasDev = /[\u0900-\u097F]/.test(prodText);
+      if (hasDev) {
+        ctx.textAlign = 'center';
+        ctx.fillText(prodText, width / 2, cursorY, infoW);
+      } else {
+        drawTrackedText(ctx, prodText, width / 2, cursorY, lang.titleTracking * 0.45 * scaleRef, infoW);
+      }
+      ctx.globalAlpha = 1;
+      cursorY += 54 * scaleRef;
+    }
+    if (priceText || mrpText) {
+      ctx.textAlign = 'center';
+      ctx.font = `700 ${Math.round(44 * scaleRef)}px "JetBrains Mono", monospace`;
+      ctx.fillStyle = isLightTheme ? tpl.textColor : config.accentColor || tpl.accentColor;
+      const pOff = mrpText ? -74 * scaleRef : 0;
+      if (priceText) ctx.fillText(priceText, width / 2 + pOff, cursorY);
+      if (mrpText) {
+        ctx.font = `500 ${Math.round(26 * scaleRef)}px "JetBrains Mono", monospace`;
+        ctx.fillStyle = isLightTheme ? 'rgba(17,24,39,0.45)' : 'rgba(203,213,225,0.68)';
+        const mrpX = width / 2 + 86 * scaleRef;
+        ctx.fillText(mrpText, mrpX, cursorY);
+        const mw = ctx.measureText(mrpText).width;
+        ctx.strokeStyle = 'rgba(220,38,38,0.88)';
+        ctx.lineWidth = Math.max(2, 2.4 * scaleRef);
+        ctx.beginPath();
+        ctx.moveTo(mrpX - mw / 2 - 4, cursorY);
+        ctx.lineTo(mrpX + mw / 2 + 4, cursorY);
+        ctx.stroke();
+      }
+      cursorY += 44 * scaleRef;
+    }
+    if (offerText) {
+      ctx.fillStyle = isLightTheme ? hexToRgba(tpl.textColor, 0.72) : hexToRgba(tpl.textColor, 0.86);
+      ctx.font = `500 ${Math.round(22 * scaleRef)}px ${lang.bodyFont}`;
+      ctx.textAlign = 'center';
+      ctx.fillText(offerText, width / 2, cursorY, infoW);
+      cursorY += 40 * scaleRef;
+    }
+    drawFeatureItems(
+      ctx,
+      width,
+      cursorY + 6 * scaleRef,
+      { ...config, featurePlacement: 'under-photo' },
+      tpl,
+      lang,
+      timeSec,
+      scaleRef,
+      layout.card,
+      isLightTheme,
+    );
   }
   ctx.restore();
 
-  if (placement !== 'overlay-chips') {
-    drawFeatureItems(ctx, width, cursorY, config, tpl, lang, timeSec, scaleRef, { x: cardX, y: cardY, w: cardW, h: cardH }, isLightTheme);
-  }
-
-  // Animated CTA Button + Keywords
+  // ── Clear Accessible CTA Button ──────────────────────────────────────────
   if (config.ctaEnabled && config.ctaText?.trim()) {
-    const ctaY = height * 0.858;
-    const ctaBoost = sceneType === 'cta' ? 1.06 : 1;
-    const pulse = (config.ctaAnimation === 'pulse' ? 1 + Math.sin(timeSec * 5.0) * 0.04 + beatPulse * 0.025 : 1) * ctaBoost;
-    const slideOffset = config.ctaAnimation === 'slide' ? Math.sin(timeSec * 2.5) * 7 * scaleRef : 0;
+    const ctaY = layout.ctaY;
+    const ctaBoost = effectLevel === 'minimal' ? 1 : sceneType === 'cta' ? 1.04 : 1;
+    const pulse =
+      effectLevel !== 'minimal' && config.ctaAnimation === 'pulse'
+        ? (1 + Math.sin(timeSec * 4.4) * 0.03 + beatPulse * 0.02) * ctaBoost
+        : ctaBoost;
+    const slideOffset =
+      effectLevel !== 'minimal' && config.ctaAnimation === 'slide'
+        ? Math.sin(timeSec * 2.2) * 5 * scaleRef
+        : 0;
+    const ctaFill = config.badgeColor || tpl.badgeColor;
 
     ctx.save();
     ctx.translate(width / 2, ctaY + slideOffset);
     ctx.scale(pulse, pulse);
-    const ctaW = Math.min(width * 0.84, 580 * scaleRef);
-    const ctaH = 70 * scaleRef;
-    if (config.ctaAnimation === 'glow' || sceneType === 'cta') {
-      ctx.shadowColor = config.badgeColor || tpl.badgeColor;
-      ctx.shadowBlur = (22 + Math.sin(timeSec * 4) * 8) * scaleRef;
+    if (!isLightTheme && effectLevel === 'cinematic' && config.ctaAnimation === 'glow') {
+      ctx.shadowColor = ctaFill;
+      ctx.shadowBlur = 16 * scaleRef;
     } else {
-      ctx.shadowColor = 'rgba(0,0,0,0.45)';
-      ctx.shadowBlur = 18 * scaleRef;
-      ctx.shadowOffsetY = 8 * scaleRef;
+      ctx.shadowColor = isLightTheme ? 'rgba(15,23,42,0.12)' : 'rgba(0,0,0,0.38)';
+      ctx.shadowBlur = 12 * scaleRef;
+      ctx.shadowOffsetY = 5 * scaleRef;
     }
-    ctx.fillStyle = config.badgeColor || tpl.badgeColor;
-    const ctaRadius =
-      tpl.layoutKind === 'aff-minimal-clean'
-        ? 4 * scaleRef
-        : tpl.layoutKind === 'aff-electronics-hud'
-          ? 10 * scaleRef
-          : ctaH / 2;
-    roundRect(ctx, -ctaW / 2, -ctaH / 2, ctaW, ctaH, ctaRadius);
+    ctx.fillStyle = ctaFill;
+    roundRect(ctx, -layout.ctaW / 2, -layout.ctaH / 2, layout.ctaW, layout.ctaH, layout.ctaRadius);
     ctx.fill();
 
-    // Subtle glossy specular rim on top half of CTA pill
     ctx.shadowBlur = 0;
     ctx.shadowOffsetY = 0;
-    const specG = ctx.createLinearGradient(0, -ctaH / 2, 0, 0);
-    specG.addColorStop(0, 'rgba(255,255,255,0.22)');
-    specG.addColorStop(1, 'rgba(255,255,255,0)');
-    ctx.fillStyle = specG;
-    roundRect(ctx, -ctaW / 2 + 4 * scaleRef, -ctaH / 2 + 2 * scaleRef, ctaW - 8 * scaleRef, ctaH * 0.45, ctaRadius);
-    ctx.fill();
-
-    ctx.fillStyle =
-      tpl.layoutKind === 'aff-minimal-clean' || tpl.layoutKind === 'aff-flash-sale'
-        ? '#FFFFFF'
-        : '#070B14';
-    const ctaFitPx = fitFontSizeToWidth(ctx, config.ctaText.trim(), 700, lang.titleFont, 29 * scaleRef, 16 * scaleRef, ctaW - 36 * scaleRef);
+    ctx.fillStyle = getContrastInk(ctaFill);
+    const ctaFitPx = fitFontSizeToWidth(
+      ctx,
+      config.ctaText.trim(),
+      700,
+      lang.bodyFont,
+      27 * scaleRef,
+      15 * scaleRef,
+      layout.ctaW - 36 * scaleRef,
+    );
     ctx.font = `700 ${ctaFitPx}px ${lang.bodyFont}`;
     ctx.textBaseline = 'middle';
-    drawTrackedText(ctx, config.ctaText.trim(), 0, 0, 1.2 * scaleRef, ctaW - 28 * scaleRef);
+    const hasDevCta = /[\u0900-\u097F]/.test(config.ctaText);
+    if (hasDevCta) {
+      ctx.textAlign = 'center';
+      ctx.fillText(config.ctaText.trim(), 0, 0, layout.ctaW - 28 * scaleRef);
+    } else {
+      drawTrackedText(ctx, config.ctaText.trim(), 0, 0, 1.0 * scaleRef, layout.ctaW - 28 * scaleRef);
+    }
     ctx.restore();
 
     const keywords = (config.ctaKeywords ?? []).filter((k) => k.trim()).slice(0, 4);
     if (keywords.length > 0) {
-      const pillY = ctaY + 60 * scaleRef;
-      const pillGap = 12 * scaleRef;
-      const pillH = 36 * scaleRef;
-      const pillW = 104 * scaleRef;
+      const pillY = ctaY + layout.ctaH * 0.5 + 28 * scaleRef;
+      const pillGap = 10 * scaleRef;
+      const pillH = 30 * scaleRef;
+      const pillW = Math.min(112 * scaleRef, (layout.ctaW - pillGap * (keywords.length - 1)) / keywords.length);
       const totalW = keywords.length * pillW + (keywords.length - 1) * pillGap;
       keywords.forEach((kw, idx) => {
         const px = width / 2 - totalW / 2 + idx * (pillW + pillGap);
-        ctx.fillStyle = isLightTheme ? 'rgba(24,24,27,0.08)' : 'rgba(7,11,20,0.82)';
-        roundRect(ctx, px, pillY - pillH / 2, pillW, pillH, 8 * scaleRef);
+        ctx.fillStyle = isLightTheme ? 'rgba(17,24,39,0.06)' : 'rgba(255,255,255,0.08)';
+        roundRect(ctx, px, pillY - pillH / 2, pillW, pillH, 6 * scaleRef);
         ctx.fill();
-        ctx.strokeStyle = isLightTheme ? 'rgba(24,24,27,0.35)' : hexToRgba(tpl.accentColor, 0.65);
-        ctx.lineWidth = Math.max(1.2, 1.6 * scaleRef);
-        ctx.stroke();
-        ctx.fillStyle = isLightTheme ? '#18181B' : tpl.accentColor;
-        ctx.font = `700 ${Math.round(18 * scaleRef)}px "JetBrains Mono", monospace`;
+        ctx.fillStyle = isLightTheme ? tpl.textColor : tpl.accentColor;
+        ctx.font = `700 ${Math.round(16 * scaleRef)}px "JetBrains Mono", monospace`;
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
         ctx.fillText(kw.trim().toUpperCase(), px + pillW / 2, pillY, pillW - 10 * scaleRef);
@@ -1444,8 +2001,21 @@ export function renderAffiliateBusinessScene(
     }
   }
 
-  // Final cinematic bokeh, vignette & subtle film grain pass
-  renderCinematicFinishPass(ctx, width, height, lang, timeSec, scaleRef, intensity);
+  // ── Affiliate Disclosure (ALWAYS rendered inside safe margin when enabled) ─
+  if (config.includeDisclosure && config.disclosureText?.trim()) {
+    ctx.save();
+    ctx.font = `500 ${Math.round(16 * scaleRef)}px ${lang.bodyFont}`;
+    ctx.fillStyle = isLightTheme ? 'rgba(17,24,39,0.58)' : 'rgba(241,245,249,0.68)';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(config.disclosureText.trim(), width / 2, layout.disclosureY, width * 0.88);
+    ctx.restore();
+  }
+
+  // Final finish pass strictly honoring effectLevel (Minimal = zero bokeh/grain)
+  if (!isLightTheme || effectLevel !== 'minimal') {
+    renderCinematicFinishPass(ctx, width, height, lang, timeSec, scaleRef, intensity, effectLevel);
+  }
 }
 
 /**

@@ -31,13 +31,16 @@ import {
   type AffiliateProductPhoto,
   type AffiliateSceneItem,
   type BackgroundFit,
+  type EffectLevel,
   type ExportedVideoResult,
   type LibrarySong,
+  type LogoPlacement,
   type ProductSlideMotion,
   type SlideTransitionId,
   type StudioProject,
   type TextSlideAnimationId,
 } from '../types/studio';
+import { EFFECT_LEVEL_PROFILES } from '../utils/cinematicEngine';
 import {
   AFFILIATE_CTA_PRESETS,
   AFFILIATE_ICON_CATEGORIES,
@@ -515,13 +518,86 @@ export function AffiliateReelCreatorPage({
                 />
               </div>
 
-              {/* Background Color Fallback & Simple Lighting Intensity */}
-              <div className="p-4 rounded-xl bg-[#0D1322] border border-white/[0.08] space-y-2.5 text-xs">
+              {/* Background Color Fallback, Effect Level & Brand Logo Placement */}
+              <div className="p-4 rounded-xl bg-[#0D1322] border border-white/[0.08] space-y-3 text-xs">
+                <div className="space-y-1.5 pb-2.5 border-b border-white/[0.06]">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-semibold text-white">Effect Level</span>
+                    <span className="text-[10px] text-amber-300 capitalize">
+                      Recommended: {activeTemplate?.recommendedEffectLevel ?? 'professional'}
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-3 gap-1.5">
+                    {(['minimal', 'professional', 'cinematic'] as EffectLevel[]).map((lvl) => {
+                      const activeLvl: EffectLevel =
+                        config.effectLevel ??
+                        effects.effectLevel ??
+                        activeTemplate?.recommendedEffectLevel ??
+                        'professional';
+                      const isRec = (activeTemplate?.recommendedEffectLevel ?? 'professional') === lvl;
+                      const isSelected = activeLvl === lvl;
+                      return (
+                        <button
+                          key={lvl}
+                          type="button"
+                          onClick={() =>
+                            updateConfig((prev) => ({
+                              ...prev,
+                              effectLevel: lvl,
+                              effects: { ...effects, effectLevel: lvl },
+                            }))
+                          }
+                          title={EFFECT_LEVEL_PROFILES[lvl].description}
+                          className={`px-2 py-1.5 rounded-lg text-[11px] font-medium border transition-colors ${
+                            isSelected
+                              ? 'bg-amber-400 text-slate-950 border-amber-400 font-semibold'
+                              : 'bg-[#080C17] text-slate-300 border-white/[0.08] hover:border-amber-400/50'
+                          }`}
+                        >
+                          {EFFECT_LEVEL_PROFILES[lvl].label}
+                          {isRec && !isSelected ? ' *' : ''}
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <p className="text-[10px] text-slate-400">
+                    {
+                      EFFECT_LEVEL_PROFILES[
+                        config.effectLevel ??
+                          effects.effectLevel ??
+                          activeTemplate?.recommendedEffectLevel ??
+                          'professional'
+                      ].description
+                    }
+                  </p>
+                </div>
+
+                {project.logo?.dataUrl && (
+                  <div className="flex items-center justify-between gap-2 pb-2.5 border-b border-white/[0.06]">
+                    <span className="font-semibold text-white">Brand Logo Slot</span>
+                    <select
+                      value={project.logo.placement}
+                      onChange={(e) =>
+                        onUpdateProject((p) => ({
+                          ...p,
+                          logo: { ...p.logo, placement: e.target.value as LogoPlacement },
+                        }))
+                      }
+                      className="px-2 py-1 rounded bg-[#080C17] border border-white/[0.1] text-[11px] text-white"
+                    >
+                      <option value="top-left">Top Left</option>
+                      <option value="top-right">Top Right</option>
+                      <option value="bottom-left">Bottom Left</option>
+                      <option value="bottom-right">Bottom Right</option>
+                    </select>
+                  </div>
+                )}
+
                 <label className="block space-y-1 pb-2 border-b border-white/[0.06]">
                   <div className="flex items-center justify-between">
                     <span className="font-semibold text-white">Cinematic Lighting</span>
                     <span className="text-[11px] text-amber-300 font-mono">
-                      {Math.round((effects.intensity ?? 0.85) * 100)}%
+                      {Math.round((effects.intensity ?? 0.72) * 100)}%
                     </span>
                   </div>
                   <input
@@ -529,7 +605,7 @@ export function AffiliateReelCreatorPage({
                     min={0.2}
                     max={1.5}
                     step={0.05}
-                    value={effects.intensity ?? 0.85}
+                    value={effects.intensity ?? 0.72}
                     onChange={(e) =>
                       updateConfig((prev) => ({
                         ...prev,
@@ -1206,6 +1282,9 @@ export function AffiliateReelCreatorPage({
                         />
                       </label>
                     </div>
+                    <p className="text-[10px] text-slate-400">
+                      Particles, volumetric rays, glow bloom, neon edges, and liquid backdrops are automatically capped unless Effect Level is set to Cinematic.
+                    </p>
                     <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
                       {EFFECT_TOGGLES.map(({ key, label }) => {
                         const enabled = Boolean(effects[key]);
@@ -1481,17 +1560,33 @@ export function AffiliateReelCreatorPage({
                   </label>
                 </div>
 
-                <label className="inline-flex items-center gap-2 text-slate-300 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={config.includeDisclosure}
-                    onChange={(e) =>
-                      updateConfig((prev) => ({ ...prev, includeDisclosure: e.target.checked }))
-                    }
-                    className="accent-amber-400"
-                  />
-                  Include affiliate disclosure in copied caption ({config.disclosureText})
-                </label>
+                <div className="space-y-2">
+                  <label className="inline-flex items-center gap-2 text-slate-300 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={config.includeDisclosure}
+                      onChange={(e) =>
+                        updateConfig((prev) => ({ ...prev, includeDisclosure: e.target.checked }))
+                      }
+                      className="accent-amber-400"
+                    />
+                    Show affiliate disclosure on the Reel &amp; in copied caption
+                  </label>
+                  {config.includeDisclosure && (
+                    <input
+                      type="text"
+                      value={config.disclosureText}
+                      onChange={(e) =>
+                        updateConfig((prev) => ({
+                          ...prev,
+                          disclosureText: sanitizeText(e.target.value, 90),
+                        }))
+                      }
+                      placeholder="Affiliate link · I may earn a small commission."
+                      className="w-full px-3 py-2 rounded-lg bg-[#080C17] border border-white/[0.1] text-white text-xs"
+                    />
+                  )}
+                </div>
               </div>
             </div>
           </div>
