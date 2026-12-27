@@ -1901,14 +1901,14 @@ export function renderAffiliateBusinessScene(
   const topY = height * 0.056;
   ctx.save();
   const headerTag = (config.brandName?.trim() || tpl.shortTag).toUpperCase();
-  ctx.fillStyle = isLightTheme ? hexToRgba(tpl.textColor, 0.72) : hexToRgba(tpl.accentColor, 0.92);
+  ctx.fillStyle = isLightTheme ? hexToRgba(tpl.textColor, 0.72) : hexToRgba(effectiveAccentColor, 0.92);
   ctx.font = `700 ${Math.round(18 * scaleRef)}px ${lang.kickerFont}`;
   ctx.textBaseline = 'middle';
   const hasDevanagariHeader = /[\u0900-\u097F]/.test(headerTag);
   if (layout.headerAlign === 'left') {
     ctx.textAlign = 'left';
     ctx.fillText(headerTag, layout.infoX, topY, width * 0.56);
-    ctx.fillStyle = hexToRgba(tpl.badgeColor, 0.7);
+    ctx.fillStyle = hexToRgba(effectivePrimaryColor, 0.7);
     ctx.fillRect(layout.infoX, topY + 18 * scaleRef, 56 * scaleRef, Math.max(2, 2.5 * scaleRef));
   } else {
     if (hasDevanagariHeader) {
@@ -1918,7 +1918,7 @@ export function renderAffiliateBusinessScene(
       drawTrackedText(ctx, headerTag, width / 2, topY, lang.kickerTracking * 0.65 * scaleRef, width * 0.6);
     }
     const ruleW = 72 * scaleRef;
-    ctx.fillStyle = hexToRgba(tpl.accentColor, isLightTheme ? 0.35 : 0.6);
+    ctx.fillStyle = hexToRgba(effectiveAccentColor, isLightTheme ? 0.35 : 0.6);
     ctx.fillRect(width / 2 - ruleW / 2, topY + 18 * scaleRef, ruleW, Math.max(1.2, 2 * scaleRef));
   }
   ctx.restore();

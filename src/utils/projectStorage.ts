@@ -360,7 +360,7 @@ export function normalizeProject(raw: Partial<StudioProject> & { id: string; nam
             Math.min(raw.audioMeta.duration || raw.audioMeta.trimEnd, raw.audioMeta.trimStart + normalizedShortDur),
           ),
         }
-      : raw.audioMeta;
+      : (raw.audioMeta ?? null);
 
   return {
     ...base,
