@@ -155,6 +155,8 @@ export function AiMusicAssistantPanel({
       youtubeTagsInput: sanitizeText(draft.youtubeTagsInput, 480),
       hashtagsInput: sanitizeText(draft.hashtagsInput, 300),
       thumbnailText: sanitizeText(draft.thumbnailText, 60),
+      ctaText: draft.ctaText ? sanitizeText(draft.ctaText, 240) : draft.ctaText,
+      alternativeTitles: draft.alternativeTitles?.map((t) => sanitizeText(t, 100)).filter(Boolean),
       instagramCaption: sanitizeMultilineText(draft.instagramCaption, 2200),
       approved: true,
       approvedAt: new Date().toISOString(),
@@ -371,8 +373,17 @@ export function AiMusicAssistantPanel({
                 Detected: <strong className="text-white">{draft.detectedGenre}</strong> ·{' '}
                 <strong className="text-amber-300">{AI_LANGUAGE_LABELS[draft.detectedLanguage]}</strong>
               </span>
-              <span className="text-slate-500">
+              <span className="text-slate-400">
                 Source: {draft.source === 'openai-backend' ? draft.model || 'OpenAI API' : 'Local Rule Analyzer ($0)'}
+              </span>
+              <span
+                className={`px-2 py-0.5 rounded border text-[10px] font-medium ${
+                  draft.lyricsConfidence === 'provided'
+                    ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-300'
+                    : 'bg-white/[0.04] border-white/[0.1] text-slate-300'
+                }`}
+              >
+                Lyrics: {draft.lyricsConfidence === 'provided' ? 'Provided' : 'Unavailable (no lyrics invented)'}
               </span>
             </div>
             {draft.approved && (
@@ -411,6 +422,36 @@ export function AiMusicAssistantPanel({
                 className="w-full px-3 py-2 rounded-lg bg-[#080C17] border border-white/[0.1] text-white"
               />
             </label>
+
+            {draft.alternativeTitles && draft.alternativeTitles.length > 0 && (
+              <div className="space-y-1.5">
+                <span className="text-slate-400 block">Alternative Title Options (editable — click Use to swap)</span>
+                <div className="space-y-1.5">
+                  {draft.alternativeTitles.map((alt, idx) => (
+                    <div key={idx} className="flex items-center gap-2">
+                      <input
+                        type="text"
+                        maxLength={100}
+                        value={alt}
+                        onChange={(e) => {
+                          const next = [...(draft.alternativeTitles ?? [])];
+                          next[idx] = e.target.value;
+                          updateDraftField('alternativeTitles', next);
+                        }}
+                        className="flex-1 min-w-0 px-2.5 py-1.5 rounded-lg bg-[#080C17] border border-white/[0.08] text-slate-200 text-[11px]"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => updateDraftField('youtubeTitle', alt)}
+                        className="px-2.5 py-1.5 rounded-lg text-[10px] font-medium bg-white/[0.06] hover:bg-amber-400/20 text-amber-200 border border-white/[0.1] shrink-0 cursor-pointer"
+                      >
+                        Use Title
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
 
             <label className="block space-y-1">
               <div className="flex items-center justify-between text-slate-400">
@@ -478,6 +519,21 @@ export function AiMusicAssistantPanel({
                 </select>
               </label>
             </div>
+
+            <label className="block space-y-1">
+              <div className="flex items-center justify-between text-slate-400">
+                <span>Call-to-Action (CTA)</span>
+                <span className="font-mono text-[10px]">{(draft.ctaText ?? '').length}/240</span>
+              </div>
+              <input
+                type="text"
+                maxLength={240}
+                value={draft.ctaText ?? ''}
+                onChange={(e) => updateDraftField('ctaText', e.target.value)}
+                placeholder="Genre-specific listener call-to-action"
+                className="w-full px-3 py-2 rounded-lg bg-[#080C17] border border-white/[0.1] text-white"
+              />
+            </label>
 
             <label className="block space-y-1">
               <div className="flex items-center justify-between text-slate-400">

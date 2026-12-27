@@ -34,7 +34,7 @@ export function DashboardPage({
       id: 'song-create',
       stepLabel: '1. Song Create',
       description:
-        'Single Song MP4 or Multi-Song Music Bundle with 16 built-in background tracks, independent volumes, fades, and effects.',
+        'Single Song MP4 or Multi-Song Music Bundle with built-in MP3 library tracks, independent volumes, fades, and effects.',
       cta: 'Open Song Create',
       icon: Music2,
       featured: true,

@@ -188,6 +188,129 @@ function buildGenreHashtags(genre: AiMusicGenre, lang: AiMusicLanguage, isShorts
   return Array.from(new Set(list)).slice(0, 6);
 }
 
+function buildGenreDescriptionLead(
+  genre: AiMusicGenre,
+  title: string,
+  hasRealArtist: boolean,
+  artist: string,
+  lang: AiMusicLanguage,
+): string {
+  const byline = hasRealArtist ? ` by ${artist}` : '';
+  switch (genre) {
+    case 'Bhajan':
+      return lang === 'hi' || lang === 'raj'
+        ? `भक्ति और शांति से भरपूर भजन "${title}"${byline}। सुबह की प्रार्थना और सत्संग के लिए सुनें।`
+        : `Soulful devotional bhajan "${title}"${byline} — curated for peaceful prayer, morning listening, and spiritual moments.`;
+    case 'Devotional':
+      return `Sacred devotional presentation of "${title}"${byline}, designed for calm reflection and daily bhakti listening.`;
+    case 'Desh Bhakti':
+      return `Patriotic tribute featuring "${title}"${byline}, celebrating pride, unity, and national spirit.`;
+    case 'Rajasthani Songs':
+      return `Vibrant Rajasthani musical presentation of "${title}"${byline} — bringing desert heritage and folk energy to your screen.`;
+    case 'Shayari':
+      return `Expressive poetry & shayari reel featuring "${title}"${byline}. Listen to every line and feel the mood.`;
+    case 'Folk':
+      return `Traditional folk music presentation of "${title}"${byline}, preserving regional rhythm and cultural warmth.`;
+    case 'Romantic':
+      return `Heartfelt romantic track "${title}"${byline}, set to a smooth visual backdrop made for dedicated listening.`;
+    case 'Sad / Emotional':
+      return `Deep emotional music video for "${title}"${byline}, crafted for late-night reflection and quiet moments.`;
+    case 'Pop / Independent':
+      return `Independent music release "${title}"${byline} with a beat-synced visual presentation.`;
+    case 'Hindi Songs':
+      return `Hindi music video presentation for "${title}"${byline}, paired with clean visuals ready for YouTube & Reels.`;
+    default:
+      return `Audio-reactive music video presentation for "${title}"${byline}.`;
+  }
+}
+
+function buildGenreCta(genre: AiMusicGenre, lang: AiMusicLanguage): string {
+  const isIndic = lang === 'hi' || lang === 'raj';
+  switch (genre) {
+    case 'Bhajan':
+    case 'Devotional':
+      return isIndic
+        ? 'भजन पसंद आया हो तो Like करें, कमेंट में जय श्री राम/श्याम लिखें और अपनों संग शेयर करें।'
+        : 'Like, share this devotional track with family, and subscribe for more bhajans.';
+    case 'Desh Bhakti':
+      return isIndic
+        ? 'इस देशभक्ति गीत को शेयर करें और कमेंट में जय हिंद लिखें।'
+        : 'Share this patriotic track and subscribe for more Desh Bhakti releases.';
+    case 'Rajasthani Songs':
+      return 'Like & share with Rajasthani music lovers — subscribe for more regional releases.';
+    case 'Shayari':
+      return 'Save this shayari reel, share with someone who relates, and subscribe for more poetry.';
+    case 'Folk':
+      return 'Support traditional folk music — like, comment your favourite line, and share.';
+    case 'Romantic':
+      return 'Share this song with someone special and subscribe for more melodic videos.';
+    case 'Sad / Emotional':
+      return 'Drop a comment if this melody resonates with you and subscribe for more emotional tracks.';
+    default:
+      return 'Like, comment your favourite part, and subscribe for more music videos.';
+  }
+}
+
+function buildAlternativeTitles(
+  resolvedTitle: string,
+  genre: AiMusicGenre,
+  hasRealArtist: boolean,
+  artist: string,
+  isShorts: boolean,
+  primaryTitle: string,
+): string[] {
+  const shortsTag = isShorts ? ' #Shorts' : '';
+  const artistPart =
+    hasRealArtist && !resolvedTitle.toLowerCase().includes(artist.toLowerCase())
+      ? ` — ${artist}`
+      : '';
+  const candidates: string[] = [];
+
+  if (genre === 'Bhajan' || genre === 'Devotional') {
+    candidates.push(
+      `${resolvedTitle}${artistPart} | Peaceful ${genre}${shortsTag}`,
+      `Morning ${genre}: ${resolvedTitle}${artistPart}${shortsTag}`,
+      `${resolvedTitle} (Visual Audio)${artistPart}${shortsTag}`,
+    );
+  } else if (genre === 'Desh Bhakti') {
+    candidates.push(
+      `${resolvedTitle}${artistPart} | Patriotic Tribute${shortsTag}`,
+      `Desh Bhakti Special: ${resolvedTitle}${artistPart}${shortsTag}`,
+      `${resolvedTitle} (Music Video)${artistPart}${shortsTag}`,
+    );
+  } else if (genre === 'Rajasthani Songs') {
+    candidates.push(
+      `${resolvedTitle}${artistPart} | Rajasthani Folk${shortsTag}`,
+      `New Rajasthani Track: ${resolvedTitle}${artistPart}${shortsTag}`,
+      `${resolvedTitle} (Visual Audio)${artistPart}${shortsTag}`,
+    );
+  } else if (genre === 'Shayari') {
+    candidates.push(
+      `${resolvedTitle}${artistPart} | Heartfelt Shayari${shortsTag}`,
+      `Hindi Poetry Reel: ${resolvedTitle}${artistPart}${shortsTag}`,
+      `${resolvedTitle} (Shayari Status)${artistPart}${shortsTag}`,
+    );
+  } else {
+    candidates.push(
+      `${resolvedTitle}${artistPart} | ${genre}${shortsTag}`,
+      `${resolvedTitle} (Official Visualizer)${artistPart}${shortsTag}`,
+      `Listen Now: ${resolvedTitle}${artistPart}${shortsTag}`,
+    );
+  }
+
+  const seen = new Set<string>([primaryTitle.trim().toLowerCase()]);
+  const unique: string[] = [];
+  for (const c of candidates) {
+    const cleaned = sanitizeText(c, 100);
+    const key = cleaned.toLowerCase();
+    if (!cleaned || seen.has(key)) continue;
+    seen.add(key);
+    unique.push(cleaned);
+    if (unique.length >= 3) break;
+  }
+  return unique;
+}
+
 /**
  * Safe, zero-cost local analyzer that never invents singer credits, lyrics, facts, or copyright permissions.
  */
@@ -273,7 +396,26 @@ export function buildLocalMusicMetadataDraft(input: SongAnalysisInput): AiMetada
   const suffix = isShorts ? ` | ${genreLabelSuffix} #Shorts` : ` | ${genreLabelSuffix}`;
   const youtubeTitle = sanitizeText(`${resolvedTitle}${artistSuffix}${suffix}`, 100);
 
+  const ctaText = buildGenreCta(detectedGenre, detectedLanguage);
+  const descLead = buildGenreDescriptionLead(
+    detectedGenre,
+    resolvedTitle,
+    hasRealArtist,
+    rawArtist,
+    detectedLanguage,
+  );
+  const alternativeTitles = buildAlternativeTitles(
+    resolvedTitle,
+    detectedGenre,
+    hasRealArtist,
+    rawArtist,
+    isShorts,
+    youtubeTitle,
+  );
+
   const descLines: string[] = [
+    descLead,
+    '',
     `${resolvedTitle}${hasRealArtist ? ` — ${rawArtist}` : ''}`,
     `Genre: ${detectedGenre} | Language: ${AI_LANGUAGE_LABELS[detectedLanguage]}`,
   ];
@@ -293,6 +435,8 @@ export function buildLocalMusicMetadataDraft(input: SongAnalysisInput): AiMetada
     }
   }
   descLines.push(
+    '',
+    ctaText,
     '',
     hasRealArtist
       ? `Credits: ${rawArtist} (verify full composer/lyricist credits before publishing).`
@@ -330,20 +474,27 @@ export function buildLocalMusicMetadataDraft(input: SongAnalysisInput): AiMetada
           ? 'राजस्थानी संगीत की खास प्रस्तुति।'
           : detectedGenre === 'Shayari'
             ? 'दिल छू जाने वाली शायरी।'
-            : 'Watch & share this music reel.',
+            : detectedGenre === 'Romantic'
+              ? 'Save & share this melody with someone special.'
+              : detectedGenre === 'Sad / Emotional'
+                ? 'Quiet melody for late-night listening.'
+                : 'Watch & share this music reel.',
     hashtags.join(' '),
   ];
 
   return {
     youtubeTitle,
+    alternativeTitles,
     youtubeDescription: sanitizeMultilineText(descLines.join('\n'), 5000),
     youtubeTagsInput: tags.join(', '),
     hashtagsInput: sanitizeHashtags(hashtags.join(' '), 12).join(' '),
     thumbnailText,
+    ctaText: sanitizeText(ctaText, 240),
     instagramCaption: sanitizeMultilineText(igLines.join('\n\n'), 2200),
     suggestedCategoryId: categoryId,
     detectedLanguage,
     detectedGenre,
+    lyricsConfidence: hasLyrics ? 'provided' : 'unavailable',
     uncertainties,
     source: 'local-analyzer',
     model: 'local-rule-engine',
@@ -471,17 +622,24 @@ export async function requestAiMusicMetadata(
   recordAiUsage(cost, limit);
 
   const fallback = buildLocalMusicMetadataDraft(input);
+  const altTitles =
+    Array.isArray(data.alternativeTitles) && data.alternativeTitles.length > 0
+      ? data.alternativeTitles.map((t) => sanitizeText(String(t), 100)).filter(Boolean).slice(0, 4)
+      : fallback.alternativeTitles;
   return {
     draft: {
       youtubeTitle: sanitizeText(data.youtubeTitle || fallback.youtubeTitle, 100),
+      alternativeTitles: altTitles,
       youtubeDescription: sanitizeMultilineText(data.youtubeDescription || fallback.youtubeDescription, 5000),
       youtubeTagsInput: sanitizeText(data.youtubeTagsInput || fallback.youtubeTagsInput, 480),
       hashtagsInput: sanitizeHashtags(data.hashtagsInput || fallback.hashtagsInput, 15).join(' '),
       thumbnailText: sanitizeText(data.thumbnailText || fallback.thumbnailText, 60),
+      ctaText: sanitizeText(data.ctaText || fallback.ctaText || '', 240) || fallback.ctaText,
       instagramCaption: sanitizeMultilineText(data.instagramCaption || fallback.instagramCaption, 2200),
       suggestedCategoryId: /^\d+$/.test(String(data.suggestedCategoryId || '')) ? String(data.suggestedCategoryId) : fallback.suggestedCategoryId,
       detectedLanguage: data.detectedLanguage || fallback.detectedLanguage,
       detectedGenre: (data.detectedGenre as AiMusicGenre) || fallback.detectedGenre,
+      lyricsConfidence: data.lyricsConfidence || fallback.lyricsConfidence,
       uncertainties: Array.isArray(data.uncertainties) && data.uncertainties.length > 0 ? data.uncertainties : fallback.uncertainties,
       source: 'openai-backend',
       model: data.model || 'gpt-4o-mini',
@@ -494,14 +652,21 @@ export async function requestAiMusicMetadata(
 }
 
 export function formatAiMetadataForCopy(draft: AiMetadataDraft): string {
-  return [
-    `Title:\n${draft.youtubeTitle}`,
+  const sections = [`Title:\n${draft.youtubeTitle}`];
+  if (draft.alternativeTitles && draft.alternativeTitles.length > 0) {
+    sections.push(`Alternative Titles:\n${draft.alternativeTitles.map((t, i) => `${i + 1}. ${t}`).join('\n')}`);
+  }
+  sections.push(
     `Description:\n${draft.youtubeDescription}`,
     `Tags:\n${draft.youtubeTagsInput}`,
     `Hashtags:\n${draft.hashtagsInput}`,
     `Thumbnail Text:\n${draft.thumbnailText}`,
-    `Instagram Caption:\n${draft.instagramCaption}`,
-  ].join('\n\n');
+  );
+  if (draft.ctaText) {
+    sections.push(`CTA:\n${draft.ctaText}`);
+  }
+  sections.push(`Instagram Caption:\n${draft.instagramCaption}`);
+  return sections.join('\n\n');
 }
 
 export function findDuplicateYouTubeUpload(

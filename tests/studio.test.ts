@@ -11,8 +11,10 @@ import {
   sortBuiltInTracks,
 } from '../src/utils/builtInMusicLibrary.ts';
 import {
+  AFFILIATE_CATEGORY_IDENTITIES,
   buildGroundedAffiliateDraft,
   computeVerifiedDiscount,
+  getAffiliateCategoryIdentity,
   isValidHttpsAffiliateUrl,
   toApprovedYouTubeAiMetadata,
 } from '../src/utils/aiAffiliateAssistant.ts';
@@ -45,10 +47,14 @@ import {
 } from '../src/utils/audioAnalysis.ts';
 import {
   CARTOON_DANCE_STYLES,
+  CARTOON_EXPRESSIONS,
   CARTOON_PLACEMENT_PRESETS,
+  CARTOON_PROMO_MOTIONS,
+  CARTOON_PROMO_OVERLAYS,
   computeCartoonDancePose,
   createDefaultCartoonDanceConfig,
   isCartoonDanceActiveAtTime,
+  renderCartoonDanceOverlay,
 } from '../src/utils/cartoonDanceRenderer.ts';
 import {
   VIDEO_EFFECT_INTENSITY_SCALE,
@@ -4004,3 +4010,203 @@ test('shortFormDuration: Affiliate Video supports 150s, match-audio & custom (10
   legacyAff.shortFormDurationSec = 150 as unknown as 90;
   assert.equal(resolveShortFormDuration(legacyAff, 250).effectiveDurationSec, 100);
 });
+
+test('musicLibraryUi: no hardcoded "16 built-in" track counts remain in studio UI components', () => {
+  const checkedFiles = [
+    'src/components/DashboardPage.tsx',
+    'src/components/StudioWorkflow.tsx',
+    'src/components/AffiliateReelCreatorPage.tsx',
+    'src/components/BuiltInMusicLibraryPanel.tsx',
+  ];
+  for (const rel of checkedFiles) {
+    const src = fs.readFileSync(path.resolve(process.cwd(), rel), 'utf-8');
+    assert.equal(
+      /16\s+built-in/i.test(src),
+      false,
+      `Found hardcoded "16 built-in" string in ${rel}`,
+    );
+  }
+});
+
+test('aiMusicAssistant upgrade: unique genre descriptions, alternativeTitles, ctaText & honest lyricsConfidence', () => {
+  const bhajanProject = createNewProject('Morning Bhajan');
+  bhajanProject.textOverlay.title = 'Khatu Shyam Aarti';
+  const deshProject = createNewProject('Patriotic Anthem');
+  deshProject.textOverlay.title = 'Tiranga Lehraye';
+  const shayariProject = createNewProject('Evening Poetry');
+  shayariProject.mode = 'shayari-reel';
+  shayariProject.textOverlay.title = 'Dil Ki Baat';
+
+  const bhajan = buildLocalMusicMetadataDraft({
+    project: bhajanProject,
+    genreHint: 'Bhajan',
+    languageHint: 'hi',
+  });
+  const desh = buildLocalMusicMetadataDraft({
+    project: deshProject,
+    genreHint: 'Desh Bhakti',
+    languageHint: 'hi',
+  });
+  const shayariWithLyrics = buildLocalMusicMetadataDraft({
+    project: shayariProject,
+    genreHint: 'Shayari',
+    lyricsOverride: 'Khamoshi mein bhi ek awaaz hoti hai',
+  });
+
+  // Honest lyricsConfidence
+  assert.equal(bhajan.lyricsConfidence, 'unavailable');
+  assert.equal(desh.lyricsConfidence, 'unavailable');
+  assert.equal(shayariWithLyrics.lyricsConfidence, 'provided');
+
+  // Alternative titles are unique and exclude the primary title
+  assert.ok(Array.isArray(bhajan.alternativeTitles) && bhajan.alternativeTitles.length >= 2);
+  assert.ok(!bhajan.alternativeTitles!.includes(bhajan.youtubeTitle));
+  assert.ok(Array.isArray(desh.alternativeTitles) && desh.alternativeTitles.length >= 2);
+
+  // Distinct genre CTAs and descriptions
+  assert.ok(bhajan.ctaText && desh.ctaText && shayariWithLyrics.ctaText);
+  assert.notEqual(bhajan.ctaText, desh.ctaText);
+  assert.notEqual(bhajan.ctaText, shayariWithLyrics.ctaText);
+  assert.notEqual(bhajan.youtubeDescription, desh.youtubeDescription);
+  assert.notEqual(bhajan.youtubeDescription, shayariWithLyrics.youtubeDescription);
+
+  // Copy formatter includes Alternative Titles and CTA
+  const copied = formatAiMetadataForCopy(bhajan);
+  assert.ok(copied.includes('Alternative Titles:'));
+  assert.ok(copied.includes('CTA:'));
+});
+
+test('aiAffiliateAssistant upgrade: distinct category creative identities & grounded non-identical copy', () => {
+  const keys = Object.keys(AFFILIATE_CATEGORY_IDENTITIES);
+  assert.ok(keys.length >= 8);
+
+  const leads = new Set<string>();
+  const ctas = new Set<string>();
+  for (const k of keys) {
+    const id = AFFILIATE_CATEGORY_IDENTITIES[k];
+    leads.add(id.descriptionLead);
+    ctas.add(id.defaultCta);
+  }
+  assert.equal(leads.size, keys.length);
+  assert.equal(ctas.size, keys.length);
+
+  assert.equal(getAffiliateCategoryIdentity('Gadgets').id, 'mobile-accessories');
+  assert.equal(getAffiliateCategoryIdentity('Travel').id, 'lifestyle');
+  assert.equal(getAffiliateCategoryIdentity('Automotive').id, 'electronics');
+
+  const electronics = buildGroundedAffiliateDraft({
+    productName: 'Sample Item X',
+    price: '₹999',
+    mrp: '',
+    category: 'Electronics',
+    features: '',
+    affiliateLink: '',
+    brandName: '',
+    ctaText: '',
+    includeDisclosure: true,
+    disclosureText: 'Disclosure: Contains affiliate link (#ad).',
+    photoFileNames: [],
+  });
+  const fashion = buildGroundedAffiliateDraft({
+    productName: 'Sample Item X',
+    price: '₹999',
+    mrp: '',
+    category: 'Fashion',
+    features: '',
+    affiliateLink: '',
+    brandName: '',
+    ctaText: '',
+    includeDisclosure: true,
+    disclosureText: 'Disclosure: Contains affiliate link (#ad).',
+    photoFileNames: [],
+  });
+
+  assert.notEqual(electronics.youtubeDescription, fashion.youtubeDescription);
+  assert.notEqual(electronics.promoText, fashion.promoText);
+  assert.notEqual(electronics.ctaText, fashion.ctaText);
+  assert.equal(electronics.computedDiscountText, null);
+  assert.ok(!electronics.youtubeDescription.includes('OFF'));
+});
+
+test('cartoonDanceRenderer upgrade: 7 promo motions, 4 expressions, and 6 Canvas overlays render cleanly in 9:16 and 16:9', () => {
+  assert.equal(CARTOON_PROMO_MOTIONS.length, 7);
+  assert.equal(CARTOON_PROMO_OVERLAYS.length, 7); // includes 'none' + 6 animated badges
+  assert.equal(CARTOON_EXPRESSIONS.length, 4);
+
+  const walkPoseA = computeCartoonDancePose('cartoon-dancer', 0.4, 0.5, true, 'walk-across');
+  const walkPoseB = computeCartoonDancePose('cartoon-dancer', 2.0, 0.5, true, 'walk-across');
+  assert.notEqual(walkPoseA.hipSwayX, walkPoseB.hipSwayX);
+
+  const jumpPose = computeCartoonDancePose('cartoon-dancer', 0.37, 0.8, true, 'jump-celebrate');
+  const wavePose = computeCartoonDancePose('cartoon-dancer', 0.37, 0.2, true, 'wave');
+  const pointPose = computeCartoonDancePose('cartoon-dancer', 0.37, 0.2, true, 'point-subscribe');
+  const reactPose = computeCartoonDancePose('cartoon-dancer', 0.37, 0.5, true, 'react-social');
+  const bellPose = computeCartoonDancePose('cartoon-dancer', 0.37, 0.5, true, 'ring-bell');
+  assert.ok(jumpPose.bounceY < wavePose.bounceY);
+  assert.notEqual(pointPose.rightArmAngle, reactPose.rightArmAngle);
+  assert.notEqual(bellPose.rightArmAngle, wavePose.rightArmAngle);
+
+  // Mock minimal CanvasRenderingContext2D to confirm zero runtime throws across all overlays & formats
+  const drawnTexts: string[] = [];
+  const noop = () => {};
+  const mockCtx = {
+    save: noop,
+    restore: noop,
+    translate: noop,
+    rotate: noop,
+    scale: noop,
+    beginPath: noop,
+    closePath: noop,
+    moveTo: noop,
+    lineTo: noop,
+    quadraticCurveTo: noop,
+    bezierCurveTo: noop,
+    arc: noop,
+    ellipse: noop,
+    fill: noop,
+    stroke: noop,
+    fillRect: noop,
+    fillText: (txt: string) => drawnTexts.push(txt),
+    measureText: (txt: string) => ({ width: txt.length * 8 }),
+    createRadialGradient: () => ({ addColorStop: noop }),
+    globalAlpha: 1,
+    fillStyle: '',
+    strokeStyle: '',
+    lineWidth: 1,
+    lineCap: 'round',
+    lineJoin: 'round',
+    font: '',
+    textBaseline: 'middle',
+    textAlign: 'left',
+  } as unknown as CanvasRenderingContext2D;
+
+  const analysis: AudioAnalysisFrame = {
+    frequencyData: new Uint8Array(32).fill(120),
+    timeDomainData: new Uint8Array(32).fill(128),
+    rms: 0.4,
+    bass: 0.65,
+    mid: 0.4,
+    treble: 0.3,
+  };
+
+  for (const [w, h] of [
+    [1080, 1920],
+    [1920, 1080],
+  ] as const) {
+    for (const ov of CARTOON_PROMO_OVERLAYS) {
+      const cfg = {
+        ...createDefaultCartoonDanceConfig(true, 'cartoon-dancer'),
+        motion: 'point-subscribe' as const,
+        expression: 'cool' as const,
+        promoOverlay: ov.id,
+        channelLabel: 'SAINIWALAA',
+      };
+      renderCartoonDanceOverlay(mockCtx, w, h, cfg, 1.25, w / 1080, analysis, 30);
+    }
+  }
+
+  for (const expected of ['LIKE', 'SHARE', 'COMMENT', 'SUBSCRIBE', 'NOTIFY', 'SAINIWALAA']) {
+    assert.ok(drawnTexts.includes(expected), `Expected Canvas overlay text "${expected}" to be rendered`);
+  }
+});
+

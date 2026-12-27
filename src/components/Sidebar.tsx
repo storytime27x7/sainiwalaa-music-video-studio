@@ -318,13 +318,13 @@ export function Sidebar({
                     <span className="flex items-center gap-2.5 min-w-0">
                       <ToolIcon
                         className={`h-4 w-4 shrink-0 ${
-                          isActive ? 'text-[#E87A3E]' : 'text-zinc-500'
+                          isActive ? 'text-[#E87A3E]' : 'text-zinc-400'
                         }`}
                       />
                       <span className="truncate whitespace-nowrap">{tool.label}</span>
                     </span>
                     {tool.showLibraryCount && (
-                      <span className="font-mono text-[10px] tabular-nums text-zinc-500 shrink-0">
+                      <span className="font-mono text-[10px] tabular-nums text-zinc-400 shrink-0">
                         {libraryCount}
                       </span>
                     )}
@@ -376,7 +376,11 @@ export function Sidebar({
           className={`flex items-center border-t border-[var(--border-subtle)] pt-2.5 text-[11px] tabular-nums ${
             isCompact ? 'justify-center pb-0.5' : 'justify-between px-1.5 pb-0.5'
           }`}
-          title={`Audio Memory: ${hasAudioLoaded ? 'Loaded' : 'Empty'}`}
+          title={
+            hasAudioLoaded
+              ? 'Audio Memory: Active song decoded in browser memory'
+              : `Audio Memory: Empty (no active song loaded into editor yet — ${libraryCount} bundled MP3 tracks remain ready in the library)`
+          }
         >
           {isCompact ? (
             <span
@@ -384,21 +388,21 @@ export function Sidebar({
               className={`h-2.5 w-2.5 rounded-full ${
                 hasAudioLoaded
                   ? 'bg-[#22C55E] shadow-[0_0_8px_rgba(34,197,94,0.65)]'
-                  : 'bg-zinc-600'
+                  : 'bg-zinc-500'
               }`}
             />
           ) : (
             <>
-              <span className="text-zinc-500">Audio Memory</span>
+              <span className="text-zinc-400">Audio Memory</span>
               <span
                 className={`inline-flex items-center gap-1.5 font-mono text-[11px] ${
-                  hasAudioLoaded ? 'text-[#22C55E]' : 'text-zinc-500'
+                  hasAudioLoaded ? 'text-[#22C55E]' : 'text-zinc-400'
                 }`}
               >
                 <span
                   aria-hidden="true"
                   className={`h-1.5 w-1.5 rounded-full ${
-                    hasAudioLoaded ? 'bg-[#22C55E]' : 'bg-zinc-600'
+                    hasAudioLoaded ? 'bg-[#22C55E]' : 'bg-zinc-500'
                   }`}
                 />
                 {hasAudioLoaded ? 'Loaded' : 'Empty'}

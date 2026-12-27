@@ -1063,6 +1063,26 @@ export type CartoonDanceStyleId =
 
 export type CartoonDancePlacementPreset = 'left' | 'center' | 'right';
 
+export type CartoonPromoMotionId =
+  | 'dance'
+  | 'walk-across'
+  | 'jump-celebrate'
+  | 'wave'
+  | 'point-subscribe'
+  | 'react-social'
+  | 'ring-bell';
+
+export type CartoonPromoOverlayId =
+  | 'none'
+  | 'like'
+  | 'share'
+  | 'comment'
+  | 'subscribe'
+  | 'bell'
+  | 'channel-badge';
+
+export type CartoonExpressionId = 'happy' | 'excited' | 'wink' | 'cool';
+
 export interface CartoonDanceConfig {
   enabled: boolean;
   style: CartoonDanceStyleId;
@@ -1074,6 +1094,10 @@ export interface CartoonDanceConfig {
   startTime: number; // seconds
   endTime: number | null; // null = full video duration
   beatSync: boolean;
+  motion?: CartoonPromoMotionId;
+  promoOverlay?: CartoonPromoOverlayId;
+  expression?: CartoonExpressionId;
+  channelLabel?: string;
 }
 
 export type VideoEffectPresetId =
@@ -1337,14 +1361,17 @@ export type AiMusicLanguage = 'hi' | 'en' | 'raj' | 'hi-en' | 'pa' | 'other';
 
 export interface AiMetadataDraft {
   youtubeTitle: string;
+  alternativeTitles?: string[];
   youtubeDescription: string;
   youtubeTagsInput: string;
   hashtagsInput: string;
   thumbnailText: string;
+  ctaText?: string;
   instagramCaption: string;
   suggestedCategoryId: string;
   detectedLanguage: AiMusicLanguage;
   detectedGenre: AiMusicGenre;
+  lyricsConfidence?: 'provided' | 'unavailable';
   uncertainties: string[];
   source: 'openai-backend' | 'local-analyzer';
   model?: string;

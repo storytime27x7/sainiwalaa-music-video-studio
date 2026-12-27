@@ -675,7 +675,7 @@ export function AffiliateReelCreatorPage({
                 onStop={onStop}
               />
 
-              {/* Background Music (16 built-in tracks), Cartoon Dance & Video Effects */}
+              {/* Background Music (built-in MP3 library), Cartoon Dance & Video Effects */}
               {onUploadBgMusic &&
                 onSelectLibraryBgMusic &&
                 onRemoveBgMusic &&

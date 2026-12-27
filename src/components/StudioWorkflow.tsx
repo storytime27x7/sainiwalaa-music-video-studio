@@ -119,17 +119,6 @@ interface StudioWorkflowProps {
   }) => Promise<void>;
 }
 
-const STEPS: Array<{
-  id: StudioStep;
-  title: string;
-  hindi: string;
-  icon: typeof Music2;
-}> = [
-  { id: 1, title: 'Step 1 — Add Song', hindi: 'गाना जोड़ें', icon: Music2 },
-  { id: 2, title: 'Step 2 — Video Design', hindi: 'वीडियो डिज़ाइन', icon: Palette },
-  { id: 3, title: 'Step 3 — Preview', hindi: 'प्रीव्यू देखें', icon: Eye },
-  { id: 4, title: 'Step 4 — Export MP4', hindi: 'MP4 एक्सपोर्ट', icon: Download },
-];
 
 export function StudioWorkflow({
   project,
@@ -303,7 +292,7 @@ export function StudioWorkflow({
           </div>
           <span className="text-xs text-slate-400 hidden sm:inline">
             {songCreateMode === 'single'
-              ? '16 built-in background tracks · Independent volume, loop, trim & fades'
+              ? 'Built-in MP3 library tracks · Independent volume, loop, trim & fades'
               : 'Combine multiple songs into a single long-duration segmented MP4'}
           </span>
         </div>
@@ -488,48 +477,120 @@ export function StudioWorkflow({
         </div>
       )}
 
-      {/* Guided 4-Step Stepper */}
+      {/* Unified 6-Stage Song Create Workflow Strip */}
       <nav
-        aria-label="Music video creation steps"
-        className="grid grid-cols-1 xs:grid-cols-2 lg:grid-cols-4 gap-2.5"
+        aria-label="Song Create 6-stage workflow"
+        className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2"
       >
-        {STEPS.map((s) => {
-          const Icon = s.icon;
-          const isActive = step === s.id;
-          const isCompleted =
-            (s.id === 1 && hasAudioBuffer) ||
-            (s.id < step && !(s.id === 1 && !hasAudioBuffer));
-
+        {[
+          {
+            key: 'add-song',
+            num: '1',
+            title: 'Add Song',
+            hint: hasAudioBuffer ? 'Loaded' : 'Upload MP3',
+            done: hasAudioBuffer,
+            active: step === 1,
+            icon: Music2,
+            onClick: () => setStep(1),
+          },
+          {
+            key: 'music',
+            num: '2',
+            title: 'Music',
+            hint: bgMusicBuffer && project.bgMusicConfig?.enabled ? 'BG Active' : 'Library / Mix',
+            done: Boolean(bgMusicBuffer && project.bgMusicConfig?.enabled),
+            active: step === 2 && Boolean(bgMusicBuffer),
+            icon: SlidersHorizontal,
+            onClick: () => setStep(2),
+          },
+          {
+            key: 'design',
+            num: '3',
+            title: 'Video Design',
+            hint: project.activeTemplateId ? 'Styled' : 'Templates',
+            done: Boolean(project.activeTemplateId),
+            active: step === 2,
+            icon: Palette,
+            onClick: () => {
+              setDesignSection('background');
+              setStep(2);
+            },
+          },
+          {
+            key: 'ai',
+            num: '4',
+            title: 'AI Assistant',
+            hint: project.aiMetadata?.approved
+              ? 'Approved'
+              : project.aiMetadata
+                ? 'Draft'
+                : 'Metadata',
+            done: Boolean(project.aiMetadata?.approved),
+            active: step === 1 && Boolean(project.aiMetadata),
+            icon: Sparkles,
+            onClick: () => {
+              setStep(1);
+              window.setTimeout(() => {
+                document
+                  .getElementById('ai-music-assistant')
+                  ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+              }, 40);
+            },
+          },
+          {
+            key: 'preview',
+            num: '5',
+            title: 'Preview',
+            hint: project.cartoonDanceConfig?.enabled ? 'Cartoon ON' : 'Check Sync',
+            done: step >= 3,
+            active: step === 3,
+            icon: Eye,
+            onClick: () => setStep(3),
+          },
+          {
+            key: 'export',
+            num: '6',
+            title: 'Export',
+            hint: step === 4 ? 'Ready' : 'MP4 Video',
+            done: false,
+            active: step === 4,
+            icon: Download,
+            onClick: () => setStep(4),
+          },
+        ].map((stage) => {
+          const StageIcon = stage.icon;
           return (
             <button
-              key={s.id}
+              key={stage.key}
               type="button"
-              onClick={() => setStep(s.id)}
-              aria-current={isActive ? 'step' : undefined}
-              className={`p-3 min-h-[52px] rounded-xl border text-left transition-colors flex items-center gap-3 ${
-                isActive
+              onClick={stage.onClick}
+              aria-current={stage.active ? 'step' : undefined}
+              className={`p-2.5 min-h-[54px] rounded-xl border text-left transition-colors flex items-center gap-2.5 cursor-pointer ${
+                stage.active
                   ? 'bg-amber-400/15 border-amber-400 text-white'
-                  : 'bg-[#0D1322] border-white/[0.08] text-slate-300 hover:border-white/20'
+                  : 'bg-[#0D1322] border-white/[0.08] text-slate-300 hover:border-white/25'
               }`}
             >
               <span
-                className={`h-8 w-8 rounded-lg flex items-center justify-center shrink-0 ${
-                  isActive
+                className={`h-7 w-7 rounded-lg flex items-center justify-center shrink-0 text-[11px] font-bold ${
+                  stage.active
                     ? 'bg-amber-400 text-slate-950'
-                    : isCompleted
-                      ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30'
-                      : 'bg-white/[0.06] text-slate-400'
+                    : stage.done
+                      ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/35'
+                      : 'bg-white/[0.06] text-slate-300'
                 }`}
               >
-                {isCompleted && !isActive ? (
-                  <Check className="h-4 w-4" />
+                {stage.done && !stage.active ? (
+                  <Check className="h-3.5 w-3.5" />
                 ) : (
-                  <Icon className="h-4 w-4" />
+                  <StageIcon className="h-3.5 w-3.5" />
                 )}
               </span>
               <div className="min-w-0">
-                <p className="text-xs font-semibold truncate">{s.title}</p>
-                <p className="text-[11px] text-slate-400 truncate">{s.hindi}</p>
+                <p className="text-[11px] font-semibold truncate">
+                  {stage.num}. {stage.title}
+                </p>
+                <p className="text-[10px] text-slate-400 truncate">{stage.hint}</p>
               </div>
             </button>
           );
@@ -553,18 +614,20 @@ export function StudioWorkflow({
             onUpdateVolume={onUpdateVolume}
             onContinue={() => setStep(2)}
           />
-          <AiMusicAssistantPanel
-            project={project}
-            aiBackendUrl={aiBackendUrl}
-            aiDailyLimit={aiDailyLimit}
-            compact
-            onSaveDraft={(draft: AiMetadataDraft) =>
-              onUpdateProject((p) => ({ ...p, aiMetadata: draft }))
-            }
-            onApplyToYouTube={(_draft, navigateNow) => {
-              if (navigateNow) onOpenYouTubeUpload?.();
-            }}
-          />
+          <div id="ai-music-assistant" className="scroll-mt-4">
+            <AiMusicAssistantPanel
+              project={project}
+              aiBackendUrl={aiBackendUrl}
+              aiDailyLimit={aiDailyLimit}
+              compact
+              onSaveDraft={(draft: AiMetadataDraft) =>
+                onUpdateProject((p) => ({ ...p, aiMetadata: draft }))
+              }
+              onApplyToYouTube={(_draft, navigateNow) => {
+                if (navigateNow) onOpenYouTubeUpload?.();
+              }}
+            />
+          </div>
         </div>
       )}
 

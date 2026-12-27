@@ -2,8 +2,54 @@ import type {
   CartoonDanceConfig,
   CartoonDancePlacementPreset,
   CartoonDanceStyleId,
+  CartoonExpressionId,
+  CartoonPromoMotionId,
+  CartoonPromoOverlayId,
 } from '../types/studio';
 import type { AudioAnalysisFrame } from './audioAnalysis';
+
+export interface CartoonPromoMotionDef {
+  id: CartoonPromoMotionId;
+  label: string;
+  shortDesc: string;
+}
+
+export const CARTOON_PROMO_MOTIONS: CartoonPromoMotionDef[] = [
+  { id: 'dance', label: 'Dance', shortDesc: 'Style-signature beat-synced dance groove' },
+  { id: 'walk-across', label: 'Walk Across', shortDesc: 'Smooth walking entrance sweeping across frame' },
+  { id: 'jump-celebrate', label: 'Jump Celebrate', shortDesc: 'High joyful jumps with arms raised' },
+  { id: 'wave', label: 'Wave Hello', shortDesc: 'Friendly welcoming hand wave' },
+  { id: 'point-subscribe', label: 'Point CTA', shortDesc: 'Points toward Subscribe / promo badge' },
+  { id: 'react-social', label: 'React / Clap', shortDesc: 'Energetic double-beat clap reaction' },
+  { id: 'ring-bell', label: 'Ring Bell', shortDesc: 'Shakes bell hand synced with chime waves' },
+];
+
+export interface CartoonPromoOverlayDef {
+  id: CartoonPromoOverlayId;
+  label: string;
+}
+
+export const CARTOON_PROMO_OVERLAYS: CartoonPromoOverlayDef[] = [
+  { id: 'none', label: 'None' },
+  { id: 'like', label: 'Like' },
+  { id: 'share', label: 'Share' },
+  { id: 'comment', label: 'Comment' },
+  { id: 'subscribe', label: 'Subscribe' },
+  { id: 'bell', label: 'Bell Ring' },
+  { id: 'channel-badge', label: 'Channel Badge' },
+];
+
+export interface CartoonExpressionDef {
+  id: CartoonExpressionId;
+  label: string;
+}
+
+export const CARTOON_EXPRESSIONS: CartoonExpressionDef[] = [
+  { id: 'happy', label: 'Happy' },
+  { id: 'excited', label: 'Excited' },
+  { id: 'wink', label: 'Wink' },
+  { id: 'cool', label: 'Cool' },
+];
 
 export interface CartoonDanceStyleDef {
   id: CartoonDanceStyleId;
@@ -111,6 +157,10 @@ export function createDefaultCartoonDanceConfig(
     startTime: 0,
     endTime: null,
     beatSync: true,
+    motion: 'dance',
+    promoOverlay: 'none',
+    expression: 'happy',
+    channelLabel: 'SAINIWALAA',
   };
 }
 
@@ -144,6 +194,7 @@ export function computeCartoonDancePose(
   timeSec: number,
   bassEnergy = 0,
   beatSync = true,
+  motion: CartoonPromoMotionId = 'dance',
 ): CartoonDancePose {
   const safeBass = beatSync ? Math.max(0, Math.min(1, bassEnergy)) : 0;
   const speedMap: Record<CartoonDanceStyleId, number> = {
@@ -164,6 +215,110 @@ export function computeCartoonDancePose(
 
   const blinkCycle = timeSec % 3.4;
   const blink = blinkCycle > 3.22;
+
+  if (motion === 'walk-across') {
+    const stride = timeSec * 5.2;
+    const sweep = Math.sin(timeSec * 0.65);
+    return {
+      bounceY: -(Math.abs(Math.sin(stride)) * 10 + beatBoost * 8),
+      hipSwayX: sweep * 52,
+      bodyTilt: Math.cos(timeSec * 0.65) * 0.08,
+      leftArmAngle: Math.sin(stride) * 0.72,
+      rightArmAngle: -Math.sin(stride) * 0.72,
+      leftLegAngle: -Math.sin(stride) * 0.62,
+      rightLegAngle: Math.sin(stride) * 0.62,
+      headBob: Math.sin(stride * 2) * 0.06,
+      blink,
+      scaleX: 1 + safeBass * 0.03,
+      scaleY: 1 + Math.abs(Math.sin(stride)) * 0.03,
+      beatBoost,
+    };
+  }
+  if (motion === 'jump-celebrate') {
+    const jump = Math.max(0, Math.sin(timeSec * 4.2));
+    return {
+      bounceY: -(jump * 34 + beatBoost * 24),
+      hipSwayX: Math.sin(timeSec * 2.1) * 10,
+      bodyTilt: Math.sin(timeSec * 2.1) * 0.14,
+      leftArmAngle: -2.55 + Math.sin(timeSec * 8.4) * 0.25,
+      rightArmAngle: 2.55 - Math.sin(timeSec * 8.4) * 0.25,
+      leftLegAngle: -jump * 0.42 + Math.sin(phase) * 0.18,
+      rightLegAngle: jump * 0.42 - Math.sin(phase) * 0.18,
+      headBob: Math.sin(timeSec * 4.2) * 0.1,
+      blink,
+      scaleX: 1 - jump * 0.08 + (1 - jump) * 0.08,
+      scaleY: 1 + jump * 0.12 - (1 - jump) * 0.06,
+      beatBoost,
+    };
+  }
+  if (motion === 'wave') {
+    const wavePhase = timeSec * 8.5;
+    return {
+      bounceY: -(Math.abs(Math.sin(timeSec * 2.8)) * 8 + beatBoost * 10),
+      hipSwayX: Math.sin(timeSec * 1.4) * 6,
+      bodyTilt: Math.sin(timeSec * 1.4) * 0.07,
+      leftArmAngle: -0.4 + Math.sin(timeSec * 2.8) * 0.15,
+      rightArmAngle: -2.25 + Math.sin(wavePhase) * 0.45,
+      leftLegAngle: Math.sin(timeSec * 1.4) * 0.1,
+      rightLegAngle: -Math.sin(timeSec * 1.4) * 0.1,
+      headBob: Math.sin(timeSec * 2.8) * 0.09,
+      blink,
+      scaleX: 1 + safeBass * 0.04,
+      scaleY: 1 + safeBass * 0.04,
+      beatBoost,
+    };
+  }
+  if (motion === 'point-subscribe') {
+    const nudge = Math.sin(timeSec * 6.0);
+    return {
+      bounceY: -(Math.abs(nudge) * 7 + beatBoost * 12),
+      hipSwayX: 4 + nudge * 4,
+      bodyTilt: 0.1 + nudge * 0.04,
+      leftArmAngle: -0.65 + Math.sin(phase) * 0.2,
+      rightArmAngle: -1.48 + nudge * 0.16,
+      leftLegAngle: -0.18,
+      rightLegAngle: 0.22,
+      headBob: nudge * 0.08,
+      blink,
+      scaleX: 1 + safeBass * 0.05,
+      scaleY: 1 + safeBass * 0.05,
+      beatBoost,
+    };
+  }
+  if (motion === 'react-social') {
+    const clap = Math.abs(Math.sin(timeSec * 6.8));
+    return {
+      bounceY: -(clap * 16 + beatBoost * 18),
+      hipSwayX: Math.sin(timeSec * 3.4) * 8,
+      bodyTilt: Math.sin(timeSec * 3.4) * 0.11,
+      leftArmAngle: -0.9 - clap * 0.7,
+      rightArmAngle: 0.9 + clap * 0.7,
+      leftLegAngle: Math.sin(timeSec * 3.4) * 0.28,
+      rightLegAngle: -Math.sin(timeSec * 3.4) * 0.28,
+      headBob: Math.sin(timeSec * 6.8) * 0.12,
+      blink,
+      scaleX: 1 + clap * 0.06 + safeBass * 0.05,
+      scaleY: 1 + safeBass * 0.06,
+      beatBoost,
+    };
+  }
+  if (motion === 'ring-bell') {
+    const ring = Math.sin(timeSec * 12.0);
+    return {
+      bounceY: -(Math.abs(Math.sin(timeSec * 3.5)) * 10 + beatBoost * 14),
+      hipSwayX: ring * 3,
+      bodyTilt: ring * 0.09,
+      leftArmAngle: -0.55 + Math.sin(phase) * 0.2,
+      rightArmAngle: -2.05 + ring * 0.36,
+      leftLegAngle: -0.15,
+      rightLegAngle: 0.18,
+      headBob: -ring * 0.08,
+      blink,
+      scaleX: 1 + safeBass * 0.05,
+      scaleY: 1 + safeBass * 0.05,
+      beatBoost,
+    };
+  }
 
   switch (style) {
     case 'funny-dance':
@@ -348,6 +503,7 @@ function drawFace(
   blink: boolean,
   style: CartoonDanceStyleId,
   accentColor: string,
+  expression: CartoonExpressionId = 'happy',
 ) {
   const eyeX = headRadius * 0.32;
   const eyeY = -headRadius * 0.08;
@@ -357,7 +513,8 @@ function drawFace(
     style === 'cute-character' ||
     style === 'animated-mascot' ||
     style === 'celebration-dance' ||
-    style === 'festival-dance'
+    style === 'festival-dance' ||
+    expression === 'excited'
   ) {
     ctx.fillStyle = 'rgba(251, 113, 133, 0.45)';
     ctx.beginPath();
@@ -366,12 +523,37 @@ function drawFace(
     ctx.fill();
   }
 
-  // Eyes
+  // Eyes / sunglasses
   ctx.fillStyle = '#0F172A';
   ctx.strokeStyle = '#0F172A';
   ctx.lineWidth = Math.max(1.5, headRadius * 0.11);
   ctx.lineCap = 'round';
-  if (blink) {
+  if (expression === 'cool') {
+    ctx.fillStyle = '#0F172A';
+    ctx.fillRect(-eyeX - headRadius * 0.24, eyeY - headRadius * 0.12, headRadius * 0.46, headRadius * 0.26);
+    ctx.fillRect(eyeX - headRadius * 0.22, eyeY - headRadius * 0.12, headRadius * 0.46, headRadius * 0.26);
+    ctx.strokeStyle = accentColor;
+    ctx.lineWidth = Math.max(2, headRadius * 0.08);
+    ctx.beginPath();
+    ctx.moveTo(-eyeX + headRadius * 0.2, eyeY - headRadius * 0.02);
+    ctx.lineTo(eyeX - headRadius * 0.2, eyeY - headRadius * 0.02);
+    ctx.stroke();
+    ctx.fillStyle = 'rgba(255,255,255,0.45)';
+    ctx.fillRect(-eyeX - headRadius * 0.16, eyeY - headRadius * 0.08, headRadius * 0.12, headRadius * 0.06);
+    ctx.fillRect(eyeX - headRadius * 0.14, eyeY - headRadius * 0.08, headRadius * 0.12, headRadius * 0.06);
+  } else if (expression === 'wink') {
+    ctx.beginPath();
+    ctx.arc(-eyeX, eyeY, headRadius * 0.13, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#FFFFFF';
+    ctx.beginPath();
+    ctx.arc(-eyeX + headRadius * 0.04, eyeY - headRadius * 0.04, headRadius * 0.045, 0, Math.PI * 2);
+    ctx.fill();
+    // Right winking arc
+    ctx.beginPath();
+    ctx.arc(eyeX, eyeY + headRadius * 0.03, headRadius * 0.13, Math.PI * 1.1, Math.PI * 1.9);
+    ctx.stroke();
+  } else if (blink) {
     ctx.beginPath();
     ctx.moveTo(-eyeX - headRadius * 0.13, eyeY);
     ctx.lineTo(-eyeX + headRadius * 0.13, eyeY);
@@ -379,20 +561,21 @@ function drawFace(
     ctx.lineTo(eyeX + headRadius * 0.13, eyeY);
     ctx.stroke();
   } else {
+    const r = expression === 'excited' ? headRadius * 0.16 : headRadius * 0.13;
     ctx.beginPath();
-    ctx.arc(-eyeX, eyeY, headRadius * 0.13, 0, Math.PI * 2);
-    ctx.arc(eyeX, eyeY, headRadius * 0.13, 0, Math.PI * 2);
+    ctx.arc(-eyeX, eyeY, r, 0, Math.PI * 2);
+    ctx.arc(eyeX, eyeY, r, 0, Math.PI * 2);
     ctx.fill();
     // Eye highlights
     ctx.fillStyle = '#FFFFFF';
     ctx.beginPath();
-    ctx.arc(-eyeX + headRadius * 0.04, eyeY - headRadius * 0.04, headRadius * 0.045, 0, Math.PI * 2);
-    ctx.arc(eyeX + headRadius * 0.04, eyeY - headRadius * 0.04, headRadius * 0.045, 0, Math.PI * 2);
+    ctx.arc(-eyeX + headRadius * 0.04, eyeY - headRadius * 0.04, headRadius * 0.055, 0, Math.PI * 2);
+    ctx.arc(eyeX + headRadius * 0.04, eyeY - headRadius * 0.04, headRadius * 0.055, 0, Math.PI * 2);
     ctx.fill();
   }
 
   // Goofy glasses for funny-dance
-  if (style === 'funny-dance') {
+  if (style === 'funny-dance' && expression !== 'cool') {
     ctx.strokeStyle = accentColor;
     ctx.lineWidth = Math.max(2, headRadius * 0.1);
     ctx.beginPath();
@@ -407,17 +590,17 @@ function drawFace(
     ctx.stroke();
   }
 
-  // Happy smile
+  // Mouth
   ctx.strokeStyle = '#0F172A';
   ctx.lineWidth = Math.max(1.8, headRadius * 0.1);
   ctx.beginPath();
-  if (style === 'celebration-dance' || style === 'funny-dance') {
+  if (style === 'celebration-dance' || style === 'funny-dance' || expression === 'excited') {
     ctx.fillStyle = '#0F172A';
-    ctx.arc(0, headRadius * 0.24, headRadius * 0.24, 0, Math.PI);
+    ctx.arc(0, headRadius * 0.22, headRadius * 0.26, 0, Math.PI);
     ctx.fill();
     ctx.fillStyle = '#FB7185';
     ctx.beginPath();
-    ctx.arc(0, headRadius * 0.34, headRadius * 0.12, 0, Math.PI);
+    ctx.arc(0, headRadius * 0.34, headRadius * 0.13, 0, Math.PI);
     ctx.fill();
   } else {
     ctx.arc(0, headRadius * 0.16, headRadius * 0.28, 0.2 * Math.PI, 0.8 * Math.PI);
@@ -484,6 +667,198 @@ function drawStarPolygon(
   ctx.closePath();
 }
 
+function renderPromoOverlayBadge(
+  ctx: CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D,
+  width: number,
+  height: number,
+  charX: number,
+  charY: number,
+  unit: number,
+  overlay: CartoonPromoOverlayId,
+  channelLabel: string,
+  timeSec: number,
+  beatBoost: number,
+): void {
+  if (overlay === 'none') return;
+
+  const isPortrait = height > width;
+  const placeLeft = charX > width * 0.52;
+  const pulse = 1 + Math.sin(timeSec * 5.2) * 0.045 + beatBoost * 0.08;
+  const badgeH = Math.max(18, Math.min(isPortrait ? height * 0.044 : height * 0.068, unit * 0.44));
+  const fontSize = Math.max(9, badgeH * 0.42);
+  const labelText =
+    overlay === 'like'
+      ? 'LIKE'
+      : overlay === 'share'
+        ? 'SHARE'
+        : overlay === 'comment'
+          ? 'COMMENT'
+          : overlay === 'subscribe'
+            ? 'SUBSCRIBE'
+            : overlay === 'bell'
+              ? 'NOTIFY'
+              : (channelLabel || 'SAINIWALAA').trim().slice(0, 18).toUpperCase();
+
+  ctx.save();
+  ctx.font = `800 ${fontSize}px system-ui, -apple-system, sans-serif`;
+  const textW = ctx.measureText(labelText).width;
+  const badgeW = Math.max(badgeH * 2.1, textW + badgeH * 1.15);
+
+  const offsetX = (placeLeft ? -1 : 1) * (unit * 0.86 + badgeW * 0.45);
+  const rawBx = charX + offsetX;
+  const bx = Math.max(badgeW * 0.5 + 8, Math.min(width - badgeW * 0.5 - 8, rawBx));
+  const by = Math.max(
+    badgeH * 0.5 + 8,
+    Math.min(height - badgeH * 0.5 - 8, charY - unit * 0.62),
+  );
+
+  ctx.translate(bx, by);
+  ctx.scale(pulse, pulse);
+
+  const fill =
+    overlay === 'subscribe'
+      ? '#DC2626'
+      : overlay === 'like'
+        ? '#0284C7'
+        : overlay === 'share'
+          ? '#059669'
+          : overlay === 'comment'
+            ? '#7C3AED'
+            : overlay === 'bell'
+              ? '#D97706'
+              : '#1C1612';
+  const stroke =
+    overlay === 'channel-badge' ? '#E87A3E' : 'rgba(255,255,255,0.42)';
+
+  // Outer pulse ring for subscribe & bell
+  if (overlay === 'subscribe' || overlay === 'bell') {
+    const ring = (timeSec * 1.1) % 1;
+    ctx.save();
+    ctx.globalAlpha = (1 - ring) * 0.55;
+    ctx.strokeStyle = overlay === 'bell' ? '#FBBF24' : '#FCA5A5';
+    ctx.lineWidth = Math.max(1.5, badgeH * 0.06);
+    const rw = badgeW + ring * badgeH * 0.7;
+    const rh = badgeH + ring * badgeH * 0.45;
+    const rr = rh * 0.42;
+    ctx.beginPath();
+    ctx.moveTo(-rw / 2 + rr, -rh / 2);
+    ctx.lineTo(rw / 2 - rr, -rh / 2);
+    ctx.quadraticCurveTo(rw / 2, -rh / 2, rw / 2, -rh / 2 + rr);
+    ctx.lineTo(rw / 2, rh / 2 - rr);
+    ctx.quadraticCurveTo(rw / 2, rh / 2, rw / 2 - rr, rh / 2);
+    ctx.lineTo(-rw / 2 + rr, rh / 2);
+    ctx.quadraticCurveTo(-rw / 2, rh / 2, -rw / 2, rh / 2 - rr);
+    ctx.lineTo(-rw / 2, -rh / 2 + rr);
+    ctx.quadraticCurveTo(-rw / 2, -rh / 2, -rw / 2 + rr, -rh / 2);
+    ctx.closePath();
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  // Pill background
+  const r = badgeH * 0.34;
+  ctx.fillStyle = fill;
+  ctx.strokeStyle = stroke;
+  ctx.lineWidth = Math.max(1.5, badgeH * 0.06);
+  ctx.beginPath();
+  ctx.moveTo(-badgeW / 2 + r, -badgeH / 2);
+  ctx.lineTo(badgeW / 2 - r, -badgeH / 2);
+  ctx.quadraticCurveTo(badgeW / 2, -badgeH / 2, badgeW / 2, -badgeH / 2 + r);
+  ctx.lineTo(badgeW / 2, badgeH / 2 - r);
+  ctx.quadraticCurveTo(badgeW / 2, badgeH / 2, badgeW / 2 - r, badgeH / 2);
+  ctx.lineTo(-badgeW / 2 + r, badgeH / 2);
+  ctx.quadraticCurveTo(-badgeW / 2, badgeH / 2, -badgeW / 2, badgeH / 2 - r);
+  ctx.lineTo(-badgeW / 2, -badgeH / 2 + r);
+  ctx.quadraticCurveTo(-badgeW / 2, -badgeH / 2, -badgeW / 2 + r, -badgeH / 2);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+
+  // Left vector icon
+  const iconX = -badgeW / 2 + badgeH * 0.44;
+  ctx.save();
+  ctx.translate(iconX, 0);
+  if (overlay === 'bell') {
+    const swing = Math.sin(timeSec * 15) * 0.34;
+    ctx.rotate(swing);
+    ctx.fillStyle = '#FEF08A';
+    ctx.beginPath();
+    ctx.arc(0, -badgeH * 0.05, badgeH * 0.16, Math.PI, 0);
+    ctx.lineTo(badgeH * 0.22, badgeH * 0.14);
+    ctx.lineTo(-badgeH * 0.22, badgeH * 0.14);
+    ctx.closePath();
+    ctx.fill();
+    ctx.beginPath();
+    ctx.arc(0, badgeH * 0.18, badgeH * 0.065, 0, Math.PI * 2);
+    ctx.fill();
+  } else if (overlay === 'subscribe') {
+    ctx.fillStyle = '#FFFFFF';
+    ctx.beginPath();
+    ctx.moveTo(-badgeH * 0.12, -badgeH * 0.15);
+    ctx.lineTo(badgeH * 0.17, 0);
+    ctx.lineTo(-badgeH * 0.12, badgeH * 0.15);
+    ctx.closePath();
+    ctx.fill();
+  } else if (overlay === 'like') {
+    ctx.fillStyle = '#FFFFFF';
+    ctx.fillRect(-badgeH * 0.18, -badgeH * 0.05, badgeH * 0.09, badgeH * 0.22);
+    ctx.beginPath();
+    ctx.moveTo(-badgeH * 0.06, -badgeH * 0.02);
+    ctx.lineTo(badgeH * 0.02, -badgeH * 0.2);
+    ctx.lineTo(badgeH * 0.08, -badgeH * 0.18);
+    ctx.lineTo(badgeH * 0.06, -badgeH * 0.05);
+    ctx.lineTo(badgeH * 0.18, -badgeH * 0.05);
+    ctx.lineTo(badgeH * 0.15, badgeH * 0.17);
+    ctx.lineTo(-badgeH * 0.06, badgeH * 0.17);
+    ctx.closePath();
+    ctx.fill();
+  } else if (overlay === 'share') {
+    ctx.strokeStyle = '#FFFFFF';
+    ctx.lineWidth = Math.max(1.5, badgeH * 0.075);
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    ctx.beginPath();
+    ctx.moveTo(-badgeH * 0.16, badgeH * 0.14);
+    ctx.quadraticCurveTo(-badgeH * 0.14, -badgeH * 0.12, badgeH * 0.14, -badgeH * 0.08);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(badgeH * 0.04, -badgeH * 0.19);
+    ctx.lineTo(badgeH * 0.17, -badgeH * 0.08);
+    ctx.lineTo(badgeH * 0.04, badgeH * 0.04);
+    ctx.stroke();
+  } else if (overlay === 'comment') {
+    ctx.fillStyle = '#FFFFFF';
+    ctx.beginPath();
+    ctx.ellipse(0, -badgeH * 0.03, badgeH * 0.2, badgeH * 0.14, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.beginPath();
+    ctx.moveTo(-badgeH * 0.08, badgeH * 0.08);
+    ctx.lineTo(-badgeH * 0.14, badgeH * 0.2);
+    ctx.lineTo(badgeH * 0.02, badgeH * 0.1);
+    ctx.closePath();
+    ctx.fill();
+  } else {
+    // Channel badge copper diamond mark
+    ctx.fillStyle = '#E87A3E';
+    ctx.beginPath();
+    ctx.moveTo(0, -badgeH * 0.18);
+    ctx.lineTo(badgeH * 0.18, 0);
+    ctx.lineTo(0, badgeH * 0.18);
+    ctx.lineTo(-badgeH * 0.18, 0);
+    ctx.closePath();
+    ctx.fill();
+  }
+  ctx.restore();
+
+  // Text
+  ctx.fillStyle = overlay === 'channel-badge' ? '#FFD7BA' : '#FFFFFF';
+  ctx.textBaseline = 'middle';
+  ctx.textAlign = 'left';
+  ctx.fillText(labelText, -badgeW / 2 + badgeH * 0.78, badgeH * 0.02);
+
+  ctx.restore();
+}
+
 /**
  * Renders an original, transparent, beat-synchronized procedural Cartoon Dance character
  * identically in live preview AND exported MP4 frames.
@@ -511,14 +886,26 @@ export function renderCartoonDanceOverlay(
   const alpha = baseOpacity * Math.min(fadeIn, fadeOut);
   if (alpha <= 0.01) return;
 
+  const motion: CartoonPromoMotionId = config.motion ?? 'dance';
+  const expression: CartoonExpressionId = config.expression ?? 'happy';
+  const promoOverlay: CartoonPromoOverlayId = config.promoOverlay ?? 'none';
+
   const pose = computeCartoonDancePose(
     config.style,
     timeSec,
     analysis.bass,
     config.beatSync,
+    motion,
   );
 
-  const posX = (Math.max(8, Math.min(92, config.positionX)) / 100) * width;
+  const rawPosX = (Math.max(8, Math.min(92, config.positionX)) / 100) * width;
+  const posX =
+    motion === 'walk-across'
+      ? Math.max(
+          width * 0.12,
+          Math.min(width * 0.88, rawPosX + pose.hipSwayX * scaleRef * 1.4),
+        )
+      : rawPosX;
   const posY = (Math.max(18, Math.min(92, config.positionY)) / 100) * height;
   const unit = Math.min(width, height) * 0.145 * Math.max(0.4, Math.min(1.8, config.size));
 
@@ -722,7 +1109,7 @@ export function renderCartoonDanceOverlay(
     ctx.stroke();
   }
 
-  drawFace(ctx, headR, pose.blink, config.style, def.accentColor);
+  drawFace(ctx, headR, pose.blink, config.style, def.accentColor, expression);
 
   // Head accessories per character
   if (config.style === 'cartoon-dancer') {
@@ -792,5 +1179,21 @@ export function renderCartoonDanceOverlay(
 
   ctx.restore();
   ctx.restore();
+
+  if (promoOverlay !== 'none') {
+    renderPromoOverlayBadge(
+      ctx,
+      width,
+      height,
+      posX,
+      posY + pose.bounceY * scaleRef * 0.4,
+      unit,
+      promoOverlay,
+      config.channelLabel || 'SAINIWALAA',
+      timeSec,
+      pose.beatBoost,
+    );
+  }
+
   ctx.restore();
 }

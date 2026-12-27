@@ -18,6 +18,144 @@ export const AFFILIATE_PRODUCT_CATEGORIES = [
 
 export type AffiliateProductCategory = (typeof AFFILIATE_PRODUCT_CATEGORIES)[number];
 
+export interface AffiliateCategoryIdentity {
+  id: string;
+  label: string;
+  primaryHex: string;
+  accentHex: string;
+  headlineVoice: string;
+  descriptionLead: string;
+  featureLeadIn: string;
+  defaultCta: string;
+  visualRhythm: string;
+  hookAngle: string;
+}
+
+export const AFFILIATE_CATEGORY_IDENTITIES: Record<string, AffiliateCategoryIdentity> = {
+  Electronics: {
+    id: 'electronics',
+    label: 'Electronics',
+    primaryHex: '#0F172A',
+    accentHex: '#38BDF8',
+    headlineVoice: 'Tech Spotlight',
+    descriptionLead: 'Quick tech overview featuring only the verified details provided below.',
+    featureLeadIn: 'Key Specs & Highlights (User Provided):',
+    defaultCta: 'VIEW TECH DETAILS & PRICE',
+    visualRhythm: 'crisp-cut',
+    hookAngle: 'spec-first',
+  },
+  Fashion: {
+    id: 'fashion',
+    label: 'Fashion',
+    primaryHex: '#1F1720',
+    accentHex: '#F472B6',
+    headlineVoice: 'Style Pick',
+    descriptionLead: 'Curated style showcase built strictly from the details shared below.',
+    featureLeadIn: 'Style & Fit Notes (User Provided):',
+    defaultCta: 'CHECK SIZES & PRICE',
+    visualRhythm: 'editorial-glide',
+    hookAngle: 'look-first',
+  },
+  'Home & Kitchen': {
+    id: 'home-kitchen',
+    label: 'Home & Kitchen',
+    primaryHex: '#1B1914',
+    accentHex: '#F59E0B',
+    headlineVoice: 'Home Essential',
+    descriptionLead: 'Practical home & kitchen highlight based strictly on the verified product notes below.',
+    featureLeadIn: 'Everyday Utility Details (User Provided):',
+    defaultCta: 'SEE PRODUCT DETAILS & ORDER',
+    visualRhythm: 'warm-steady',
+    hookAngle: 'utility-first',
+  },
+  Beauty: {
+    id: 'beauty',
+    label: 'Beauty',
+    primaryHex: '#1E151B',
+    accentHex: '#FB7185',
+    headlineVoice: 'Daily Care Pick',
+    descriptionLead: 'Beauty & personal care showcase compiled strictly from the product details entered below.',
+    featureLeadIn: 'Product Highlights (User Provided):',
+    defaultCta: 'CHECK SHADE / PACK & PRICE',
+    visualRhythm: 'soft-bloom',
+    hookAngle: 'routine-first',
+  },
+  'Fitness & Health': {
+    id: 'fitness-health',
+    label: 'Fitness & Health',
+    primaryHex: '#111C18',
+    accentHex: '#34D399',
+    headlineVoice: 'Active Gear',
+    descriptionLead: 'Fitness & wellness product showcase using only the verified information provided below.',
+    featureLeadIn: 'Training & Gear Details (User Provided):',
+    defaultCta: 'EXPLORE GEAR & PRICE',
+    visualRhythm: 'energetic-pulse',
+    hookAngle: 'goal-first',
+  },
+  'Mobile Accessories': {
+    id: 'mobile-accessories',
+    label: 'Mobile Accessories',
+    primaryHex: '#111827',
+    accentHex: '#A78BFA',
+    headlineVoice: 'Gadget Drop',
+    descriptionLead: 'Compact gadget & mobile accessory showcase built strictly from the details listed below.',
+    featureLeadIn: 'Compatibility & Highlights (User Provided):',
+    defaultCta: 'CHECK COMPATIBILITY & PRICE',
+    visualRhythm: 'snappy-tech',
+    hookAngle: 'problem-solution',
+  },
+  Lifestyle: {
+    id: 'lifestyle',
+    label: 'Lifestyle',
+    primaryHex: '#191614',
+    accentHex: '#E87A3E',
+    headlineVoice: 'Everyday Find',
+    descriptionLead: 'Lifestyle product highlight presenting only the verified details provided below.',
+    featureLeadIn: 'Everyday Highlights (User Provided):',
+    defaultCta: 'CHECK LATEST PRICE',
+    visualRhythm: 'balanced-flow',
+    hookAngle: 'story-first',
+  },
+  'General Shopping': {
+    id: 'general-shopping',
+    label: 'General Shopping',
+    primaryHex: '#141416',
+    accentHex: '#FBBF24',
+    headlineVoice: 'Product Showcase',
+    descriptionLead: 'Grounded product overview created strictly from the verified details provided below.',
+    featureLeadIn: 'Product Details (User Provided):',
+    defaultCta: 'CHECK PRICE & ORDER',
+    visualRhythm: 'clean-modern',
+    hookAngle: 'value-first',
+  },
+};
+
+export function getAffiliateCategoryIdentity(category: string): AffiliateCategoryIdentity {
+  const lower = (category || '').trim().toLowerCase();
+  if (lower.includes('mobile') || lower.includes('gadget') || lower.includes('accessor')) {
+    return AFFILIATE_CATEGORY_IDENTITIES['Mobile Accessories'];
+  }
+  if (lower.includes('elect') || lower.includes('auto') || lower.includes('tech')) {
+    return AFFILIATE_CATEGORY_IDENTITIES.Electronics;
+  }
+  if (lower.includes('fashion') || lower.includes('apparel') || lower.includes('cloth')) {
+    return AFFILIATE_CATEGORY_IDENTITIES.Fashion;
+  }
+  if (lower.includes('home') || lower.includes('kitchen') || lower.includes('food') || lower.includes('grocery')) {
+    return AFFILIATE_CATEGORY_IDENTITIES['Home & Kitchen'];
+  }
+  if (lower.includes('beauty') || lower.includes('skin') || lower.includes('cosmetic')) {
+    return AFFILIATE_CATEGORY_IDENTITIES.Beauty;
+  }
+  if (lower.includes('fitness') || lower.includes('health') || lower.includes('sport') || lower.includes('gym')) {
+    return AFFILIATE_CATEGORY_IDENTITIES['Fitness & Health'];
+  }
+  if (lower.includes('lifestyle') || lower.includes('travel') || lower.includes('baby')) {
+    return AFFILIATE_CATEGORY_IDENTITIES.Lifestyle;
+  }
+  return AFFILIATE_CATEGORY_IDENTITIES['General Shopping'];
+}
+
 export interface AffiliateAiInput {
   productName: string;
   price: string;
@@ -127,6 +265,7 @@ export function buildGroundedAffiliateDraft(input: AffiliateAiInput): AffiliateA
   const price = sanitizeText(input.price, 30);
   const mrp = sanitizeText(input.mrp, 30);
   const category = sanitizeText(input.category, 50) || 'General Shopping';
+  const identity = getAffiliateCategoryIdentity(category);
   const brandName = sanitizeText(input.brandName, 50);
   const featuresRaw = sanitizeMultilineText(input.features, 1200);
   const featureLines = featuresRaw
@@ -139,7 +278,7 @@ export function buildGroundedAffiliateDraft(input: AffiliateAiInput): AffiliateA
   const disclosure = input.includeDisclosure
     ? sanitizeText(input.disclosureText, 180) || 'Disclosure: Contains affiliate link (#ad).'
     : '';
-  const ctaText = sanitizeText(input.ctaText, 50) || 'CHECK PRICE & ORDER';
+  const ctaText = sanitizeText(input.ctaText, 50) || identity.defaultCta;
   const verifiedDiscount = computeVerifiedDiscount(price, mrp);
 
   if (!productName) {
@@ -173,7 +312,7 @@ export function buildGroundedAffiliateDraft(input: AffiliateAiInput): AffiliateA
     confirmationsNeeded.push('Affiliate disclosure is currently turned off — enable it if required for sponsored/affiliate links.');
   }
 
-  const displayName = productName || 'Product Showcase';
+  const displayName = productName || identity.headlineVoice;
   const titleParts = [
     brandName && !displayName.toLowerCase().includes(brandName.toLowerCase()) ? `${brandName} ` : '',
     displayName,
@@ -182,7 +321,11 @@ export function buildGroundedAffiliateDraft(input: AffiliateAiInput): AffiliateA
   ].filter(Boolean);
   const youtubeTitle = sanitizeText(titleParts.join(' ').replace(/\s+/g, ' ').trim(), 100);
 
-  const descLines: string[] = [displayName];
+  const descLines: string[] = [
+    `${identity.headlineVoice}: ${displayName}`,
+    identity.descriptionLead,
+    '',
+  ];
   if (brandName) descLines.push(`Brand: ${brandName}`);
   if (category) descLines.push(`Category: ${category}`);
   if (price) descLines.push(`Selling Price: ${price}`);
@@ -191,7 +334,7 @@ export function buildGroundedAffiliateDraft(input: AffiliateAiInput): AffiliateA
 
   if (featureLines.length > 0) {
     descLines.push('');
-    descLines.push('Product Details (User Provided):');
+    descLines.push(identity.featureLeadIn);
     for (const line of featureLines) {
       descLines.push(`- ${line}`);
     }
@@ -238,7 +381,7 @@ export function buildGroundedAffiliateDraft(input: AffiliateAiInput): AffiliateA
   const hashtags = sanitizeHashtags(Array.from(tagSet).slice(0, 6).join(' '), 6).join(' ');
 
   const promoParts = [
-    displayName,
+    `${identity.headlineVoice} · ${displayName}`,
     price ? `at ${price}` : '',
     verifiedDiscount ? `— ${verifiedDiscount}` : '',
   ].filter(Boolean);

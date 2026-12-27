@@ -19,6 +19,9 @@ import type {
   CartoonDanceConfig,
   CartoonDancePlacementPreset,
   CartoonDanceStyleId,
+  CartoonExpressionId,
+  CartoonPromoMotionId,
+  CartoonPromoOverlayId,
   LibrarySong,
   SfxConfig,
   StudioProject,
@@ -27,7 +30,10 @@ import type {
 } from '../types/studio';
 import {
   CARTOON_DANCE_STYLES,
+  CARTOON_EXPRESSIONS,
   CARTOON_PLACEMENT_PRESETS,
+  CARTOON_PROMO_MOTIONS,
+  CARTOON_PROMO_OVERLAYS,
   createDefaultCartoonDanceConfig,
   renderCartoonDanceOverlay,
 } from '../utils/cartoonDanceRenderer';
@@ -48,9 +54,20 @@ export type QuickToolTab = 'none' | 'bg-music' | 'cartoon-dance' | 'video-effect
 interface MiniCartoonPreviewProps {
   styleId: CartoonDanceStyleId;
   active: boolean;
+  motion?: CartoonPromoMotionId;
+  expression?: CartoonExpressionId;
+  promoOverlay?: CartoonPromoOverlayId;
+  channelLabel?: string;
 }
 
-function MiniCartoonPreview({ styleId, active }: MiniCartoonPreviewProps) {
+function MiniCartoonPreview({
+  styleId,
+  active,
+  motion = 'dance',
+  expression = 'happy',
+  promoOverlay = 'none',
+  channelLabel = 'SAINIWALAA',
+}: MiniCartoonPreviewProps) {
   const ref = useRef<HTMLCanvasElement | null>(null);
 
   useEffect(() => {
@@ -78,6 +95,10 @@ function MiniCartoonPreview({ styleId, active }: MiniCartoonPreviewProps) {
         startTime: 0,
         endTime: null,
         beatSync: true,
+        motion: active ? motion : 'dance',
+        expression: active ? expression : 'happy',
+        promoOverlay: active ? promoOverlay : 'none',
+        channelLabel,
       };
       renderCartoonDanceOverlay(
         ctx,
@@ -99,7 +120,7 @@ function MiniCartoonPreview({ styleId, active }: MiniCartoonPreviewProps) {
     };
     draw();
     return () => cancelAnimationFrame(rafId);
-  }, [styleId, active]);
+  }, [styleId, active, motion, expression, promoOverlay, channelLabel]);
 
   return (
     <canvas
@@ -889,7 +910,14 @@ export function StudioQuickToolsBar({
                       : 'bg-[#0D1322] border-white/[0.08] text-slate-300 hover:border-amber-400/50'
                   }`}
                 >
-                  <MiniCartoonPreview styleId={st.id} active={selected} />
+                  <MiniCartoonPreview
+                    styleId={st.id}
+                    active={selected}
+                    motion={danceCfg.motion}
+                    expression={danceCfg.expression}
+                    promoOverlay={danceCfg.promoOverlay}
+                    channelLabel={danceCfg.channelLabel}
+                  />
                   <div>
                     <p className="text-[11px] font-semibold truncate">{st.name}</p>
                     <p className="text-[10px] text-slate-400 truncate">{st.hindiLabel}</p>
@@ -930,6 +958,95 @@ export function StudioQuickToolsBar({
                 >
                   Beat Sync {danceCfg.beatSync ? 'ON' : 'OFF'}
                 </button>
+              </div>
+
+              {/* Promo Motion, Expression & Canvas Overlay Controls (100% included in MP4) */}
+              <div className="space-y-2.5 pt-1 border-t border-white/[0.06]">
+                <div className="space-y-1">
+                  <span className="text-[11px] text-slate-300 font-medium block">Promo Motion</span>
+                  <div className="flex flex-wrap gap-1.5">
+                    {CARTOON_PROMO_MOTIONS.map((m) => {
+                      const activeMotion = (danceCfg.motion ?? 'dance') === m.id;
+                      return (
+                        <button
+                          key={m.id}
+                          type="button"
+                          title={m.shortDesc}
+                          onClick={() => onUpdateCartoonDance({ ...danceCfg, motion: m.id }, true)}
+                          className={`px-2.5 py-1 rounded-md text-[11px] border cursor-pointer transition-colors ${
+                            activeMotion
+                              ? 'bg-amber-400 text-slate-950 border-amber-300 font-semibold'
+                              : 'bg-[#080C17] text-slate-300 border-white/[0.08] hover:border-amber-400/40'
+                          }`}
+                        >
+                          {m.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                  <div className="space-y-1">
+                    <span className="text-[11px] text-slate-300 font-medium block">
+                      Animated Promo Overlay (Exported in MP4)
+                    </span>
+                    <div className="flex flex-wrap gap-1.5">
+                      {CARTOON_PROMO_OVERLAYS.map((ov) => {
+                        const activeOv = (danceCfg.promoOverlay ?? 'none') === ov.id;
+                        return (
+                          <button
+                            key={ov.id}
+                            type="button"
+                            onClick={() => onUpdateCartoonDance({ ...danceCfg, promoOverlay: ov.id }, true)}
+                            className={`px-2 py-1 rounded-md text-[11px] border cursor-pointer transition-colors ${
+                              activeOv
+                                ? 'bg-pink-500/25 text-pink-100 border-pink-400 font-semibold'
+                                : 'bg-[#080C17] text-slate-300 border-white/[0.08] hover:border-pink-400/40'
+                            }`}
+                          >
+                            {ov.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                    {(danceCfg.promoOverlay ?? 'none') === 'channel-badge' && (
+                      <input
+                        type="text"
+                        maxLength={18}
+                        value={danceCfg.channelLabel ?? 'SAINIWALAA'}
+                        onChange={(e) =>
+                          onUpdateCartoonDance({ ...danceCfg, channelLabel: e.target.value })
+                        }
+                        placeholder="SAINIWALAA"
+                        className="mt-1.5 w-full px-2.5 py-1.5 rounded-md bg-[#080C17] border border-white/[0.1] text-white text-[11px]"
+                      />
+                    )}
+                  </div>
+
+                  <div className="space-y-1">
+                    <span className="text-[11px] text-slate-300 font-medium block">Expression</span>
+                    <div className="flex flex-wrap gap-1.5">
+                      {CARTOON_EXPRESSIONS.map((ex) => {
+                        const activeEx = (danceCfg.expression ?? 'happy') === ex.id;
+                        return (
+                          <button
+                            key={ex.id}
+                            type="button"
+                            onClick={() => onUpdateCartoonDance({ ...danceCfg, expression: ex.id }, true)}
+                            className={`px-2.5 py-1 rounded-md text-[11px] border cursor-pointer transition-colors ${
+                              activeEx
+                                ? 'bg-emerald-500/20 text-emerald-200 border-emerald-400 font-semibold'
+                                : 'bg-[#080C17] text-slate-300 border-white/[0.08] hover:border-emerald-400/40'
+                            }`}
+                          >
+                            {ex.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                </div>
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
