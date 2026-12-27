@@ -3843,7 +3843,7 @@ test('builtInMusicLibrary: all 19 real uploaded MP3 tracks load cleanly with zer
   assert.equal(filterBuiltInTracks(tracks, 'kevin macleod').length, 2);
   assert.equal(filterBuiltInTracks(tracks, 'basant').length, 1);
   assert.equal(filterBuiltInTracks(tracks, 'happy haunts').length, 1);
-  assert.equal(filterBuiltInTracks(tracks, 'dark_matter').length, 1);
+  assert.equal(filterBuiltInTracks(tracks, 'dadadum').length, 1);
   assert.equal(filterBuiltInTracks(tracks, 'cooper cannell').length, 1);
   assert.equal(filterBuiltInTracks(tracks, 'french fuse').length, 1);
   assert.equal(filterBuiltInTracks(tracks, 'morning mood').length, 1);
