@@ -7,6 +7,7 @@ import { HelpPage } from './components/HelpPage';
 import { HotTemplatesPage } from './components/HotTemplatesPage';
 import { InstagramPublishPage } from './components/InstagramPublishPage';
 import { InstagramTemplatesPage } from './components/InstagramTemplatesPage';
+import { MobileBottomNav } from './components/MobileBottomNav';
 import { MusicBundlePage } from './components/MusicBundlePage';
 import { MusicLibraryPage } from './components/MusicLibraryPage';
 import { PrivacyPolicyPage } from './components/PrivacyPolicyPage';
@@ -134,6 +135,7 @@ export default function App() {
     return saved?.page ?? urlPage;
   });
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [exportModalOpen, setExportModalOpen] = useState(false);
   const [saveFeedback, setSaveFeedback] = useState<string | null>(null);
   const [saveState, setSaveState] = useState<SaveStateStatus>('idle');
@@ -1303,7 +1305,7 @@ export default function App() {
   const timelineTimeSec = Math.max(0, currentAbsoluteTime - trimStart);
 
   return (
-    <div className="min-h-screen min-h-[100dvh] flex bg-[#070B14] studio-shell-backdrop text-slate-100 overflow-x-clip">
+    <div className="min-h-screen min-h-[100dvh] flex bg-[var(--bg-canvas)] studio-shell-backdrop text-[var(--text-primary)] overflow-x-clip">
       <Sidebar
         activePage={activePage}
         onNavigate={navigateToPage}
@@ -1312,9 +1314,11 @@ export default function App() {
         projectCount={projects.length}
         libraryCount={librarySongs.length}
         hasAudioLoaded={hasAudioBuffer}
+        collapsed={sidebarCollapsed}
+        onToggleCollapse={() => setSidebarCollapsed((c) => !c)}
       />
 
-      <div className="flex-1 min-w-0 flex flex-col">
+      <div className="flex-1 min-w-0 flex flex-col pb-[calc(64px+env(safe-area-inset-bottom))] lg:pb-0">
         <TopBar
           activePage={activePage}
           activeProject={resolvedActiveProject}
@@ -1333,12 +1337,12 @@ export default function App() {
             aria-live="polite"
             className={`mx-3.5 sm:mx-6 mt-3 px-3.5 py-2.5 rounded-xl border flex flex-wrap items-center justify-between gap-2 text-xs ${
               exportLifecycle === 'failed'
-                ? 'bg-rose-500/10 border-rose-500/35 text-rose-100'
+                ? 'bg-[#F43F5E]/10 border-[#F43F5E]/35 text-rose-100'
                 : exportLifecycle === 'exporting'
-                  ? 'bg-amber-500/10 border-amber-500/35 text-amber-100'
+                  ? 'bg-[#E87A3E]/12 border-[#E87A3E]/40 text-[#FFD7BA]'
                   : exportLifecycle === 'recovery'
-                    ? 'bg-sky-500/10 border-sky-500/35 text-sky-100'
-                    : 'bg-emerald-500/10 border-emerald-500/35 text-emerald-100'
+                    ? 'bg-[#38BDF8]/10 border-[#38BDF8]/35 text-sky-100'
+                    : 'bg-[#22C55E]/10 border-[#22C55E]/35 text-emerald-100'
             }`}
           >
             <div className="min-w-0 flex items-center gap-2 flex-wrap">
@@ -1372,14 +1376,14 @@ export default function App() {
                       setExportLifecycle('download-started');
                       setExportLifecycleMsg(`Download triggered: ${lastExportedVideo.fileName}`);
                     }}
-                    className="px-2.5 py-1 rounded-md bg-amber-400 text-slate-950 font-semibold hover:bg-amber-300"
+                    className="min-h-[44px] sm:min-h-[36px] px-3 py-1.5 rounded-lg bg-[#E87A3E] text-[#0B0C0E] font-semibold hover:bg-[#F2915A] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FFD7BA] transition-colors cursor-pointer"
                   >
                     Download MP4
                   </button>
                   <button
                     type="button"
                     onClick={() => navigateToPage('youtube')}
-                    className="px-2.5 py-1 rounded-md bg-white/10 hover:bg-white/20 text-white font-medium"
+                    className="min-h-[44px] sm:min-h-[36px] px-3 py-1.5 rounded-lg bg-[var(--bg-elevated)] hover:bg-white/[0.1] border border-[var(--border-subtle)] text-zinc-100 font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E87A3E] transition-colors cursor-pointer"
                   >
                     YouTube
                   </button>
@@ -1389,7 +1393,7 @@ export default function App() {
                 <button
                   type="button"
                   onClick={() => setExportLifecycleBannerDismissed(true)}
-                  className="px-2 py-1 rounded-md text-slate-300 hover:text-white hover:bg-white/10"
+                  className="min-h-[44px] sm:min-h-[36px] px-2.5 py-1.5 rounded-lg text-zinc-300 hover:text-white hover:bg-white/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E87A3E] transition-colors cursor-pointer"
                 >
                   Dismiss
                 </button>
@@ -1399,7 +1403,7 @@ export default function App() {
         )}
 
         {interruptedJobs.length > 0 && (
-          <div className="mx-3.5 sm:mx-6 mt-3 p-3 rounded-xl bg-amber-500/10 border border-amber-500/35 flex flex-wrap items-center justify-between gap-2 text-xs text-amber-100">
+          <div className="mx-3.5 sm:mx-6 mt-3 p-3 rounded-xl bg-[#E87A3E]/10 border border-[#E87A3E]/35 flex flex-wrap items-center justify-between gap-2 text-xs text-[#FFD7BA]">
             <span>
               <strong>Interrupted — Ready to Re-run:</strong> {interruptedJobs.length} browser render job(s) stopped when the page was refreshed ({interruptedJobs[0].projectName}).
             </span>
@@ -1411,7 +1415,7 @@ export default function App() {
                 }
                 setInterruptedJobs([]);
               }}
-              className="px-2.5 py-1 rounded bg-white/10 hover:bg-white/20 text-amber-200 font-medium"
+              className="min-h-[44px] sm:min-h-[36px] px-3 py-1.5 rounded-lg bg-[var(--bg-elevated)] hover:bg-white/[0.1] border border-[#E87A3E]/30 text-[#FFD7BA] font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E87A3E] transition-colors cursor-pointer"
             >
               Dismiss
             </button>
@@ -1732,24 +1736,24 @@ export default function App() {
           {activePage === 'terms' && <TermsOfServicePage onNavigate={navigateToPage} />}
         </main>
 
-        <footer className="border-t border-white/[0.08] bg-[#070B14]/90 backdrop-blur-sm px-4 sm:px-8 pt-4 pb-[max(1rem,env(safe-area-inset-bottom))]">
-          <div className="max-w-[1320px] mx-auto flex flex-col sm:flex-row sm:flex-wrap items-start sm:items-center justify-between gap-3 text-xs text-slate-400">
-            <p className="text-slate-400">
+        <footer className="border-t border-[var(--border-subtle)] bg-[var(--bg-panel)]/90 backdrop-blur-sm px-4 sm:px-8 pt-4 pb-[max(1rem,env(safe-area-inset-bottom))]">
+          <div className="max-w-[1320px] mx-auto flex flex-col sm:flex-row sm:flex-wrap items-start sm:items-center justify-between gap-3 text-xs text-zinc-400">
+            <p className="text-zinc-400">
               © {new Date().getFullYear()}{' '}
               <span className="sainiwalaa-brand-text sainiwalaa-brand-text--subtle font-display font-bold tracking-wider uppercase">
                 SAINIWALAA
               </span>{' '}
-              <span className="text-amber-300/95 font-medium">Music Video Studio</span> · Browser-First Studio
+              <span className="text-[#F2915A] font-medium">Music Video Studio</span> · Browser-First Studio
             </p>
-            <nav aria-label="Legal and support links" className="flex flex-wrap items-center gap-x-4 gap-y-2">
+            <nav aria-label="Legal and support links" className="flex flex-wrap items-center gap-x-4 gap-y-1">
               <a
                 href="/privacy-policy"
                 onClick={(e) => {
                   e.preventDefault();
                   navigateToPage('privacy');
                 }}
-                className={`py-1 hover:text-amber-300 transition-colors ${
-                  activePage === 'privacy' ? 'text-amber-300 font-medium' : 'text-slate-300'
+                className={`inline-flex items-center min-h-[44px] sm:min-h-[32px] hover:text-[#F2915A] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E87A3E] rounded transition-colors ${
+                  activePage === 'privacy' ? 'text-[#F2915A] font-medium' : 'text-zinc-300'
                 }`}
               >
                 Privacy Policy
@@ -1760,8 +1764,8 @@ export default function App() {
                   e.preventDefault();
                   navigateToPage('terms');
                 }}
-                className={`py-1 hover:text-amber-300 transition-colors ${
-                  activePage === 'terms' ? 'text-amber-300 font-medium' : 'text-slate-300'
+                className={`inline-flex items-center min-h-[44px] sm:min-h-[32px] hover:text-[#F2915A] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E87A3E] rounded transition-colors ${
+                  activePage === 'terms' ? 'text-[#F2915A] font-medium' : 'text-zinc-300'
                 }`}
               >
                 Terms of Service
@@ -1769,8 +1773,8 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => navigateToPage('help')}
-                className={`py-1 hover:text-amber-300 transition-colors ${
-                  activePage === 'help' ? 'text-amber-300 font-medium' : 'text-slate-400'
+                className={`inline-flex items-center min-h-[44px] sm:min-h-[32px] hover:text-[#F2915A] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E87A3E] rounded transition-colors cursor-pointer ${
+                  activePage === 'help' ? 'text-[#F2915A] font-medium' : 'text-zinc-400'
                 }`}
               >
                 Help &amp; About
@@ -1779,6 +1783,12 @@ export default function App() {
           </div>
         </footer>
       </div>
+
+      <MobileBottomNav
+        activePage={activePage}
+        onNavigate={navigateToPage}
+        onOpenMenu={() => setMobileNavOpen(true)}
+      />
 
       <ExportModal
         open={exportModalOpen}

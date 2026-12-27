@@ -78,7 +78,7 @@ export function BrandLogo({
             />
           </picture>
         ) : (
-          <span className="flex w-full h-full items-center justify-center bg-[#091845] border-2 border-amber-400 text-amber-300 font-display font-bold text-xs tracking-wide">
+          <span className="flex w-full h-full items-center justify-center bg-[var(--bg-elevated)] border-2 border-[var(--accent-copper)] text-[#FFD7BA] font-display font-bold text-xs tracking-wide">
             SW
           </span>
         )}

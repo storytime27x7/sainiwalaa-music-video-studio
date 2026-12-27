@@ -63,43 +63,51 @@ export function TopBar({
             : null);
   const saveColor =
     saveState === 'quota-exceeded' || saveState === 'failed'
-      ? 'text-rose-400'
+      ? 'text-[#F43F5E]'
       : saveState === 'saved'
-        ? 'text-emerald-400'
-        : 'text-amber-400';
+        ? 'text-[#22C55E]'
+        : 'text-[#E87A3E]';
 
   return (
-    <header className="sticky top-0 z-30 flex items-center justify-between gap-2.5 sm:gap-4 px-3.5 sm:px-6 py-3 sm:py-3.5 bg-[#070B14]/88 backdrop-blur-md border-b border-white/[0.08]">
+    <header className="sticky top-0 z-30 min-h-[56px] flex items-center justify-between gap-2.5 sm:gap-4 px-3 sm:px-6 py-2.5 sm:py-3 bg-[var(--bg-canvas)]/92 backdrop-blur-md border-b border-[var(--border-subtle)]">
       <div className="flex items-center gap-2 sm:gap-3 min-w-0 flex-1">
         <button
           type="button"
           onClick={onOpenMobileNav}
           aria-label="Open menu"
-          className="lg:hidden min-h-[40px] min-w-[40px] flex items-center justify-center shrink-0 rounded-lg p-2 text-slate-300 hover:bg-white/[0.06] border border-white/[0.08]"
+          className="lg:hidden min-h-[44px] min-w-[44px] flex items-center justify-center shrink-0 rounded-lg text-zinc-300 hover:bg-white/[0.06] hover:text-zinc-100 border border-[var(--border-subtle)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E87A3E] cursor-pointer transition-colors"
         >
           <Menu className="h-5 w-5" />
         </button>
 
         <div className="min-w-0 flex-1">
-          <div className="flex items-center gap-1.5 sm:gap-2 text-xs text-slate-400 min-w-0">
-            <span className="font-medium text-slate-200 sm:font-normal sm:text-slate-400 truncate">
+          <div className="flex items-center gap-1.5 sm:gap-2 text-xs text-zinc-400 min-w-0">
+            <span className="font-semibold text-zinc-100 sm:font-normal sm:text-zinc-400 truncate">
               {PAGE_TITLES[activePage]}
             </span>
-            <span aria-hidden="true" className="hidden sm:inline shrink-0">/</span>
-            <span className="hidden sm:inline truncate max-w-[220px] md:max-w-[300px] text-slate-200 font-medium">
+            <span aria-hidden="true" className="hidden sm:inline shrink-0 text-zinc-600">
+              /
+            </span>
+            <span className="hidden sm:inline truncate max-w-[220px] md:max-w-[300px] text-zinc-100 font-medium">
               {activeProject.name}
             </span>
           </div>
-          <p className="sm:hidden text-[11px] text-slate-400 truncate leading-tight">
+          <p className="sm:hidden text-[11px] text-zinc-400 truncate leading-tight">
             {activeProject.name}
           </p>
-          <div className="hidden sm:flex items-center gap-2 text-[11px] text-slate-400 font-mono tabular-nums mt-0.5">
-            <span>{formatInfo.width}×{formatInfo.height}</span>
-            <span aria-hidden="true">·</span>
+          <div className="hidden sm:flex items-center gap-2 text-[11px] text-zinc-400 font-mono tabular-nums mt-0.5">
+            <span>
+              {formatInfo.width}×{formatInfo.height}
+            </span>
+            <span aria-hidden="true" className="text-zinc-600">
+              ·
+            </span>
             <span>{activeProject.fps} FPS</span>
             {saveBadge && (
               <>
-                <span aria-hidden="true">·</span>
+                <span aria-hidden="true" className="text-zinc-600">
+                  ·
+                </span>
                 <span className={saveColor}>{saveBadge}</span>
               </>
             )}
@@ -113,15 +121,15 @@ export function TopBar({
             <button
               type="button"
               onClick={onSaveProject}
-              className="hidden sm:inline-flex items-center gap-2 px-3.5 py-2 min-h-[40px] rounded-lg text-xs font-medium text-slate-200 bg-white/[0.05] hover:bg-white/[0.09] border border-white/[0.08] transition-colors whitespace-nowrap shrink-0"
+              className="hidden sm:inline-flex items-center gap-2 px-3.5 py-2 min-h-[44px] rounded-lg text-xs font-medium text-zinc-200 bg-[var(--bg-elevated)] hover:bg-white/[0.08] border border-[var(--border-subtle)] hover:border-[var(--border-strong)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E87A3E] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
-              <Save className="h-3.5 w-3.5 text-amber-400" />
+              <Save className="h-3.5 w-3.5 text-[#E87A3E]" />
               Save Local
             </button>
             <button
               type="button"
               onClick={onOpenExport}
-              className="inline-flex items-center gap-1.5 sm:gap-2 px-3 sm:px-4 py-2 min-h-[40px] rounded-lg text-xs font-semibold text-slate-950 bg-amber-400 hover:bg-amber-300 shadow-sm shadow-amber-500/20 transition-colors whitespace-nowrap shrink-0"
+              className="inline-flex items-center gap-1.5 sm:gap-2 px-3.5 sm:px-4 py-2 min-h-[44px] rounded-lg text-xs font-semibold text-[#0B0C0E] bg-[#E87A3E] hover:bg-[#F2915A] shadow-sm shadow-[#E87A3E]/25 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FFD7BA] focus-visible:ring-offset-2 focus-visible:ring-offset-[#0B0C0E] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
               <Download className="h-3.5 w-3.5" />
               Export MP4
@@ -131,7 +139,7 @@ export function TopBar({
           <button
             type="button"
             onClick={onNewProject}
-            className="inline-flex items-center gap-1.5 sm:gap-2 px-3 sm:px-4 py-2 min-h-[40px] rounded-lg text-xs font-semibold text-slate-950 bg-amber-400 hover:bg-amber-300 shadow-sm shadow-amber-500/20 transition-colors whitespace-nowrap shrink-0"
+            className="inline-flex items-center gap-1.5 sm:gap-2 px-3.5 sm:px-4 py-2 min-h-[44px] rounded-lg text-xs font-semibold text-[#0B0C0E] bg-[#E87A3E] hover:bg-[#F2915A] shadow-sm shadow-[#E87A3E]/25 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FFD7BA] focus-visible:ring-offset-2 focus-visible:ring-offset-[#0B0C0E] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
           >
             <Plus className="h-3.5 w-3.5 shrink-0" />
             <span className="xs:hidden">New Video</span>
