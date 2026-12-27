@@ -1,11 +1,14 @@
 import { useEffect, useRef, useState } from 'react';
 import {
+  Check,
   Library,
   Music,
   Pause,
   Play,
+  RefreshCw,
   Repeat,
   RotateCcw,
+  Search,
   Sparkles,
   Trash2,
   Undo2,
@@ -37,6 +40,12 @@ import {
   createDefaultVideoEffectPresetsConfig,
 } from '../utils/videoEffectPresets';
 import { formatTime } from '../utils/srt';
+import {
+  filterBuiltInTracks,
+  loadBuiltInMusicManifest,
+  type BuiltInMusicTrack,
+  type MissingBuiltInMusicTrack,
+} from '../utils/builtInMusicLibrary';
 
 export type QuickToolTab = 'none' | 'bg-music' | 'cartoon-dance' | 'video-effects';
 
@@ -120,6 +129,7 @@ interface StudioQuickToolsBarProps {
   onPreviewCombinedAudio: () => void;
   onUploadBgMusic: (file: File) => Promise<void>;
   onSelectLibraryBgMusic: (song: LibrarySong) => Promise<void>;
+  onSelectBuiltInBgMusic?: (track: BuiltInMusicTrack) => Promise<void>;
   onRemoveBgMusic: () => void;
   onUpdateBgMusicConfig: (patch: Partial<BgMusicConfig>) => void;
   onUploadSfx: (file: File) => Promise<void>;
@@ -149,6 +159,7 @@ export function StudioQuickToolsBar({
   onPreviewCombinedAudio,
   onUploadBgMusic,
   onSelectLibraryBgMusic,
+  onSelectBuiltInBgMusic,
   onRemoveBgMusic,
   onUpdateBgMusicConfig,
   onUploadSfx,
@@ -163,8 +174,51 @@ export function StudioQuickToolsBar({
   const [openTab, setOpenTab] = useState<QuickToolTab>(defaultOpenTab);
   const [busyMsg, setBusyMsg] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [builtInTracks, setBuiltInTracks] = useState<BuiltInMusicTrack[]>([]);
+  const [missingBuiltInTracks, setMissingBuiltInTracks] = useState<MissingBuiltInMusicTrack[]>([]);
+  const [builtInLoading, setBuiltInLoading] = useState(false);
+  const [builtInError, setBuiltInError] = useState<string | null>(null);
+  const [builtInSearch, setBuiltInSearch] = useState('');
+  const [selectedBuiltInId, setSelectedBuiltInId] = useState<string | null>(null);
+  const [previewingTrackId, setPreviewingTrackId] = useState<string | null>(null);
+  const previewAudioRef = useRef<HTMLAudioElement | null>(null);
   const bgFileRef = useRef<HTMLInputElement | null>(null);
   const sfxFileRef = useRef<HTMLInputElement | null>(null);
+
+  const stopBuiltInPreview = () => {
+    const audio = previewAudioRef.current;
+    if (audio) {
+      audio.pause();
+      audio.currentTime = 0;
+      previewAudioRef.current = null;
+    }
+    setPreviewingTrackId(null);
+  };
+
+  const refreshBuiltInLibrary = async () => {
+    setBuiltInLoading(true);
+    setBuiltInError(null);
+    const result = await loadBuiltInMusicManifest();
+    setBuiltInTracks(result.playable);
+    setMissingBuiltInTracks(result.missing);
+    setBuiltInError(result.error ?? null);
+    setBuiltInLoading(false);
+  };
+
+  useEffect(() => {
+    if (openTab === 'bg-music') {
+      void refreshBuiltInLibrary();
+    } else {
+      stopBuiltInPreview();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [openTab]);
+
+  useEffect(() => {
+    return () => {
+      stopBuiltInPreview();
+    };
+  }, []);
 
   const bgCfg = project.bgMusicConfig ?? null;
   const sfxCfg = project.sfxConfig ?? null;
@@ -197,6 +251,7 @@ export function StudioQuickToolsBar({
   };
 
   const handleLibraryPick = async (song: LibrarySong) => {
+    stopBuiltInPreview();
     setErrorMsg(null);
     setBusyMsg(`Loading "${song.name}"...`);
     try {
@@ -207,6 +262,61 @@ export function StudioQuickToolsBar({
       setBusyMsg(null);
     }
   };
+
+  const handleToggleBuiltInPreview = (track: BuiltInMusicTrack) => {
+    setErrorMsg(null);
+    if (previewingTrackId === track.id) {
+      stopBuiltInPreview();
+      return;
+    }
+    stopBuiltInPreview();
+    try {
+      const audio = new Audio(track.filePath);
+      audio.onended = () => {
+        if (previewAudioRef.current === audio) {
+          previewAudioRef.current = null;
+          setPreviewingTrackId(null);
+        }
+      };
+      audio.onerror = () => {
+        if (previewAudioRef.current === audio) {
+          previewAudioRef.current = null;
+          setPreviewingTrackId(null);
+        }
+        setErrorMsg(`Preview failed: "${track.filePath}" could not be played.`);
+      };
+      previewAudioRef.current = audio;
+      setPreviewingTrackId(track.id);
+      void audio.play().catch(() => {
+        if (previewAudioRef.current === audio) {
+          previewAudioRef.current = null;
+          setPreviewingTrackId(null);
+        }
+        setErrorMsg(`Preview could not start for "${track.title}".`);
+      });
+    } catch {
+      setErrorMsg(`Preview could not start for "${track.title}".`);
+    }
+  };
+
+  const handleAddBuiltInToVideo = async (track: BuiltInMusicTrack) => {
+    if (!onSelectBuiltInBgMusic) return;
+    stopBuiltInPreview();
+    setSelectedBuiltInId(track.id);
+    setErrorMsg(null);
+    setBusyMsg(`Adding "${track.title}" to video...`);
+    try {
+      await onSelectBuiltInBgMusic(track);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Could not load built-in background music.');
+    } finally {
+      setBusyMsg(null);
+    }
+  };
+
+  const filteredBuiltInTracks = filterBuiltInTracks(builtInTracks, builtInSearch);
+  const selectedBuiltInTrack =
+    builtInTracks.find((t) => t.id === (selectedBuiltInId ?? bgCfg?.builtInTrackId ?? null)) ?? null;
 
   const handleSfxPick = async (file: File | undefined) => {
     if (!file) return;
@@ -485,14 +595,6 @@ export function StudioQuickToolsBar({
                 2. Background Music (MP3 / WAV)
               </span>
               <div className="flex flex-wrap items-center gap-1.5">
-                <button
-                  type="button"
-                  onClick={() => bgFileRef.current?.click()}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[11px] font-semibold bg-amber-400 text-slate-950 hover:bg-amber-300 cursor-pointer"
-                >
-                  <Upload className="h-3.5 w-3.5" />
-                  {bgCfg ? 'Replace Music' : 'Upload MP3 / WAV'}
-                </button>
                 {bgCfg && (
                   <button
                     type="button"
@@ -506,34 +608,207 @@ export function StudioQuickToolsBar({
               </div>
             </div>
 
-            {/* Music Library Picker */}
-            {librarySongs.length > 0 && (
-              <div className="space-y-1.5">
-                <p className="text-[11px] text-slate-400 flex items-center gap-1">
-                  <Library className="h-3 w-3 text-amber-400" />
-                  Or select from your Music Library:
+            {/* Built-in Music Library (verified from public/music/manifest.json) */}
+            <div className="rounded-lg bg-[#080C17] border border-white/[0.08] p-2.5 space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5 min-w-0">
+                  <Library className="h-3.5 w-3.5 text-amber-400 shrink-0" />
+                  <span className="text-[11px] font-semibold text-white">
+                    Built-in Music Library
+                  </span>
+                  <span className="text-[10px] font-mono text-slate-400">
+                    ({builtInTracks.length} {builtInTracks.length === 1 ? 'track' : 'tracks'})
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => void refreshBuiltInLibrary()}
+                  disabled={builtInLoading}
+                  className="inline-flex items-center gap-1 px-2 py-1 rounded-md text-[10px] bg-white/[0.05] hover:bg-white/[0.1] disabled:opacity-40 text-slate-200 border border-white/[0.08] cursor-pointer"
+                >
+                  <RefreshCw className={`h-3 w-3 ${builtInLoading ? 'animate-spin' : ''}`} />
+                  Refresh
+                </button>
+              </div>
+
+              <div className="relative">
+                <Search className="h-3.5 w-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  type="search"
+                  value={builtInSearch}
+                  onChange={(e) => setBuiltInSearch(e.target.value)}
+                  placeholder="Search built-in music..."
+                  aria-label="Search built-in music library"
+                  className="w-full rounded-lg bg-[#0D1322] border border-white/[0.08] pl-8 pr-3 py-1.5 text-[11px] text-slate-100 placeholder:text-slate-500 focus:outline-none focus:border-amber-400/60"
+                />
+              </div>
+
+              {selectedBuiltInTrack && (
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-md bg-emerald-500/10 border border-emerald-500/30 px-2.5 py-1.5 text-[11px]">
+                  <span className="text-emerald-100 truncate">
+                    Selected: <span className="font-semibold">{selectedBuiltInTrack.title}</span>
+                    {selectedBuiltInTrack.duration !== undefined
+                      ? ` · ${formatTime(selectedBuiltInTrack.duration)}`
+                      : ''}
+                  </span>
+                  {bgCfg?.builtInTrackId === selectedBuiltInTrack.id && (
+                    <span className="text-[10px] font-mono text-emerald-300 shrink-0">Added to Video</span>
+                  )}
+                </div>
+              )}
+
+              {builtInError && (
+                <p className="text-[11px] text-rose-300 bg-rose-500/10 border border-rose-500/25 rounded-md px-2.5 py-1.5">
+                  {builtInError}
                 </p>
-                <div className="flex flex-wrap gap-1.5">
-                  {librarySongs.map((song) => {
-                    const selected = bgCfg?.librarySongId === song.id;
+              )}
+
+              {missingBuiltInTracks.length > 0 && (
+                <div className="text-[11px] text-amber-200 bg-amber-500/10 border border-amber-500/25 rounded-md px-2.5 py-1.5 space-y-1">
+                  <p className="font-semibold">
+                    Missing or inaccessible files ({missingBuiltInTracks.length}) — hidden from playback:
+                  </p>
+                  <p className="font-mono text-[10px] text-amber-100/90 break-all">
+                    {missingBuiltInTracks.map((m) => m.filePath).join(', ')}
+                  </p>
+                </div>
+              )}
+
+              {builtInLoading ? (
+                <p className="text-[11px] text-slate-400 py-2">Checking built-in music assets...</p>
+              ) : filteredBuiltInTracks.length === 0 ? (
+                <p className="text-[11px] text-slate-400 leading-relaxed rounded-md bg-[#0D1322] border border-dashed border-white/[0.1] px-2.5 py-2.5">
+                  {builtInTracks.length === 0
+                    ? 'No MP3/WAV files are currently present in public/music/. Add real audio files to public/music/ and list them in public/music/manifest.json, or use Local Uploads below.'
+                    : `No built-in tracks match "${builtInSearch}".`}
+                </p>
+              ) : (
+                <div className="max-h-56 overflow-y-auto space-y-1.5 pr-0.5">
+                  {filteredBuiltInTracks.map((track) => {
+                    const isSelected = selectedBuiltInId === track.id;
+                    const isAdded = bgCfg?.source === 'builtin' && bgCfg?.builtInTrackId === track.id;
+                    const isPreviewing = previewingTrackId === track.id;
                     return (
-                      <button
-                        key={song.id}
-                        type="button"
-                        onClick={() => void handleLibraryPick(song)}
-                        className={`px-2.5 py-1.5 rounded-lg text-[11px] border transition-colors cursor-pointer ${
-                          selected
-                            ? 'bg-emerald-500/20 border-emerald-400 text-emerald-100'
-                            : 'bg-[#080C17] border-white/[0.08] text-slate-300 hover:border-amber-400/45'
+                      <div
+                        key={track.id}
+                        className={`rounded-lg border p-2 flex flex-col gap-2 transition-colors ${
+                          isAdded
+                            ? 'bg-emerald-500/10 border-emerald-400/50'
+                            : isSelected
+                              ? 'bg-amber-400/10 border-amber-400/50'
+                              : 'bg-[#0D1322] border-white/[0.08]'
                         }`}
                       >
-                        {song.name} · {formatTime(song.duration)}
-                      </button>
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="min-w-0">
+                            <p className="text-[11px] font-semibold text-white truncate">
+                              {track.title}
+                            </p>
+                            <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[10px] text-slate-400">
+                              {track.artist && <span>{track.artist}</span>}
+                              {track.duration !== undefined && (
+                                <span className="font-mono text-slate-300">{formatTime(track.duration)}</span>
+                              )}
+                              {track.license && <span>{track.license}</span>}
+                            </div>
+                            {track.attribution && (
+                              <p className="text-[10px] text-slate-500 truncate">{track.attribution}</p>
+                            )}
+                          </div>
+                          {isAdded && (
+                            <span className="inline-flex items-center gap-0.5 text-[10px] font-mono text-emerald-300 shrink-0">
+                              <Check className="h-3 w-3" />
+                              In Video
+                            </span>
+                          )}
+                        </div>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => handleToggleBuiltInPreview(track)}
+                            className={`inline-flex items-center gap-1 px-2 py-1 rounded-md text-[10px] border cursor-pointer ${
+                              isPreviewing
+                                ? 'bg-amber-400 text-slate-950 border-amber-300 font-semibold'
+                                : 'bg-[#080C17] text-slate-200 border-white/[0.1] hover:border-amber-400/50'
+                            }`}
+                          >
+                            {isPreviewing ? <Pause className="h-3 w-3" /> : <Play className="h-3 w-3" />}
+                            {isPreviewing ? 'Pause' : 'Play Preview'}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setSelectedBuiltInId(track.id)}
+                            className={`px-2 py-1 rounded-md text-[10px] border cursor-pointer ${
+                              isSelected
+                                ? 'bg-white/[0.15] text-white border-white/[0.25] font-semibold'
+                                : 'bg-[#080C17] text-slate-300 border-white/[0.1] hover:border-white/[0.25]'
+                            }`}
+                          >
+                            {isSelected ? 'Selected' : 'Select'}
+                          </button>
+                          <button
+                            type="button"
+                            disabled={!onSelectBuiltInBgMusic}
+                            onClick={() => void handleAddBuiltInToVideo(track)}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[10px] font-semibold bg-emerald-400 text-slate-950 hover:bg-emerald-300 disabled:opacity-40 cursor-pointer ml-auto"
+                          >
+                            Add to Video
+                          </button>
+                        </div>
+                      </div>
                     );
                   })}
                 </div>
+              )}
+            </div>
+
+            {/* Local Uploads & Browser-Local Music Library */}
+            <div className="rounded-lg bg-[#080C17] border border-white/[0.08] p-2.5 space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5">
+                  <Upload className="h-3.5 w-3.5 text-emerald-400 shrink-0" />
+                  <span className="text-[11px] font-semibold text-white">Local Uploads</span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    stopBuiltInPreview();
+                    bgFileRef.current?.click();
+                  }}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[11px] font-semibold bg-amber-400 text-slate-950 hover:bg-amber-300 cursor-pointer"
+                >
+                  <Upload className="h-3.5 w-3.5" />
+                  {bgCfg ? 'Replace Music' : 'Upload MP3 / WAV'}
+                </button>
               </div>
-            )}
+
+              {librarySongs.length > 0 && (
+                <div className="space-y-1.5 pt-1 border-t border-white/[0.06]">
+                  <p className="text-[10px] text-slate-400">
+                    Your browser-local Music Library uploads:
+                  </p>
+                  <div className="flex flex-wrap gap-1.5">
+                    {librarySongs.map((song) => {
+                      const selected = bgCfg?.source === 'library' && bgCfg?.librarySongId === song.id;
+                      return (
+                        <button
+                          key={song.id}
+                          type="button"
+                          onClick={() => void handleLibraryPick(song)}
+                          className={`px-2.5 py-1.5 rounded-lg text-[11px] border transition-colors cursor-pointer ${
+                            selected
+                              ? 'bg-emerald-500/20 border-emerald-400 text-emerald-100'
+                              : 'bg-[#0D1322] border-white/[0.08] text-slate-300 hover:border-amber-400/45'
+                          }`}
+                        >
+                          {song.name} · {formatTime(song.duration)}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+            </div>
 
             {bgCfg && (
               <div className="space-y-3 pt-1 border-t border-white/[0.06]">

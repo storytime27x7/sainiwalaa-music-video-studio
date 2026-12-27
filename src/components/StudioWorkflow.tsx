@@ -45,6 +45,7 @@ import { PreviewStage } from './PreviewStage';
 import { ShortFormDurationBar } from './ShortFormDurationBar';
 import { SlideTemplateEditor } from './SlideTemplateEditor';
 import { StudioQuickToolsBar } from './StudioQuickToolsBar';
+import type { BuiltInMusicTrack } from '../utils/builtInMusicLibrary';
 import { TimelinePanel } from './TimelinePanel';
 import { VideoDesignerPanel, type DesignSection } from './VideoDesignerPanel';
 import { createDefaultHookConfig, inferHookCategoryFromTemplate } from '../utils/hookEngine';
@@ -92,6 +93,7 @@ interface StudioWorkflowProps {
   onPreviewCombinedAudio?: () => void;
   onUploadBgMusic?: (file: File) => Promise<void>;
   onSelectLibraryBgMusic?: (song: LibrarySong) => Promise<void>;
+  onSelectBuiltInBgMusic?: (track: BuiltInMusicTrack) => Promise<void>;
   onRemoveBgMusic?: () => void;
   onUpdateBgMusicConfig?: (patch: Partial<BgMusicConfig>) => void;
   onUploadSfx?: (file: File) => Promise<void>;
@@ -153,6 +155,7 @@ export function StudioWorkflow({
   onPreviewCombinedAudio,
   onUploadBgMusic,
   onSelectLibraryBgMusic,
+  onSelectBuiltInBgMusic,
   onRemoveBgMusic,
   onUpdateBgMusicConfig,
   onUploadSfx,
@@ -534,6 +537,7 @@ export function StudioWorkflow({
                     onPreviewCombinedAudio={() => onPreviewCombinedAudio?.()}
                     onUploadBgMusic={onUploadBgMusic}
                     onSelectLibraryBgMusic={onSelectLibraryBgMusic}
+                    onSelectBuiltInBgMusic={onSelectBuiltInBgMusic}
                     onRemoveBgMusic={onRemoveBgMusic}
                     onUpdateBgMusicConfig={onUpdateBgMusicConfig}
                     onUploadSfx={onUploadSfx}
@@ -720,6 +724,7 @@ export function StudioWorkflow({
                 onPreviewCombinedAudio={() => onPreviewCombinedAudio?.()}
                 onUploadBgMusic={onUploadBgMusic}
                 onSelectLibraryBgMusic={onSelectLibraryBgMusic}
+                onSelectBuiltInBgMusic={onSelectBuiltInBgMusic}
                 onRemoveBgMusic={onRemoveBgMusic}
                 onUpdateBgMusicConfig={onUpdateBgMusicConfig}
                 onUploadSfx={onUploadSfx}

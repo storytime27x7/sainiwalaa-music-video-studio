@@ -1,5 +1,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import {
+  fetchBuiltInTrackAsFile,
+  filterBuiltInTracks,
+  isSafeBuiltInMusicPath,
+  loadBuiltInMusicManifest,
+  normalizeBuiltInManifest,
+} from '../src/utils/builtInMusicLibrary.ts';
 import {
   sanitizeHashtags,
   sanitizeMultilineText,
@@ -3657,5 +3666,139 @@ test('BUG 2 Regression: 25ms equal-power BG loop seam crossfade eliminates oppos
   assert.equal(bundlePlan.duration, 3225);
   assert.ok(bundlePlan.totalSegments > 1);
 });
+
+test('builtInMusicLibrary: real public/music/manifest.json parses cleanly with zero fake tracks', () => {
+  const manifestPath = path.resolve(process.cwd(), 'public/music/manifest.json');
+  assert.ok(fs.existsSync(manifestPath), 'public/music/manifest.json must exist');
+  const raw = JSON.parse(fs.readFileSync(manifestPath, 'utf-8')) as unknown;
+  const tracks = normalizeBuiltInManifest(raw);
+  // Every listed track MUST actually exist on disk (no fake or missing playable entries)
+  for (const t of tracks) {
+    const diskPath = path.resolve(process.cwd(), 'public', t.filePath.replace(/^\/+/, ''));
+    assert.ok(fs.existsSync(diskPath), `Manifest references missing audio file: ${t.filePath}`);
+  }
+  // Confirm zero unreferenced audio files exist silently inside public/music
+  const musicDir = path.resolve(process.cwd(), 'public/music');
+  const audioFiles = fs
+    .readdirSync(musicDir)
+    .filter((f) => /\.(mp3|wav|m4a|ogg|aac|flac)$/i.test(f));
+  assert.equal(tracks.length, audioFiles.length);
+});
+
+test('builtInMusicLibrary: validates safe paths, rejects traversal/external URLs, and never invents metadata', () => {
+  assert.equal(isSafeBuiltInMusicPath('/music/calm-flute.mp3'), true);
+  assert.equal(isSafeBuiltInMusicPath('/music/sub/tabla_loop.wav'), true);
+  assert.equal(isSafeBuiltInMusicPath('/music/../secret.mp3'), false);
+  assert.equal(isSafeBuiltInMusicPath('/music/song.mp3?foo=bar'), false);
+  assert.equal(isSafeBuiltInMusicPath('https://evil.example.com/song.mp3'), false);
+  assert.equal(isSafeBuiltInMusicPath('/music/not-audio.txt'), false);
+  assert.equal(isSafeBuiltInMusicPath('/assets/song.mp3'), false);
+
+  const normalized = normalizeBuiltInManifest({
+    version: 1,
+    tracks: [
+      { id: 't1', title: 'Minimal Track', filePath: '/music/minimal.mp3' },
+      {
+        id: 't1',
+        title: 'Duplicate ID Should Drop',
+        filePath: '/music/dup.mp3',
+      },
+      {
+        id: 't2',
+        title: 'Full Metadata Track',
+        artist: 'Known Artist',
+        duration: 124.5,
+        filePath: '/music/full.wav',
+        license: 'CC BY 4.0',
+        attribution: 'Supplied credit line',
+      },
+      { id: 'bad1', title: 'Traversal', filePath: '/music/../evil.mp3' },
+      { id: 'bad2', title: 'Missing Path' },
+      { id: 'bad3', title: 'Wrong Ext', filePath: '/music/pic.png' },
+    ],
+  });
+
+  assert.equal(normalized.length, 2);
+  // Minimal track MUST NOT have invented artist/license/attribution/duration
+  assert.equal(normalized[0].id, 't1');
+  assert.equal(normalized[0].artist, undefined);
+  assert.equal(normalized[0].license, undefined);
+  assert.equal(normalized[0].attribution, undefined);
+  assert.equal(normalized[0].duration, undefined);
+  assert.equal(normalized[0].mimeType, 'audio/mpeg');
+
+  assert.equal(normalized[1].id, 't2');
+  assert.equal(normalized[1].artist, 'Known Artist');
+  assert.equal(normalized[1].duration, 124.5);
+  assert.equal(normalized[1].license, 'CC BY 4.0');
+  assert.equal(normalized[1].attribution, 'Supplied credit line');
+  assert.equal(normalized[1].mimeType, 'audio/wav');
+
+  // Search filtering
+  assert.equal(filterBuiltInTracks(normalized, 'known').length, 1);
+  assert.equal(filterBuiltInTracks(normalized, 'cc by').length, 1);
+  assert.equal(filterBuiltInTracks(normalized, 'minimal.mp3').length, 1);
+  assert.equal(filterBuiltInTracks(normalized, 'nonexistent').length, 0);
+  assert.equal(filterBuiltInTracks(normalized, '   ').length, 2);
+});
+
+test('builtInMusicLibrary: reports 404 and SPA HTML fallbacks as missing instead of playable', async () => {
+  const mockFetch = async (url: string, init?: RequestInit): Promise<Response> => {
+    if (url === '/music/manifest.json') {
+      return new Response(
+        JSON.stringify({
+          version: 1,
+          tracks: [
+            { id: 'ok-1', title: 'Valid Track', filePath: '/music/valid.mp3' },
+            { id: 'miss-404', title: 'Missing 404', filePath: '/music/gone.mp3' },
+            { id: 'miss-spa', title: 'SPA Fallback', filePath: '/music/spa-html.wav' },
+          ],
+        }),
+        { status: 200, headers: { 'content-type': 'application/json' } },
+      );
+    }
+    if (init?.method === 'HEAD' && url === '/music/valid.mp3') {
+      return new Response(null, { status: 200, headers: { 'content-type': 'audio/mpeg' } });
+    }
+    if (url === '/music/valid.mp3') {
+      return new Response(new Uint8Array([0x49, 0x44, 0x33, 0x03]), {
+        status: 200,
+        headers: { 'content-type': 'audio/mpeg' },
+      });
+    }
+    if (url === '/music/gone.mp3') {
+      return new Response(null, { status: 404, headers: { 'content-type': 'text/plain' } });
+    }
+    if (url === '/music/spa-html.wav') {
+      return new Response('<!doctype html><html></html>', {
+        status: 200,
+        headers: { 'content-type': 'text/html; charset=utf-8' },
+      });
+    }
+    return new Response(null, { status: 404 });
+  };
+
+  const result = await loadBuiltInMusicManifest(mockFetch);
+  assert.equal(result.manifestFound, true);
+  assert.equal(result.playable.length, 1);
+  assert.equal(result.playable[0].id, 'ok-1');
+  assert.equal(result.missing.length, 2);
+  assert.deepEqual(
+    result.missing.map((m) => m.id).sort(),
+    ['miss-404', 'miss-spa'],
+  );
+
+  // Valid fetch produces real File; missing HTML fallback rejects cleanly
+  const validFile = await fetchBuiltInTrackAsFile(result.playable[0], mockFetch);
+  assert.equal(validFile.name, 'valid.mp3');
+  assert.equal(validFile.type, 'audio/mpeg');
+  assert.equal(validFile.size, 4);
+
+  await assert.rejects(
+    () => fetchBuiltInTrackAsFile({ id: 'miss-spa', title: 'SPA', filePath: '/music/spa-html.wav' }, mockFetch),
+    /missing or invalid/i,
+  );
+});
+
 
 

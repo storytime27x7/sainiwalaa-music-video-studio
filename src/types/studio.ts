@@ -1030,9 +1030,10 @@ export interface BgMusicConfig {
   loop: boolean;
   fadeIn: number; // seconds
   fadeOut: number; // seconds
-  source?: 'upload' | 'library';
+  source?: 'upload' | 'library' | 'builtin';
   librarySongId?: string;
   libraryMediaKey?: string;
+  builtInTrackId?: string;
 }
 
 export interface SfxConfig {

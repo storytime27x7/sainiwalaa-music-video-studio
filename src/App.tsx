@@ -44,6 +44,10 @@ import {
   CompanionAudioPlayer,
   extractWaveformPeaks,
 } from './utils/audioAnalysis';
+import {
+  fetchBuiltInTrackAsFile,
+  type BuiltInMusicTrack,
+} from './utils/builtInMusicLibrary';
 import { createDefaultHookConfig, inferHookCategoryFromTemplate } from './utils/hookEngine';
 import {
   DEFAULT_SHORT_FORM_DURATION_SEC,
@@ -748,6 +752,45 @@ export default function App() {
     }
   };
 
+  const handleSelectBuiltInBgMusic = async (track: BuiltInMusicTrack) => {
+    const file = await fetchBuiltInTrackAsFile(track);
+    const buf = await audioEngine.decodeFileStandalone(file);
+    companionAudio.attachContext(audioEngine.getAudioContext());
+    companionAudio.setBgBuffer(buf);
+    setBgMusicBuffer(buf);
+    if (settings.autoSaveLocal) {
+      void saveProjectMedia(resolvedActiveProject.id, 'bgMusic', file, file.name);
+    }
+    pushQuickUndo(resolvedActiveProject);
+    const nextCfg: BgMusicConfig = {
+      enabled: true,
+      fileName: track.title,
+      fileSize: file.size,
+      mimeType: file.type || track.mimeType || 'audio/mpeg',
+      duration: buf.duration,
+      trimStart: 0,
+      trimEnd: buf.duration,
+      volume: resolvedActiveProject.bgMusicConfig?.volume ?? 0.35,
+      muted: false,
+      loop: resolvedActiveProject.bgMusicConfig?.loop ?? true,
+      fadeIn: resolvedActiveProject.bgMusicConfig?.fadeIn ?? 1.5,
+      fadeOut: resolvedActiveProject.bgMusicConfig?.fadeOut ?? 2.0,
+      source: 'builtin',
+      builtInTrackId: track.id,
+    };
+    updateActiveProject((p) => {
+      const dur = p.audioMeta ? Math.max(0.5, p.audioMeta.trimEnd - p.audioMeta.trimStart) : 180;
+      const next = { ...p, bgMusicConfig: nextCfg };
+      return { ...next, tracks: syncDynamicTimelineTracks(next, dur) };
+    });
+    if (isPlaying) {
+      startCompanionForTime(audioEngine.getCurrentAbsoluteTime(), {
+        ...resolvedActiveProject,
+        bgMusicConfig: nextCfg,
+      });
+    }
+  };
+
   const handleRemoveBgMusic = () => {
     pushQuickUndo(resolvedActiveProject);
     companionAudio.setBgBuffer(null);
@@ -1432,6 +1475,7 @@ export default function App() {
               onPreviewCombinedAudio={handlePreviewTrim}
               onUploadBgMusic={handleUploadBgMusic}
               onSelectLibraryBgMusic={handleSelectLibraryBgMusic}
+              onSelectBuiltInBgMusic={handleSelectBuiltInBgMusic}
               onRemoveBgMusic={handleRemoveBgMusic}
               onUpdateBgMusicConfig={handleUpdateBgMusicConfig}
               onUploadSfx={handleUploadSfx}
