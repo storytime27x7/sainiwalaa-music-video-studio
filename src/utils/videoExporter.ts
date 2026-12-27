@@ -18,7 +18,10 @@ import {
 import {
   computeDeterministicAudioFrame,
   encodeAudioBufferToWav,
+  extractPcmFromAudioBuffer,
   extractTrimmedStereoPlanar,
+  mixStudioExportAudioWav,
+  mixStudioExportStereoPcm,
   type AudioAnalysisFrame,
 } from './audioAnalysis';
 import {
@@ -160,6 +163,8 @@ export interface ClassifiedExportError {
 export interface ExportOptions {
   project: StudioProject;
   audioBuffer: AudioBuffer;
+  bgMusicBuffer?: AudioBuffer | null;
+  sfxBuffer?: AudioBuffer | null;
   format: AspectFormat;
   resolution?: ExportResolution;
   fps: 24 | 30;
@@ -1152,6 +1157,8 @@ async function getOrLoadFfmpeg(
 async function exportWithWebCodecs(params: {
   project: StudioProject;
   audioBuffer: AudioBuffer;
+  bgMusicBuffer?: AudioBuffer | null;
+  sfxBuffer?: AudioBuffer | null;
   plan: ExportPlan;
   codecConfig: WebCodecsSelection;
   trimStart: number;
@@ -1172,6 +1179,8 @@ async function exportWithWebCodecs(params: {
   const {
     project,
     audioBuffer,
+    bgMusicBuffer = null,
+    sfxBuffer = null,
     plan,
     codecConfig,
     trimStart,
@@ -1247,21 +1256,63 @@ async function exportWithWebCodecs(params: {
     });
     checkAbort();
 
-    const stereo = extractTrimmedStereoPlanar(
-      audioBuffer,
-      segTrimStart,
-      segTrimEnd,
-      effectiveVolume,
-      targetAudioRate,
-      padShortAudio || audioFadeOutSec > 0
-        ? {
-            fadeOutSec: audioFadeOutSec,
-            padToDurationSec: padShortAudio ? segDuration : undefined,
-            segmentStartSec: timelineOffsetSec,
-            totalDurationSec: plan.duration,
-          }
-        : undefined,
+    const hasBgMix = Boolean(
+      bgMusicBuffer &&
+        project.bgMusicConfig?.enabled &&
+        !project.bgMusicConfig.muted &&
+        project.bgMusicConfig.volume > 0,
     );
+    const hasSfxMix = Boolean(
+      sfxBuffer &&
+        project.sfxConfig?.enabled &&
+        !project.sfxConfig.muted &&
+        project.sfxConfig.volume > 0,
+    );
+    const mainMuted = Boolean(project.mainAudioMuted);
+
+    const stereo =
+      hasBgMix || hasSfxMix || mainMuted
+        ? mixStudioExportStereoPcm({
+            mainPcm: extractPcmFromAudioBuffer(audioBuffer, targetAudioRate),
+            mainTrimStart: segTrimStart,
+            mainTrimEnd: segTrimEnd,
+            mainVolume: effectiveVolume,
+            mainMuted,
+            bgMusic:
+              hasBgMix && bgMusicBuffer && project.bgMusicConfig
+                ? {
+                    pcm: extractPcmFromAudioBuffer(bgMusicBuffer, targetAudioRate),
+                    config: project.bgMusicConfig,
+                  }
+                : null,
+            sfx:
+              hasSfxMix && sfxBuffer && project.sfxConfig
+                ? {
+                    pcm: extractPcmFromAudioBuffer(sfxBuffer, targetAudioRate),
+                    config: project.sfxConfig,
+                  }
+                : null,
+            sampleRate: targetAudioRate,
+            segmentStartSec: timelineOffsetSec,
+            segmentDurationSec: segDuration,
+            totalDurationSec: plan.duration,
+            shortFormFadeOutSec: audioFadeOutSec,
+          })
+        : extractTrimmedStereoPlanar(
+            audioBuffer,
+            segTrimStart,
+            segTrimEnd,
+            effectiveVolume,
+            targetAudioRate,
+            padShortAudio || audioFadeOutSec > 0
+              ? {
+                  fadeOutSec: audioFadeOutSec,
+                  padToDurationSec: padShortAudio ? segDuration : undefined,
+                  segmentStartSec: timelineOffsetSec,
+                  totalDurationSec: plan.duration,
+                }
+              : undefined,
+          );
 
     audioEncoder = new AudioEncoder({
       output: (chunk, meta) => muxer.addAudioChunk(chunk, meta),
@@ -1564,6 +1615,8 @@ async function exportWithWebCodecs(params: {
 async function exportWithFfmpegWasm(params: {
   project: StudioProject;
   audioBuffer: AudioBuffer;
+  bgMusicBuffer?: AudioBuffer | null;
+  sfxBuffer?: AudioBuffer | null;
   plan: ExportPlan;
   trimStart: number;
   trimEnd: number;
@@ -1583,6 +1636,8 @@ async function exportWithFfmpegWasm(params: {
   const {
     project,
     audioBuffer,
+    bgMusicBuffer = null,
+    sfxBuffer = null,
     plan,
     trimStart,
     trimEnd,
@@ -1629,20 +1684,62 @@ async function exportWithFfmpegWasm(params: {
   });
   checkAbort();
 
-  const wavBytes = encodeAudioBufferToWav(
-    audioBuffer,
-    segTrimStart,
-    segTrimEnd,
-    effectiveVolume,
-    padShortAudio || audioFadeOutSec > 0
-      ? {
-          fadeOutSec: audioFadeOutSec,
-          padToDurationSec: padShortAudio ? segDuration : undefined,
-          segmentStartSec: timelineOffsetSec,
-          totalDurationSec: plan.duration,
-        }
-      : undefined,
+  const hasBgMixFfmpeg = Boolean(
+    bgMusicBuffer &&
+      project.bgMusicConfig?.enabled &&
+      !project.bgMusicConfig.muted &&
+      project.bgMusicConfig.volume > 0,
   );
+  const hasSfxMixFfmpeg = Boolean(
+    sfxBuffer &&
+      project.sfxConfig?.enabled &&
+      !project.sfxConfig.muted &&
+      project.sfxConfig.volume > 0,
+  );
+  const mainMutedFfmpeg = Boolean(project.mainAudioMuted);
+
+  const wavBytes =
+    hasBgMixFfmpeg || hasSfxMixFfmpeg || mainMutedFfmpeg
+      ? mixStudioExportAudioWav({
+          mainPcm: extractPcmFromAudioBuffer(audioBuffer, 44100),
+          mainTrimStart: segTrimStart,
+          mainTrimEnd: segTrimEnd,
+          mainVolume: effectiveVolume,
+          mainMuted: mainMutedFfmpeg,
+          bgMusic:
+            hasBgMixFfmpeg && bgMusicBuffer && project.bgMusicConfig
+              ? {
+                  pcm: extractPcmFromAudioBuffer(bgMusicBuffer, 44100),
+                  config: project.bgMusicConfig,
+                }
+              : null,
+          sfx:
+            hasSfxMixFfmpeg && sfxBuffer && project.sfxConfig
+              ? {
+                  pcm: extractPcmFromAudioBuffer(sfxBuffer, 44100),
+                  config: project.sfxConfig,
+                }
+              : null,
+          sampleRate: 44100,
+          segmentStartSec: timelineOffsetSec,
+          segmentDurationSec: segDuration,
+          totalDurationSec: plan.duration,
+          shortFormFadeOutSec: audioFadeOutSec,
+        })
+      : encodeAudioBufferToWav(
+          audioBuffer,
+          segTrimStart,
+          segTrimEnd,
+          effectiveVolume,
+          padShortAudio || audioFadeOutSec > 0
+            ? {
+                fadeOutSec: audioFadeOutSec,
+                padToDurationSec: padShortAudio ? segDuration : undefined,
+                segmentStartSec: timelineOffsetSec,
+                totalDurationSec: plan.duration,
+              }
+            : undefined,
+        );
   const audioProcessingMs = Math.round(performance.now() - audioStartMs);
 
   // Stage 2: Load FFmpeg & prepare visuals
@@ -2132,6 +2229,8 @@ export async function exportProjectToMp4(options: ExportOptions): Promise<Export
   const {
     project,
     audioBuffer,
+    bgMusicBuffer = null,
+    sfxBuffer = null,
     format,
     resolution,
     fps,
@@ -2289,6 +2388,8 @@ export async function exportProjectToMp4(options: ExportOptions): Promise<Export
           return await exportWithWebCodecs({
             project: exportProject,
             audioBuffer,
+            bgMusicBuffer,
+            sfxBuffer,
             plan,
             codecConfig: webCodecsProbe,
             trimStart,
@@ -2324,6 +2425,8 @@ export async function exportProjectToMp4(options: ExportOptions): Promise<Export
       return await exportWithFfmpegWasm({
         project: exportProject,
         audioBuffer,
+        bgMusicBuffer,
+        sfxBuffer,
         plan,
         trimStart,
         trimEnd,

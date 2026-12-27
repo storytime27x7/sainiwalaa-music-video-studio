@@ -1007,12 +1007,90 @@ export interface ProjectExportSettings {
 
 export type TrackId =
   | 'audio'
+  | 'bgMusic'
+  | 'sfx'
   | 'background'
   | 'logo'
   | 'text'
   | 'lyrics'
   | 'visualizer'
+  | 'cartoon'
   | 'effects';
+
+export interface BgMusicConfig {
+  enabled: boolean;
+  fileName: string;
+  fileSize: number;
+  mimeType: string;
+  duration: number;
+  trimStart: number;
+  trimEnd: number;
+  volume: number; // 0 - 1.5
+  muted: boolean;
+  loop: boolean;
+  fadeIn: number; // seconds
+  fadeOut: number; // seconds
+  source?: 'upload' | 'library';
+  librarySongId?: string;
+  libraryMediaKey?: string;
+}
+
+export interface SfxConfig {
+  enabled: boolean;
+  fileName: string;
+  fileSize: number;
+  mimeType: string;
+  duration: number;
+  volume: number; // 0 - 1.5
+  muted: boolean;
+  startTime: number; // placement offset in seconds
+}
+
+export type CartoonDanceStyleId =
+  | 'cartoon-dancer'
+  | 'cute-character'
+  | 'animated-mascot'
+  | 'music-beat-dance'
+  | 'celebration-dance'
+  | 'funny-dance'
+  | 'festival-dance'
+  | 'royal-folk-dance';
+
+export type CartoonDancePlacementPreset = 'left' | 'center' | 'right';
+
+export interface CartoonDanceConfig {
+  enabled: boolean;
+  style: CartoonDanceStyleId;
+  size: number; // 0.4 - 1.8
+  positionX: number; // 10 - 90 (% of frame width)
+  positionY: number; // 20 - 90 (% of frame height)
+  placement: CartoonDancePlacementPreset;
+  opacity: number; // 0.1 - 1.0
+  startTime: number; // seconds
+  endTime: number | null; // null = full video duration
+  beatSync: boolean;
+}
+
+export type VideoEffectPresetId =
+  | 'cinematic-glow'
+  | 'beat-flash'
+  | 'smooth-zoom'
+  | 'slow-motion'
+  | 'light-particles'
+  | 'sparkle'
+  | 'color-pulse'
+  | 'music-equalizer'
+  | 'audio-waveform'
+  | 'royal-golden-light'
+  | 'festival-celebration'
+  | 'cartoon-pop';
+
+export type VideoEffectIntensity = 'low' | 'medium' | 'high';
+
+export interface VideoEffectPresetsConfig {
+  activePresets: VideoEffectPresetId[];
+  intensity: VideoEffectIntensity;
+}
 
 export interface TimelineTrack {
   id: TrackId;
@@ -1071,6 +1149,11 @@ export interface StudioProject {
   layers?: StudioLayer[];
   hookConfig?: HookEngineConfig;
   audioMeta: AudioMeta | null;
+  mainAudioMuted?: boolean;
+  bgMusicConfig?: BgMusicConfig | null;
+  sfxConfig?: SfxConfig | null;
+  cartoonDanceConfig?: CartoonDanceConfig;
+  videoEffectPresets?: VideoEffectPresetsConfig;
   logo: LogoConfig;
   watermark?: WatermarkConfig;
   background: BackgroundConfig;

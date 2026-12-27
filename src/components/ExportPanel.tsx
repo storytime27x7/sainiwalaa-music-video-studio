@@ -61,6 +61,8 @@ import {
 interface ExportPanelProps {
   project: StudioProject;
   audioBuffer: AudioBuffer | null;
+  bgMusicBuffer?: AudioBuffer | null;
+  sfxBuffer?: AudioBuffer | null;
   defaultLowMemory: boolean;
   onChangeFormat?: (format: AspectFormat) => void;
   onChangeFps?: (fps: 24 | 30) => void;
@@ -120,6 +122,8 @@ function triggerTextFileDownload(content: string, fileName: string, mimeType = '
 export function ExportPanel({
   project,
   audioBuffer,
+  bgMusicBuffer = null,
+  sfxBuffer = null,
   defaultLowMemory,
   onChangeFormat,
   onChangeFps,
@@ -256,7 +260,8 @@ export function ExportPanel({
   });
   const spec = FORMAT_SPECS[format];
   const capabilities = getExportCapabilities();
-  const configKey = `${project.id}_${format}_${resolution}_${fps}_${normalizedQuality}_${plan.estimatedVideoKbps}_${plan.audioKbps}_${plan.totalSegments}_${Math.round(duration)}`;
+  const mixSig = `${project.mainAudioMuted ? 'm1' : 'm0'}_bg${project.bgMusicConfig?.enabled && !project.bgMusicConfig.muted ? Math.round(project.bgMusicConfig.volume * 100) : 0}_sfx${project.sfxConfig?.enabled && !project.sfxConfig.muted ? Math.round(project.sfxConfig.volume * 100) : 0}_cd${project.cartoonDanceConfig?.enabled ? project.cartoonDanceConfig.style : 'none'}_fx${project.videoEffectPresets?.activePresets?.length ?? 0}`;
+  const configKey = `${project.id}_${format}_${resolution}_${fps}_${normalizedQuality}_${plan.estimatedVideoKbps}_${plan.audioKbps}_${plan.totalSegments}_${Math.round(duration)}_${mixSig}`;
   const canResume =
     savedSegmentCount > 0 &&
     savedSegmentCount < savedSegmentTotal &&
@@ -337,6 +342,8 @@ export function ExportPanel({
       const exported = await exportProjectToMp4({
         project,
         audioBuffer,
+        bgMusicBuffer,
+        sfxBuffer,
         format,
         resolution,
         fps,

@@ -413,7 +413,88 @@ export function normalizeProject(raw: Partial<StudioProject> & { id: string; nam
     exportSettings: raw.exportSettings
       ? { ...base.exportSettings!, ...raw.exportSettings }
       : base.exportSettings,
+    mainAudioMuted: typeof raw.mainAudioMuted === 'boolean' ? raw.mainAudioMuted : undefined,
+    bgMusicConfig: raw.bgMusicConfig ? { ...raw.bgMusicConfig } : undefined,
+    sfxConfig: raw.sfxConfig ? { ...raw.sfxConfig } : undefined,
+    cartoonDanceConfig: raw.cartoonDanceConfig
+      ? { ...raw.cartoonDanceConfig }
+      : undefined,
+    videoEffectPresets: raw.videoEffectPresets
+      ? {
+          activePresets: Array.isArray(raw.videoEffectPresets.activePresets)
+            ? raw.videoEffectPresets.activePresets
+            : [],
+          intensity:
+            raw.videoEffectPresets.intensity === 'low' ||
+            raw.videoEffectPresets.intensity === 'high'
+              ? raw.videoEffectPresets.intensity
+              : 'medium',
+        }
+      : undefined,
   };
+}
+
+/**
+ * Ensures active Background Music, SFX, and Cartoon Dance layers appear cleanly
+ * on the multi-track timeline without dropping existing user track toggles/ranges.
+ */
+export function syncDynamicTimelineTracks(
+  project: StudioProject,
+  durationSec: number,
+): TimelineTrack[] {
+  const safeEnd = Math.max(0.5, Math.round(durationSec * 10) / 10);
+  const existing = project.tracks ?? createDefaultTracks(safeEnd);
+  const byId = new Map(existing.map((t) => [t.id, t]));
+  const result = existing.filter(
+    (t) => t.id !== 'bgMusic' && t.id !== 'sfx' && t.id !== 'cartoon',
+  );
+
+  const insertAfter = (afterId: TimelineTrack['id'], track: TimelineTrack) => {
+    const idx = result.findIndex((t) => t.id === afterId);
+    if (idx >= 0) result.splice(idx + 1, 0, track);
+    else result.push(track);
+  };
+
+  if (project.bgMusicConfig) {
+    const prev = byId.get('bgMusic');
+    insertAfter('audio', {
+      id: 'bgMusic',
+      label: 'BG Music',
+      enabled: project.bgMusicConfig.enabled && !project.bgMusicConfig.muted,
+      startTime: prev ? Math.min(safeEnd - 0.5, Math.max(0, prev.startTime)) : 0,
+      endTime: prev ? Math.max(0.5, Math.min(safeEnd, prev.endTime)) : safeEnd,
+      color: '#10B981',
+    });
+  }
+
+  if (project.sfxConfig) {
+    const start = Math.max(0, Math.min(safeEnd - 0.5, project.sfxConfig.startTime || 0));
+    const end = Math.max(start + 0.5, Math.min(safeEnd, start + (project.sfxConfig.duration || 2)));
+    insertAfter(project.bgMusicConfig ? 'bgMusic' : 'audio', {
+      id: 'sfx',
+      label: 'Sound FX',
+      enabled: project.sfxConfig.enabled && !project.sfxConfig.muted,
+      startTime: start,
+      endTime: end,
+      color: '#22D3EE',
+    });
+  }
+
+  if (project.cartoonDanceConfig?.enabled) {
+    const cStart = Math.max(0, Math.min(safeEnd - 0.5, project.cartoonDanceConfig.startTime || 0));
+    const rawEnd = project.cartoonDanceConfig.endTime;
+    const cEnd = rawEnd && rawEnd > cStart ? Math.min(safeEnd, rawEnd) : safeEnd;
+    insertAfter('effects', {
+      id: 'cartoon',
+      label: 'Cartoon Dance',
+      enabled: project.cartoonDanceConfig.enabled,
+      startTime: cStart,
+      endTime: Math.max(cStart + 0.5, cEnd),
+      color: '#F472B6',
+    });
+  }
+
+  return result;
 }
 
 export function getDefaultSettings(): StudioSettings {

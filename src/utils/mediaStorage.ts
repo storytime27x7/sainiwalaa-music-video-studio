@@ -1,4 +1,4 @@
-export type MediaSlot = 'audio' | 'bgImage' | 'bgVideo' | 'logo';
+export type MediaSlot = 'audio' | 'bgImage' | 'bgVideo' | 'logo' | 'bgMusic' | 'sfx';
 
 export type CategorizedMediaKind = 'library' | 'mixer' | 'exported' | 'temp' | 'product';
 

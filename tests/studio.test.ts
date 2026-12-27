@@ -22,6 +22,24 @@ import {
   reorderLayers,
 } from '../src/utils/easing.ts';
 import {
+  mixStudioExportAudioWav,
+  mixStudioExportStereoPcm,
+} from '../src/utils/audioAnalysis.ts';
+import {
+  CARTOON_DANCE_STYLES,
+  CARTOON_PLACEMENT_PRESETS,
+  computeCartoonDancePose,
+  createDefaultCartoonDanceConfig,
+  isCartoonDanceActiveAtTime,
+} from '../src/utils/cartoonDanceRenderer.ts';
+import {
+  VIDEO_EFFECT_INTENSITY_SCALE,
+  VIDEO_EFFECT_PRESETS,
+  computeVideoEffectCameraAdjust,
+  createDefaultVideoEffectPresetsConfig,
+} from '../src/utils/videoEffectPresets.ts';
+import { syncDynamicTimelineTracks } from '../src/utils/projectStorage.ts';
+import {
   COMMERCIAL_PROMO_COPY_PRESETS,
   HOOK_CATEGORY_LIST,
   HOOK_CATEGORY_PROFILES,
@@ -3220,3 +3238,262 @@ test('Commercial copy hygiene: zero STOP SCROLLING defaults and safe delayed Blo
     URL.revokeObjectURL = origRevoke;
   }
 });
+
+test('Background Music mixer: preserves main song, supports mute/volume/trim/loop/fade, SFX placement, segment continuity, and soft-clip limiting', () => {
+  const sr = 8000;
+  const makeTone = (seconds: number, freq: number, amp = 0.5) => {
+    const len = Math.floor(seconds * sr);
+    const l = new Float32Array(len);
+    const r = new Float32Array(len);
+    for (let i = 0; i < len; i++) {
+      const s = Math.sin((2 * Math.PI * freq * i) / sr) * amp;
+      l[i] = s;
+      r[i] = s;
+    }
+    return { left: l, right: r, sampleRate: sr, duration: seconds };
+  };
+
+  const mainPcm = makeTone(6, 440, 0.7);
+  const bgPcm = makeTone(2, 220, 0.6);
+  const sfxPcm = makeTone(1, 880, 0.8);
+
+  const bgCfg = {
+    enabled: true,
+    fileName: 'bg.wav',
+    fileSize: 1000,
+    mimeType: 'audio/wav',
+    duration: 2,
+    trimStart: 0,
+    trimEnd: 2,
+    volume: 0.9,
+    muted: false,
+    loop: true,
+    fadeIn: 1.0,
+    fadeOut: 1.0,
+  };
+  const sfxCfg = {
+    enabled: true,
+    fileName: 'sfx.wav',
+    fileSize: 500,
+    mimeType: 'audio/wav',
+    duration: 1,
+    volume: 0.9,
+    muted: false,
+    startTime: 3.0,
+  };
+
+  // Full 6s mix
+  const full = mixStudioExportStereoPcm({
+    mainPcm,
+    mainTrimStart: 0,
+    mainTrimEnd: 6,
+    mainVolume: 1.0,
+    mainMuted: false,
+    bgMusic: { pcm: bgPcm, config: bgCfg },
+    sfx: { pcm: sfxPcm, config: sfxCfg },
+    sampleRate: sr,
+    segmentStartSec: 0,
+    segmentDurationSec: 6,
+    totalDurationSec: 6,
+  });
+  assert.equal(full.left.length, 6 * sr);
+  // Soft-clip limiter must keep peaks strictly inside [-1, 1]
+  let maxPeak = 0;
+  for (let i = 0; i < full.left.length; i++) {
+    maxPeak = Math.max(maxPeak, Math.abs(full.left[i]), Math.abs(full.right[i]));
+  }
+  assert.ok(maxPeak > 0.5 && maxPeak <= 1.0, `Expected limited peak <= 1.0, got ${maxPeak}`);
+
+  // Main song muted + BG music muted => silence
+  const silent = mixStudioExportStereoPcm({
+    mainPcm,
+    mainTrimStart: 0,
+    mainTrimEnd: 4,
+    mainVolume: 1.0,
+    mainMuted: true,
+    bgMusic: { pcm: bgPcm, config: { ...bgCfg, muted: true } },
+    sampleRate: sr,
+    segmentStartSec: 0,
+    segmentDurationSec: 4,
+    totalDurationSec: 4,
+  });
+  assert.equal(silent.left[1000], 0);
+
+  // Fade-in & fade-out check on BG-only mix
+  const bgOnly = mixStudioExportStereoPcm({
+    mainPcm,
+    mainTrimStart: 0,
+    mainTrimEnd: 6,
+    mainVolume: 0,
+    mainMuted: true,
+    bgMusic: { pcm: bgPcm, config: { ...bgCfg, volume: 0.5, fadeIn: 1.0, fadeOut: 1.0 } },
+    sampleRate: sr,
+    segmentStartSec: 0,
+    segmentDurationSec: 6,
+    totalDurationSec: 6,
+  });
+  assert.ok(Math.abs(bgOnly.left[0]) < 0.001, 'Fade-in must start near 0');
+  assert.ok(Math.abs(bgOnly.left[bgOnly.left.length - 1]) < 0.01, 'Fade-out must end near 0');
+
+  // Segment continuity check: [0..3] + [3..6] must match [0..6] sample-for-sample
+  const segA = mixStudioExportStereoPcm({
+    mainPcm,
+    mainTrimStart: 0,
+    mainTrimEnd: 3,
+    mainVolume: 0.8,
+    bgMusic: { pcm: bgPcm, config: bgCfg },
+    sfx: { pcm: sfxPcm, config: sfxCfg },
+    sampleRate: sr,
+    segmentStartSec: 0,
+    segmentDurationSec: 3,
+    totalDurationSec: 6,
+  });
+  const segB = mixStudioExportStereoPcm({
+    mainPcm,
+    mainTrimStart: 3,
+    mainTrimEnd: 6,
+    mainVolume: 0.8,
+    bgMusic: { pcm: bgPcm, config: bgCfg },
+    sfx: { pcm: sfxPcm, config: sfxCfg },
+    sampleRate: sr,
+    segmentStartSec: 3,
+    segmentDurationSec: 3,
+    totalDurationSec: 6,
+  });
+  const ref = mixStudioExportStereoPcm({
+    mainPcm,
+    mainTrimStart: 0,
+    mainTrimEnd: 6,
+    mainVolume: 0.8,
+    bgMusic: { pcm: bgPcm, config: bgCfg },
+    sfx: { pcm: sfxPcm, config: sfxCfg },
+    sampleRate: sr,
+    segmentStartSec: 0,
+    segmentDurationSec: 6,
+    totalDurationSec: 6,
+  });
+  assert.ok(Math.abs(segA.left[1000] - ref.left[1000]) < 1e-6);
+  assert.ok(Math.abs(segB.left[1234] - ref.left[3 * sr + 1234]) < 1e-6);
+
+  // Valid RIFF/WAVE header from WAV wrapper
+  const wav = mixStudioExportAudioWav({
+    mainPcm,
+    mainTrimStart: 0,
+    mainTrimEnd: 2,
+    mainVolume: 0.9,
+    bgMusic: { pcm: bgPcm, config: bgCfg },
+    sampleRate: sr,
+    segmentStartSec: 0,
+    segmentDurationSec: 2,
+    totalDurationSec: 2,
+  });
+  assert.equal(String.fromCharCode(wav[0], wav[1], wav[2], wav[3]), 'RIFF');
+  assert.equal(String.fromCharCode(wav[8], wav[9], wav[10], wav[11]), 'WAVE');
+});
+
+test('Cartoon Dance animations: 8 distinct original styles animate continuously, react to bass, and honor timing window', () => {
+  assert.equal(CARTOON_DANCE_STYLES.length, 8);
+  const uniqueIds = new Set(CARTOON_DANCE_STYLES.map((s) => s.id));
+  assert.equal(uniqueIds.size, 8);
+
+  assert.ok(CARTOON_PLACEMENT_PRESETS.left < CARTOON_PLACEMENT_PRESETS.center);
+  assert.ok(CARTOON_PLACEMENT_PRESETS.center < CARTOON_PLACEMENT_PRESETS.right);
+
+  for (const st of CARTOON_DANCE_STYLES) {
+    const p0 = computeCartoonDancePose(st.id, 0.0, 0.1, true);
+    const p1 = computeCartoonDancePose(st.id, 0.45, 0.1, true);
+    const changed =
+      Math.abs(p0.bounceY - p1.bounceY) > 0.1 ||
+      Math.abs(p0.leftArmAngle - p1.leftArmAngle) > 0.05 ||
+      Math.abs(p0.hipSwayX - p1.hipSwayX) > 0.1;
+    assert.equal(changed, true, `Cartoon style ${st.id} must animate over time`);
+
+    const lowBass = computeCartoonDancePose(st.id, 0.5, 0.0, true);
+    const highBass = computeCartoonDancePose(st.id, 0.5, 0.95, true);
+    assert.ok(highBass.beatBoost > lowBass.beatBoost, `${st.id} beatBoost must rise with bass`);
+    assert.ok(highBass.bounceY <= lowBass.bounceY, `${st.id} bounce must jump higher on strong bass`);
+  }
+
+  const cfg = { ...createDefaultCartoonDanceConfig(true), startTime: 2, endTime: 8 };
+  assert.equal(isCartoonDanceActiveAtTime(cfg, 1.5, 30), false);
+  assert.equal(isCartoonDanceActiveAtTime(cfg, 4.0, 30), true);
+  assert.equal(isCartoonDanceActiveAtTime(cfg, 9.0, 30), false);
+});
+
+test('Video Effect Presets: 12 presets with low/medium/high intensity scaling and camera motion', () => {
+  assert.equal(VIDEO_EFFECT_PRESETS.length, 12);
+  const uniqueIds = new Set(VIDEO_EFFECT_PRESETS.map((p) => p.id));
+  assert.equal(uniqueIds.size, 12);
+
+  assert.ok(VIDEO_EFFECT_INTENSITY_SCALE.low < VIDEO_EFFECT_INTENSITY_SCALE.medium);
+  assert.ok(VIDEO_EFFECT_INTENSITY_SCALE.medium < VIDEO_EFFECT_INTENSITY_SCALE.high);
+
+  const empty = createDefaultVideoEffectPresetsConfig();
+  const neutralCam = computeVideoEffectCameraAdjust(empty, 2.5, 0.7);
+  assert.equal(neutralCam.zoom, 1);
+
+  const lowZoom = computeVideoEffectCameraAdjust(
+    { activePresets: ['smooth-zoom', 'slow-motion', 'cartoon-pop'], intensity: 'low' },
+    1.5,
+    0.8,
+  );
+  const highZoom = computeVideoEffectCameraAdjust(
+    { activePresets: ['smooth-zoom', 'slow-motion', 'cartoon-pop'], intensity: 'high' },
+    1.5,
+    0.8,
+  );
+  assert.ok(highZoom.zoom > lowZoom.zoom, 'High intensity zoom must exceed low intensity');
+  assert.ok(Math.abs(highZoom.panX) > Math.abs(lowZoom.panX));
+});
+
+test('Project normalization & dynamic timeline tracks: legacy compatibility + BG/SFX/Cartoon track sync + long-form uncapped', () => {
+  const legacy = normalizeProject({ id: 'legacy_1', name: 'Old Song' });
+  assert.equal(legacy.bgMusicConfig, undefined);
+  assert.equal(legacy.cartoonDanceConfig, undefined);
+
+  const withExtras = normalizeProject({
+    id: 'extra_1',
+    name: 'Long Jukebox Mix',
+    format: 'landscape',
+    bgMusicConfig: {
+      enabled: true,
+      fileName: 'lofi.mp3',
+      fileSize: 2048,
+      mimeType: 'audio/mpeg',
+      duration: 60,
+      trimStart: 0,
+      trimEnd: 60,
+      volume: 0.35,
+      muted: false,
+      loop: true,
+      fadeIn: 1.5,
+      fadeOut: 2.0,
+    },
+    sfxConfig: {
+      enabled: true,
+      fileName: 'whoosh.wav',
+      fileSize: 512,
+      mimeType: 'audio/wav',
+      duration: 1.2,
+      volume: 0.7,
+      muted: false,
+      startTime: 4,
+    },
+    cartoonDanceConfig: createDefaultCartoonDanceConfig(true, 'royal-folk-dance'),
+    videoEffectPresets: { activePresets: ['cinematic-glow', 'sparkle'], intensity: 'high' },
+  });
+  assert.equal(withExtras.bgMusicConfig?.fileName, 'lofi.mp3');
+  assert.equal(withExtras.sfxConfig?.fileName, 'whoosh.wav');
+  assert.equal(withExtras.cartoonDanceConfig?.style, 'royal-folk-dance');
+  assert.equal(withExtras.videoEffectPresets?.activePresets.length, 2);
+
+  const tracks = syncDynamicTimelineTracks(withExtras, 3225);
+  const ids = new Set(tracks.map((t) => t.id));
+  assert.equal(ids.has('audio'), true);
+  assert.equal(ids.has('bgMusic'), true);
+  assert.equal(ids.has('sfx'), true);
+  assert.equal(ids.has('cartoon'), true);
+  const longPlan = buildExportPlan('landscape', 24, 3225, '720p', 'balanced');
+  assert.ok(longPlan.duration >= 3225, 'Long-form 53m45s export must remain uncapped');
+});
+

@@ -1,3 +1,5 @@
+import type { BgMusicConfig, SfxConfig } from '../types/studio';
+
 export interface AudioAnalysisFrame {
   frequencyData: Uint8Array;
   timeDomainData: Uint8Array;
@@ -431,6 +433,16 @@ export class AudioStudioEngine {
 
   getBuffer(): AudioBuffer | null {
     return this.audioBuffer;
+  }
+
+  getAudioContext(): AudioContext {
+    return this.ensureContext();
+  }
+
+  async decodeFileStandalone(file: File): Promise<AudioBuffer> {
+    const ctx = this.ensureContext();
+    const arrayBuffer = await file.arrayBuffer();
+    return await ctx.decodeAudioData(arrayBuffer);
   }
 
   setTrimBounds(start: number, end: number) {
@@ -1079,4 +1091,372 @@ export async function processBundleFilesSequentially(params: {
     void ctx.close();
   }
 }
+
+export interface StudioExportAudioMixParams {
+  mainPcm: PcmStereoData;
+  mainTrimStart: number;
+  mainTrimEnd: number;
+  mainVolume: number;
+  mainMuted?: boolean;
+  bgMusic?: {
+    pcm: PcmStereoData;
+    config: BgMusicConfig;
+  } | null;
+  sfx?: {
+    pcm: PcmStereoData;
+    config: SfxConfig;
+  } | null;
+  sampleRate?: number;
+  segmentStartSec?: number;
+  segmentDurationSec?: number;
+  totalDurationSec?: number;
+  shortFormFadeOutSec?: number;
+}
+
+/**
+ * Pure, memory-efficient multi-track segment mixer for live-preview parity and MP4 export.
+ * Supports independent volumes/mutes, BG music trim/loop/fade-in/fade-out with continuous
+ * phase across segmented exports, optional SFX placement, short-form EOF fade-out,
+ * and soft-clip limiting so combined tracks never clip harsh peaks.
+ */
+export function mixStudioExportStereoPcm(
+  params: StudioExportAudioMixParams,
+): PcmStereoData {
+  const {
+    mainPcm,
+    mainTrimStart,
+    mainTrimEnd,
+    mainVolume,
+    mainMuted = false,
+    bgMusic,
+    sfx,
+    sampleRate = 44100,
+    segmentStartSec = 0,
+    segmentDurationSec,
+    totalDurationSec,
+    shortFormFadeOutSec = 0,
+  } = params;
+
+  const naturalSpan = Math.max(0.5, mainTrimEnd - mainTrimStart);
+  const segDur = Math.max(0.1, segmentDurationSec ?? naturalSpan);
+  const totalDur = Math.max(segDur, totalDurationSec ?? segDur + segmentStartSec);
+  const totalSamples = Math.max(1, Math.ceil(segDur * sampleRate));
+  const outLeft = new Float32Array(totalSamples);
+  const outRight = new Float32Array(totalSamples);
+
+  // 1. Original song slice
+  if (!mainMuted && mainVolume > 0 && mainPcm.left.length > 0) {
+    const srcL =
+      mainPcm.sampleRate === sampleRate
+        ? mainPcm.left
+        : resampleLinear(mainPcm.left, mainPcm.sampleRate, sampleRate);
+    const srcR =
+      mainPcm.sampleRate === sampleRate
+        ? mainPcm.right
+        : resampleLinear(mainPcm.right, mainPcm.sampleRate, sampleRate);
+    const sStart = Math.max(0, Math.floor(mainTrimStart * sampleRate));
+    const sEnd = Math.min(srcL.length, Math.max(sStart + 1, Math.floor(mainTrimEnd * sampleRate)));
+    const avail = sEnd - sStart;
+    const copyLen = Math.min(totalSamples, avail);
+    const vol = Math.max(0, Math.min(1.5, mainVolume));
+    for (let i = 0; i < copyLen; i++) {
+      outLeft[i] += srcL[sStart + i] * vol;
+      outRight[i] += srcR[sStart + i] * vol;
+    }
+  }
+
+  // 2. Background Music slice (phase-continuous across segments!)
+  if (
+    bgMusic &&
+    bgMusic.config.enabled &&
+    !bgMusic.config.muted &&
+    bgMusic.config.volume > 0 &&
+    bgMusic.pcm.left.length > 0
+  ) {
+    const cfg = bgMusic.config;
+    const bgL =
+      bgMusic.pcm.sampleRate === sampleRate
+        ? bgMusic.pcm.left
+        : resampleLinear(bgMusic.pcm.left, bgMusic.pcm.sampleRate, sampleRate);
+    const bgR =
+      bgMusic.pcm.sampleRate === sampleRate
+        ? bgMusic.pcm.right
+        : resampleLinear(bgMusic.pcm.right, bgMusic.pcm.sampleRate, sampleRate);
+    const bgTrimStart = Math.max(0, Math.floor(cfg.trimStart * sampleRate));
+    const rawBgTrimEnd = cfg.trimEnd > cfg.trimStart ? cfg.trimEnd : bgMusic.pcm.duration;
+    const bgTrimEnd = Math.min(bgL.length, Math.max(bgTrimStart + 1, Math.floor(rawBgTrimEnd * sampleRate)));
+    const bgSpan = bgTrimEnd - bgTrimStart;
+    const vol = Math.max(0, Math.min(1.5, cfg.volume));
+    const fadeInSec = Math.max(0, cfg.fadeIn);
+    const fadeOutSec = Math.max(0, cfg.fadeOut);
+    const segStartSample = Math.max(0, Math.floor(segmentStartSec * sampleRate));
+
+    for (let i = 0; i < totalSamples; i++) {
+      const globalSample = segStartSample + i;
+      const globalTime = globalSample / sampleRate;
+      if (!cfg.loop && globalSample >= bgSpan) break;
+      const srcIdx = bgTrimStart + (globalSample % bgSpan);
+
+      let env = 1;
+      if (fadeInSec > 0 && globalTime < fadeInSec) {
+        env *= Math.max(0, globalTime / fadeInSec);
+      }
+      const remTime = totalDur - globalTime;
+      if (fadeOutSec > 0 && remTime < fadeOutSec) {
+        env *= Math.max(0, remTime / fadeOutSec);
+      }
+      if (!cfg.loop && fadeOutSec > 0) {
+        const bgClipRem = (bgSpan - globalSample) / sampleRate;
+        if (bgClipRem < fadeOutSec) {
+          env *= Math.max(0, bgClipRem / fadeOutSec);
+        }
+      }
+      const gain = vol * env;
+      outLeft[i] += bgL[srcIdx] * gain;
+      outRight[i] += bgR[srcIdx] * gain;
+    }
+  }
+
+  // 3. Optional Sound Effects layer placed at cfg.startTime on the global timeline
+  if (
+    sfx &&
+    sfx.config.enabled &&
+    !sfx.config.muted &&
+    sfx.config.volume > 0 &&
+    sfx.pcm.left.length > 0
+  ) {
+    const cfg = sfx.config;
+    const sfxL =
+      sfx.pcm.sampleRate === sampleRate
+        ? sfx.pcm.left
+        : resampleLinear(sfx.pcm.left, sfx.pcm.sampleRate, sampleRate);
+    const sfxR =
+      sfx.pcm.sampleRate === sampleRate
+        ? sfx.pcm.right
+        : resampleLinear(sfx.pcm.right, sfx.pcm.sampleRate, sampleRate);
+    const sfxStartGlobal = Math.max(0, Math.floor(cfg.startTime * sampleRate));
+    const segStartSample = Math.max(0, Math.floor(segmentStartSec * sampleRate));
+    const vol = Math.max(0, Math.min(1.5, cfg.volume));
+    for (let i = 0; i < totalSamples; i++) {
+      const globalSample = segStartSample + i;
+      const rel = globalSample - sfxStartGlobal;
+      if (rel < 0) continue;
+      if (rel >= sfxL.length) break;
+      outLeft[i] += sfxL[rel] * vol;
+      outRight[i] += sfxR[rel] * vol;
+    }
+  }
+
+  // 4. Optional short-form master fade-out at global EOF (only affects final seconds)
+  if (shortFormFadeOutSec > 0) {
+    for (let i = 0; i < totalSamples; i++) {
+      const globalTime = segmentStartSec + i / sampleRate;
+      const rem = totalDur - globalTime;
+      if (rem < shortFormFadeOutSec) {
+        const gain = Math.max(0, Math.min(1, rem / shortFormFadeOutSec));
+        outLeft[i] *= gain;
+        outRight[i] *= gain;
+      }
+    }
+  }
+
+  // 5. Soft-clip limiter prevents harsh clipping / digital distortion
+  for (let i = 0; i < totalSamples; i++) {
+    if (Math.abs(outLeft[i]) > 0.96) outLeft[i] = Math.tanh(outLeft[i]);
+    if (Math.abs(outRight[i]) > 0.96) outRight[i] = Math.tanh(outRight[i]);
+  }
+
+  return {
+    left: outLeft,
+    right: outRight,
+    sampleRate,
+    duration: totalSamples / sampleRate,
+  };
+}
+
+export function mixStudioExportAudioWav(params: StudioExportAudioMixParams): Uint8Array {
+  const sr = params.sampleRate ?? 44100;
+  const mixed = mixStudioExportStereoPcm({ ...params, sampleRate: sr });
+  return encodeStereoPcmToWav(mixed.left, mixed.right, sr);
+}
+
+/**
+ * Lightweight companion WebAudio player that keeps Background Music and optional SFX
+ * strictly synced with the main AudioStudioEngine timeline during live preview.
+ */
+export class CompanionAudioPlayer {
+  private ctx: AudioContext | null = null;
+  private bgBuffer: AudioBuffer | null = null;
+  private sfxBuffer: AudioBuffer | null = null;
+  private bgSource: AudioBufferSourceNode | null = null;
+  private bgGain: GainNode | null = null;
+  private sfxSource: AudioBufferSourceNode | null = null;
+  private sfxGain: GainNode | null = null;
+
+  attachContext(ctx: AudioContext) {
+    this.ctx = ctx;
+  }
+
+  setBgBuffer(buffer: AudioBuffer | null) {
+    this.stopBg();
+    this.bgBuffer = buffer;
+  }
+
+  setSfxBuffer(buffer: AudioBuffer | null) {
+    this.stopSfx();
+    this.sfxBuffer = buffer;
+  }
+
+  getBgBuffer(): AudioBuffer | null {
+    return this.bgBuffer;
+  }
+
+  getSfxBuffer(): AudioBuffer | null {
+    return this.sfxBuffer;
+  }
+
+  updateBgVolume(volume: number, muted: boolean, enabled: boolean) {
+    if (!this.bgGain || !this.ctx) return;
+    const target = enabled && !muted ? Math.max(0, Math.min(1.5, volume)) : 0;
+    this.bgGain.gain.setTargetAtTime(target, this.ctx.currentTime, 0.03);
+  }
+
+  updateSfxVolume(volume: number, muted: boolean, enabled: boolean) {
+    if (!this.sfxGain || !this.ctx) return;
+    const target = enabled && !muted ? Math.max(0, Math.min(1.5, volume)) : 0;
+    this.sfxGain.gain.setTargetAtTime(target, this.ctx.currentTime, 0.03);
+  }
+
+  startSynced(params: {
+    timelineSec: number;
+    totalDurationSec: number;
+    bgConfig?: BgMusicConfig | null;
+    sfxConfig?: SfxConfig | null;
+  }) {
+    this.stopAll();
+    const ctx = this.ctx;
+    if (!ctx) return;
+    const { timelineSec, totalDurationSec, bgConfig, sfxConfig } = params;
+
+    if (this.bgBuffer && bgConfig?.enabled && !bgConfig.muted && bgConfig.volume > 0) {
+      const trimStart = Math.max(0, Math.min(this.bgBuffer.duration - 0.1, bgConfig.trimStart));
+      const trimEnd = Math.max(
+        trimStart + 0.1,
+        Math.min(this.bgBuffer.duration, bgConfig.trimEnd > trimStart ? bgConfig.trimEnd : this.bgBuffer.duration),
+      );
+      const span = trimEnd - trimStart;
+      const offsetInClip = bgConfig.loop ? timelineSec % span : timelineSec;
+      if (bgConfig.loop || offsetInClip < span) {
+        const src = ctx.createBufferSource();
+        src.buffer = this.bgBuffer;
+        src.loop = bgConfig.loop;
+        if (bgConfig.loop) {
+          src.loopStart = trimStart;
+          src.loopEnd = trimEnd;
+        }
+        const gain = ctx.createGain();
+        const targetVol = Math.max(0, Math.min(1.5, bgConfig.volume));
+        const now = ctx.currentTime;
+        const fadeIn = Math.max(0, bgConfig.fadeIn);
+        const fadeOut = Math.max(0, bgConfig.fadeOut);
+        if (fadeIn > 0 && timelineSec < fadeIn) {
+          const initial = targetVol * Math.max(0, timelineSec / fadeIn);
+          gain.gain.setValueAtTime(initial, now);
+          gain.gain.linearRampToValueAtTime(targetVol, now + (fadeIn - timelineSec));
+        } else {
+          gain.gain.setValueAtTime(targetVol, now);
+        }
+        const remaining = Math.max(0, totalDurationSec - timelineSec);
+        if (fadeOut > 0 && remaining > 0.05) {
+          const fadeStartDelay = Math.max(0, remaining - fadeOut);
+          gain.gain.setValueAtTime(targetVol, now + fadeStartDelay);
+          gain.gain.linearRampToValueAtTime(0, now + remaining);
+        }
+
+        src.connect(gain);
+        gain.connect(ctx.destination);
+        const playDur = bgConfig.loop ? Math.max(0.1, remaining) : Math.min(Math.max(0.05, span - offsetInClip), Math.max(0.1, remaining));
+        try {
+          src.start(now, trimStart + offsetInClip, playDur);
+        } catch {
+          // ignore scheduling edge cases
+        }
+        this.bgSource = src;
+        this.bgGain = gain;
+      }
+    }
+
+    if (this.sfxBuffer && sfxConfig?.enabled && !sfxConfig.muted && sfxConfig.volume > 0) {
+      const startAt = Math.max(0, sfxConfig.startTime);
+      const sfxEnd = startAt + this.sfxBuffer.duration;
+      if (timelineSec < sfxEnd) {
+        const src = ctx.createBufferSource();
+        src.buffer = this.sfxBuffer;
+        const gain = ctx.createGain();
+        gain.gain.value = Math.max(0, Math.min(1.5, sfxConfig.volume));
+        src.connect(gain);
+        gain.connect(ctx.destination);
+        const now = ctx.currentTime;
+        try {
+          if (timelineSec < startAt) {
+            src.start(now + (startAt - timelineSec), 0);
+          } else {
+            const offset = timelineSec - startAt;
+            src.start(now, offset);
+          }
+        } catch {
+          // ignore scheduling edge cases
+        }
+        this.sfxSource = src;
+        this.sfxGain = gain;
+      }
+    }
+  }
+
+  private stopBg() {
+    if (this.bgSource) {
+      try {
+        this.bgSource.stop();
+        this.bgSource.disconnect();
+      } catch {
+        // ignore
+      }
+      this.bgSource = null;
+    }
+    if (this.bgGain) {
+      try {
+        this.bgGain.disconnect();
+      } catch {
+        // ignore
+      }
+      this.bgGain = null;
+    }
+  }
+
+  private stopSfx() {
+    if (this.sfxSource) {
+      try {
+        this.sfxSource.stop();
+        this.sfxSource.disconnect();
+      } catch {
+        // ignore
+      }
+      this.sfxSource = null;
+    }
+    if (this.sfxGain) {
+      try {
+        this.sfxGain.disconnect();
+      } catch {
+        // ignore
+      }
+      this.sfxGain = null;
+    }
+  }
+
+  stopAll() {
+    this.stopBg();
+    this.stopSfx();
+  }
+}
+
 

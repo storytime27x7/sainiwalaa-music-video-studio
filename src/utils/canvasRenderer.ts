@@ -40,6 +40,11 @@ import {
   resolveEffectiveEffectLevel,
   resolveTemplateDesignLanguage,
 } from './cinematicEngine';
+import { renderCartoonDanceOverlay } from './cartoonDanceRenderer';
+import {
+  computeVideoEffectCameraAdjust,
+  renderVideoEffectPresetsOverlay,
+} from './videoEffectPresets';
 
 export interface RenderLayerCache {
   eqGradKey?: string;
@@ -472,19 +477,25 @@ export function renderStudioFrame(
     isTrackActive(tracks, 'effects', timeSec) && effects.beatSyncedFlashZoom
       ? 1 + (effects.soundReactive ? analysis.bass * 0.045 : 0.015) * (effects.fx2026Intensity ?? 0.9)
       : 1;
-  const totalCamZoom = hookCam.zoom * beatZoom;
+  const fxPresetCam = computeVideoEffectCameraAdjust(
+    project.videoEffectPresets,
+    timeSec,
+    analysis.bass,
+  );
+  const totalCamZoom = hookCam.zoom * beatZoom * fxPresetCam.zoom;
+  const totalPanX = shake.x + hookCam.panX + fxPresetCam.panX * scaleRef;
+  const totalPanY = shake.y + hookCam.panY + fxPresetCam.panY * scaleRef;
+  const totalRotate = hookCam.rotate + fxPresetCam.rotate;
   const hasCameraTransform =
-    Math.abs(shake.x) > 0.05 ||
-    Math.abs(shake.y) > 0.05 ||
+    Math.abs(totalPanX) > 0.05 ||
+    Math.abs(totalPanY) > 0.05 ||
     Math.abs(totalCamZoom - 1) > 0.002 ||
-    Math.abs(hookCam.panX) > 0.05 ||
-    Math.abs(hookCam.panY) > 0.05 ||
-    Math.abs(hookCam.rotate) > 0.0005;
+    Math.abs(totalRotate) > 0.0005;
   if (hasCameraTransform) {
     ctx.save();
-    ctx.translate(width / 2 + shake.x + hookCam.panX, height / 2 + shake.y + hookCam.panY);
-    if (Math.abs(hookCam.rotate) > 0.0005) {
-      ctx.rotate(hookCam.rotate);
+    ctx.translate(width / 2 + totalPanX, height / 2 + totalPanY);
+    if (Math.abs(totalRotate) > 0.0005) {
+      ctx.rotate(totalRotate);
     }
     if (Math.abs(totalCamZoom - 1) > 0.002) {
       ctx.scale(totalCamZoom, totalCamZoom);
@@ -1321,6 +1332,39 @@ export function renderStudioFrame(
   // inside renderAffiliateReelScene so product photos, branding, and prices are never obscured.
   if (project.mode !== 'affiliate-reel') {
     renderHookEngineOverlay(ctx, width, height, project.hookConfig, timeSec, scaleRef, analysis);
+  }
+
+  // 7d. User-selected Screen / Video Effect Presets (12 presets with Low/Medium/High intensity)
+  if (project.videoEffectPresets?.activePresets?.length) {
+    renderVideoEffectPresetsOverlay(
+      ctx,
+      width,
+      height,
+      project.videoEffectPresets,
+      timeSec,
+      scaleRef,
+      analysis,
+    );
+  }
+
+  // 7e. Original procedural Cartoon Dance animated overlay (honors timeline track toggle if present)
+  if (
+    project.cartoonDanceConfig?.enabled &&
+    isTrackActive(tracks, 'cartoon', timeSec)
+  ) {
+    const approxDuration = project.audioMeta
+      ? Math.max(0.5, project.audioMeta.trimEnd - project.audioMeta.trimStart)
+      : undefined;
+    renderCartoonDanceOverlay(
+      ctx,
+      width,
+      height,
+      project.cartoonDanceConfig,
+      timeSec,
+      scaleRef,
+      analysis,
+      approxDuration,
+    );
   }
 
   // 8. @username Watermark Overlay

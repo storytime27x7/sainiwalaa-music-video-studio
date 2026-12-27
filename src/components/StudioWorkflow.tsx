@@ -18,12 +18,18 @@ import {
   FORMAT_SPECS,
   type AiMetadataDraft,
   type AspectFormat,
+  type BgMusicConfig,
+  type CartoonDanceConfig,
   type CreatorUiMode,
   type ExportLifecycleStatus,
   type ExportedVideoResult,
+  type LibrarySong,
+  type SfxConfig,
   type ShortFormDurationPreset,
   type StudioProject,
   type TrackId,
+  type VideoEffectIntensity,
+  type VideoEffectPresetId,
   type VideoTemplate,
 } from '../types/studio';
 import type { AudioStudioEngine } from '../utils/audioAnalysis';
@@ -38,6 +44,7 @@ import { LayerEditorPanel } from './LayerEditorPanel';
 import { PreviewStage } from './PreviewStage';
 import { ShortFormDurationBar } from './ShortFormDurationBar';
 import { SlideTemplateEditor } from './SlideTemplateEditor';
+import { StudioQuickToolsBar } from './StudioQuickToolsBar';
 import { TimelinePanel } from './TimelinePanel';
 import { VideoDesignerPanel, type DesignSection } from './VideoDesignerPanel';
 import { createDefaultHookConfig, inferHookCategoryFromTemplate } from '../utils/hookEngine';
@@ -77,6 +84,25 @@ interface StudioWorkflowProps {
   aiBackendUrl?: string;
   aiDailyLimit?: number;
   onOpenYouTubeUpload?: () => void;
+  librarySongs?: LibrarySong[];
+  bgMusicBuffer?: AudioBuffer | null;
+  sfxBuffer?: AudioBuffer | null;
+  canUndoQuickEdit?: boolean;
+  onUndoQuickEdit?: () => void;
+  onPreviewCombinedAudio?: () => void;
+  onUploadBgMusic?: (file: File) => Promise<void>;
+  onSelectLibraryBgMusic?: (song: LibrarySong) => Promise<void>;
+  onRemoveBgMusic?: () => void;
+  onUpdateBgMusicConfig?: (patch: Partial<BgMusicConfig>) => void;
+  onUploadSfx?: (file: File) => Promise<void>;
+  onRemoveSfx?: () => void;
+  onUpdateSfxConfig?: (patch: Partial<SfxConfig>) => void;
+  onToggleMainAudioMute?: () => void;
+  onUpdateCartoonDance?: (next: CartoonDanceConfig | undefined, recordUndo?: boolean) => void;
+  onUpdateVideoEffectPresets?: (
+    next: { activePresets: VideoEffectPresetId[]; intensity: VideoEffectIntensity },
+    recordUndo?: boolean,
+  ) => void;
 }
 
 const STEPS: Array<{
@@ -119,6 +145,22 @@ export function StudioWorkflow({
   aiBackendUrl,
   aiDailyLimit,
   onOpenYouTubeUpload,
+  librarySongs = [],
+  bgMusicBuffer = null,
+  sfxBuffer = null,
+  canUndoQuickEdit = false,
+  onUndoQuickEdit,
+  onPreviewCombinedAudio,
+  onUploadBgMusic,
+  onSelectLibraryBgMusic,
+  onRemoveBgMusic,
+  onUpdateBgMusicConfig,
+  onUploadSfx,
+  onRemoveSfx,
+  onUpdateSfxConfig,
+  onToggleMainAudioMute,
+  onUpdateCartoonDance,
+  onUpdateVideoEffectPresets,
 }: StudioWorkflowProps) {
   const [step, setStep] = useState<StudioStep>(1);
   const [designSection, setDesignSection] = useState<DesignSection>('background');
@@ -467,6 +509,42 @@ export function StudioWorkflow({
                 onPlayPause={onPlayPause}
                 onStop={onStop}
               />
+
+              {onUploadBgMusic &&
+                onSelectLibraryBgMusic &&
+                onRemoveBgMusic &&
+                onUpdateBgMusicConfig &&
+                onUploadSfx &&
+                onRemoveSfx &&
+                onUpdateSfxConfig &&
+                onToggleMainAudioMute &&
+                onUpdateCartoonDance &&
+                onUpdateVideoEffectPresets && (
+                  <StudioQuickToolsBar
+                    project={project}
+                    librarySongs={librarySongs}
+                    hasAudioBuffer={hasAudioBuffer}
+                    hasBgMusicBuffer={Boolean(bgMusicBuffer)}
+                    hasSfxBuffer={Boolean(sfxBuffer)}
+                    isPlaying={isPlaying}
+                    trimmedDuration={trimmedDuration}
+                    canUndo={canUndoQuickEdit}
+                    onUndo={() => onUndoQuickEdit?.()}
+                    onPlayPause={onPlayPause}
+                    onPreviewCombinedAudio={() => onPreviewCombinedAudio?.()}
+                    onUploadBgMusic={onUploadBgMusic}
+                    onSelectLibraryBgMusic={onSelectLibraryBgMusic}
+                    onRemoveBgMusic={onRemoveBgMusic}
+                    onUpdateBgMusicConfig={onUpdateBgMusicConfig}
+                    onUploadSfx={onUploadSfx}
+                    onRemoveSfx={onRemoveSfx}
+                    onUpdateSfxConfig={onUpdateSfxConfig}
+                    onUpdateMainAudioVolume={onUpdateVolume}
+                    onToggleMainAudioMute={onToggleMainAudioMute}
+                    onUpdateCartoonDance={onUpdateCartoonDance}
+                    onUpdateVideoEffectPresets={onUpdateVideoEffectPresets}
+                  />
+                )}
             </div>
 
             <div className="xl:col-span-6">
@@ -618,6 +696,42 @@ export function StudioWorkflow({
             showVerificationBar
           />
 
+          {onUploadBgMusic &&
+            onSelectLibraryBgMusic &&
+            onRemoveBgMusic &&
+            onUpdateBgMusicConfig &&
+            onUploadSfx &&
+            onRemoveSfx &&
+            onUpdateSfxConfig &&
+            onToggleMainAudioMute &&
+            onUpdateCartoonDance &&
+            onUpdateVideoEffectPresets && (
+              <StudioQuickToolsBar
+                project={project}
+                librarySongs={librarySongs}
+                hasAudioBuffer={hasAudioBuffer}
+                hasBgMusicBuffer={Boolean(bgMusicBuffer)}
+                hasSfxBuffer={Boolean(sfxBuffer)}
+                isPlaying={isPlaying}
+                trimmedDuration={trimmedDuration}
+                canUndo={canUndoQuickEdit}
+                onUndo={() => onUndoQuickEdit?.()}
+                onPlayPause={onPlayPause}
+                onPreviewCombinedAudio={() => onPreviewCombinedAudio?.()}
+                onUploadBgMusic={onUploadBgMusic}
+                onSelectLibraryBgMusic={onSelectLibraryBgMusic}
+                onRemoveBgMusic={onRemoveBgMusic}
+                onUpdateBgMusicConfig={onUpdateBgMusicConfig}
+                onUploadSfx={onUploadSfx}
+                onRemoveSfx={onRemoveSfx}
+                onUpdateSfxConfig={onUpdateSfxConfig}
+                onUpdateMainAudioVolume={onUpdateVolume}
+                onToggleMainAudioMute={onToggleMainAudioMute}
+                onUpdateCartoonDance={onUpdateCartoonDance}
+                onUpdateVideoEffectPresets={onUpdateVideoEffectPresets}
+              />
+            )}
+
           <TimelinePanel
             tracks={project.tracks}
             duration={trimmedDuration}
@@ -683,6 +797,8 @@ export function StudioWorkflow({
           <ExportPanel
             project={project}
             audioBuffer={audioEngine.getBuffer()}
+            bgMusicBuffer={bgMusicBuffer}
+            sfxBuffer={sfxBuffer}
             defaultLowMemory={defaultLowMemory}
             onChangeFormat={(format) => onUpdateProject((p) => ({ ...p, format }))}
             onChangeFps={(fps) => onUpdateProject((p) => ({ ...p, fps }))}

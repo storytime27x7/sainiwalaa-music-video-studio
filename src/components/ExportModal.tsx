@@ -13,6 +13,8 @@ interface ExportModalProps {
   onClose: () => void;
   project: StudioProject;
   audioBuffer: AudioBuffer | null;
+  bgMusicBuffer?: AudioBuffer | null;
+  sfxBuffer?: AudioBuffer | null;
   defaultLowMemory: boolean;
   onChangeFormat?: (format: AspectFormat) => void;
   onChangeFps?: (fps: 24 | 30) => void;
@@ -27,6 +29,8 @@ export function ExportModal({
   onClose,
   project,
   audioBuffer,
+  bgMusicBuffer = null,
+  sfxBuffer = null,
   defaultLowMemory,
   onChangeFormat,
   onChangeFps,
@@ -62,6 +66,8 @@ export function ExportModal({
             compact
             project={project}
             audioBuffer={audioBuffer}
+            bgMusicBuffer={bgMusicBuffer}
+            sfxBuffer={sfxBuffer}
             defaultLowMemory={defaultLowMemory}
             onChangeFormat={onChangeFormat}
             onChangeFps={onChangeFps}
