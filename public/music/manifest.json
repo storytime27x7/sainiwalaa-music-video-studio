@@ -128,6 +128,30 @@
       "duration": 180.53,
       "filePath": "/music/Nathan_Moore_-_Read_All_Over.mp3",
       "mimeType": "audio/mpeg"
+    },
+    {
+      "id": "nico-staf-indian-walk",
+      "title": "Indian Walk",
+      "artist": "Nico Staf",
+      "duration": 158.8,
+      "filePath": "/music/Nico Staf - Indian Walk.mp3",
+      "mimeType": "audio/mpeg"
+    },
+    {
+      "id": "nico-staf-snake-on-the-beach",
+      "title": "Snake on the Beach",
+      "artist": "Nico Staf",
+      "duration": 149.08,
+      "filePath": "/music/Nico Staf - Snake on the Beach.mp3",
+      "mimeType": "audio/mpeg"
+    },
+    {
+      "id": "wayne-jones-epic-battle-speech",
+      "title": "Epic Battle Speech",
+      "artist": "Wayne Jones",
+      "duration": 111.54,
+      "filePath": "/music/Wayne Jones - Epic Battle Speech.mp3",
+      "mimeType": "audio/mpeg"
     }
   ]
 }

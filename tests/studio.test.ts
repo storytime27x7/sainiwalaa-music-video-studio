@@ -3821,13 +3821,13 @@ test('builtInMusicLibrary: reports 404 and SPA HTML fallbacks as missing instead
   );
 });
 
-test('builtInMusicLibrary: all 16 real uploaded MP3 tracks load cleanly with zero invented licenses', async () => {
+test('builtInMusicLibrary: all 19 real uploaded MP3 tracks load cleanly with zero invented licenses', async () => {
   const manifestPath = path.resolve(process.cwd(), 'public/music/manifest.json');
   const rawBytes = fs.readFileSync(manifestPath, 'utf-8');
   const rawJson = JSON.parse(rawBytes) as { version: number; tracks: unknown[] };
   const tracks = normalizeBuiltInManifest(rawJson);
 
-  assert.equal(tracks.length, 16);
+  assert.equal(tracks.length, 19);
   for (const t of tracks) {
     assert.ok(t.title.length > 0);
     assert.ok(t.artist && t.artist.length > 0);
@@ -3855,8 +3855,11 @@ test('builtInMusicLibrary: all 16 real uploaded MP3 tracks load cleanly with zer
   assert.equal(filterBuiltInTracks(tracks, 'indian music').length, 1);
   assert.equal(filterBuiltInTracks(tracks, 'tragic story').length, 1);
   assert.equal(filterBuiltInTracks(tracks, 'read all over').length, 1);
+  assert.equal(filterBuiltInTracks(tracks, 'indian walk').length, 1);
+  assert.equal(filterBuiltInTracks(tracks, 'snake on the beach').length, 1);
+  assert.equal(filterBuiltInTracks(tracks, 'epic battle speech').length, 1);
 
-  // Disk-backed fetch verifies loadBuiltInMusicManifest + fetchBuiltInTrackAsFile for all 16 tracks
+  // Disk-backed fetch verifies loadBuiltInMusicManifest + fetchBuiltInTrackAsFile for all 19 tracks
   const diskFetch = async (url: string, init?: RequestInit): Promise<Response> => {
     if (url === '/music/manifest.json') {
       return new Response(rawBytes, {
@@ -3883,7 +3886,7 @@ test('builtInMusicLibrary: all 16 real uploaded MP3 tracks load cleanly with zer
 
   const loaded = await loadBuiltInMusicManifest(diskFetch);
   assert.equal(loaded.manifestFound, true);
-  assert.equal(loaded.playable.length, 16);
+  assert.equal(loaded.playable.length, 19);
   assert.equal(loaded.missing.length, 0);
 
   for (const t of loaded.playable) {
@@ -3895,7 +3898,7 @@ test('builtInMusicLibrary: all 16 real uploaded MP3 tracks load cleanly with zer
     assert.ok(file.size > 1_000_000);
   }
 
-  // Alphabetical and duration sorting across all 16 tracks (pure / non-mutating)
+  // Alphabetical and duration sorting across all 19 tracks (pure / non-mutating)
   const originalFirstId = tracks[0].id;
   const az = sortBuiltInTracks(tracks, 'title-asc');
   const za = sortBuiltInTracks(tracks, 'title-desc');
@@ -3903,11 +3906,11 @@ test('builtInMusicLibrary: all 16 real uploaded MP3 tracks load cleanly with zer
   const longest = sortBuiltInTracks(tracks, 'duration-desc');
   const byArtist = sortBuiltInTracks(tracks, 'artist-asc');
   assert.equal(tracks[0].id, originalFirstId);
-  assert.equal(az.length, 16);
+  assert.equal(az.length, 19);
   assert.equal(az[0].title, 'Allada');
-  assert.equal(az[15].title, 'Yoga Style');
+  assert.equal(az[18].title, 'Yoga Style');
   assert.equal(za[0].title, 'Yoga Style');
-  assert.equal(za[15].title, 'Allada');
+  assert.equal(za[18].title, 'Allada');
   assert.equal(shortest[0].title, 'Cartoon Hoedown');
   assert.equal(longest[0].title, 'Indian Music to Relax');
   assert.equal(byArtist[0].artist, 'Aaron Kenny');
