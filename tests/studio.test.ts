@@ -8,7 +8,14 @@ import {
   isSafeBuiltInMusicPath,
   loadBuiltInMusicManifest,
   normalizeBuiltInManifest,
+  sortBuiltInTracks,
 } from '../src/utils/builtInMusicLibrary.ts';
+import {
+  buildGroundedAffiliateDraft,
+  computeVerifiedDiscount,
+  isValidHttpsAffiliateUrl,
+  toApprovedYouTubeAiMetadata,
+} from '../src/utils/aiAffiliateAssistant.ts';
 import {
   sanitizeHashtags,
   sanitizeMultilineText,
@@ -49,7 +56,10 @@ import {
   computeVideoEffectCameraAdjust,
   createDefaultVideoEffectPresetsConfig,
 } from '../src/utils/videoEffectPresets.ts';
-import { syncDynamicTimelineTracks } from '../src/utils/projectStorage.ts';
+import {
+  createDefaultAffiliateConfig,
+  syncDynamicTimelineTracks,
+} from '../src/utils/projectStorage.ts';
 import {
   COMMERCIAL_PROMO_COPY_PRESETS,
   HOOK_CATEGORY_LIST,
@@ -3884,4 +3894,110 @@ test('builtInMusicLibrary: all 16 real uploaded MP3 tracks load cleanly with zer
     assert.equal(file.type, 'audio/mpeg');
     assert.ok(file.size > 1_000_000);
   }
+
+  // Alphabetical and duration sorting across all 16 tracks (pure / non-mutating)
+  const originalFirstId = tracks[0].id;
+  const az = sortBuiltInTracks(tracks, 'title-asc');
+  const za = sortBuiltInTracks(tracks, 'title-desc');
+  const shortest = sortBuiltInTracks(tracks, 'duration-asc');
+  const longest = sortBuiltInTracks(tracks, 'duration-desc');
+  const byArtist = sortBuiltInTracks(tracks, 'artist-asc');
+  assert.equal(tracks[0].id, originalFirstId);
+  assert.equal(az.length, 16);
+  assert.equal(az[0].title, 'Allada');
+  assert.equal(az[15].title, 'Yoga Style');
+  assert.equal(za[0].title, 'Yoga Style');
+  assert.equal(za[15].title, 'Allada');
+  assert.equal(shortest[0].title, 'Cartoon Hoedown');
+  assert.equal(longest[0].title, 'Indian Music to Relax');
+  assert.equal(byArtist[0].artist, 'Aaron Kenny');
+});
+
+test('aiAffiliateAssistant: verified discount math, strict anti-hallucination, disclosure preservation & YouTube metadata mapping', () => {
+  // Verified discount only when MRP > selling price
+  assert.equal(computeVerifiedDiscount('₹499', '₹999'), '50% OFF');
+  assert.equal(computeVerifiedDiscount('₹499', ''), null);
+  assert.equal(computeVerifiedDiscount('₹999', '₹499'), null);
+  assert.equal(computeVerifiedDiscount('abc', '₹999'), null);
+
+  // HTTPS URL validation
+  assert.equal(isValidHttpsAffiliateUrl('https://example.com/product?id=1'), true);
+  assert.equal(isValidHttpsAffiliateUrl('http://insecure.example.com'), false);
+  assert.equal(isValidHttpsAffiliateUrl('javascript:alert(1)'), false);
+
+  // Sparse input produces zero invented price/discount/brand/specs and honest confirmation notes
+  const sparse = buildGroundedAffiliateDraft({
+    productName: '',
+    price: '₹499',
+    mrp: '',
+    category: 'Electronics',
+    features: '',
+    affiliateLink: 'http://bad-link.test',
+    brandName: '',
+    ctaText: 'CHECK PRICE',
+    includeDisclosure: true,
+    disclosureText: 'Disclosure: Contains affiliate link (#ad).',
+    photoFileNames: ['product-front.jpg'],
+  });
+  assert.equal(sparse.liveAiUsed, false);
+  assert.equal(sparse.computedDiscountText, null);
+  assert.ok(!sparse.youtubeDescription.includes('OFF'));
+  assert.ok(!sparse.youtubeDescription.includes('http://bad-link.test'));
+  assert.ok(sparse.youtubeDescription.includes('#ad'));
+  assert.ok(sparse.confirmationsNeeded.some((c) => /OCR|Vision AI/i.test(c)));
+  assert.ok(sparse.confirmationsNeeded.some((c) => /Brand name not entered/i.test(c)));
+  assert.ok(sparse.confirmationsNeeded.some((c) => /https:\/\//i.test(c)));
+
+  // Rich verified input maps cleanly to approved YouTube Upload metadata
+  const rich = buildGroundedAffiliateDraft({
+    productName: 'Steel Water Bottle 1L',
+    price: '₹599',
+    mrp: '₹1199',
+    category: 'Home & Kitchen',
+    features: 'Stainless steel body\nLeak-proof cap',
+    affiliateLink: 'https://example.com/bottle',
+    brandName: 'HydroPeak',
+    ctaText: 'ORDER NOW',
+    includeDisclosure: true,
+    disclosureText: 'Disclosure: Contains affiliate link (#ad).',
+    photoFileNames: ['bottle.jpg'],
+  });
+  assert.equal(rich.computedDiscountText, '50% OFF');
+  assert.ok(rich.youtubeTitle.includes('HydroPeak'));
+  assert.ok(rich.youtubeTitle.includes('50% OFF'));
+  assert.ok(rich.youtubeDescription.includes('https://example.com/bottle'));
+  assert.ok(rich.youtubeDescription.includes('Stainless steel body'));
+  const yt = toApprovedYouTubeAiMetadata(rich, true);
+  assert.equal(yt.approved, true);
+  assert.equal(yt.youtubeTitle, rich.youtubeTitle);
+  assert.equal(yt.youtubeTagsInput, rich.keywordsTags);
+});
+
+test('shortFormDuration: Affiliate Video supports 150s, match-audio & custom (10-300s) while keeping legacy reels capped at 100s', () => {
+  const baseAff = createNewProject('Affiliate Extended Test');
+  baseAff.mode = 'affiliate-reel';
+  baseAff.format = 'shorts';
+  const affCfg = {
+    ...createDefaultAffiliateConfig(),
+    durationMode: '150' as '150' | 'match-audio' | 'custom',
+  };
+  baseAff.affiliateConfig = affCfg;
+  assert.equal(resolveShortFormDuration(baseAff, 180).effectiveDurationSec, 150);
+
+  affCfg.durationMode = 'match-audio';
+  assert.equal(resolveShortFormDuration(baseAff, 142.4).effectiveDurationSec, 142);
+  assert.equal(resolveShortFormDuration(baseAff, 500).effectiveDurationSec, 300);
+
+  affCfg.durationMode = 'custom';
+  affCfg.customDurationSec = 185;
+  assert.equal(resolveShortFormDuration(baseAff, 200).effectiveDurationSec, 185);
+  affCfg.customDurationSec = 999;
+  assert.equal(resolveShortFormDuration(baseAff, 200).effectiveDurationSec, 300);
+
+  // Legacy affiliate reel without explicit durationMode stays capped at 100s
+  const legacyAff = createNewProject('Legacy Affiliate');
+  legacyAff.mode = 'affiliate-reel';
+  legacyAff.format = 'shorts';
+  legacyAff.shortFormDurationSec = 150 as unknown as 90;
+  assert.equal(resolveShortFormDuration(legacyAff, 250).effectiveDurationSec, 100);
 });

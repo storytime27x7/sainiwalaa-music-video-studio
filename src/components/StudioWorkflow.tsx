@@ -6,6 +6,8 @@ import {
   Check,
   Download,
   Eye,
+  FolderKanban,
+  Layers,
   Monitor,
   Music2,
   Palette,
@@ -48,6 +50,7 @@ import { StudioQuickToolsBar } from './StudioQuickToolsBar';
 import type { BuiltInMusicTrack } from '../utils/builtInMusicLibrary';
 import { TimelinePanel } from './TimelinePanel';
 import { VideoDesignerPanel, type DesignSection } from './VideoDesignerPanel';
+import { MusicBundlePage } from './MusicBundlePage';
 import { createDefaultHookConfig, inferHookCategoryFromTemplate } from '../utils/hookEngine';
 import {
   DEFAULT_SHORT_FORM_DURATION_SEC,
@@ -105,6 +108,15 @@ interface StudioWorkflowProps {
     next: { activePresets: VideoEffectPresetId[]; intensity: VideoEffectIntensity },
     recordUndo?: boolean,
   ) => void;
+  onOpenSavedProjects?: () => void;
+  onSendBundleToStudio?: (payload: {
+    audioFile: File;
+    title: string;
+    description: string;
+    coverImageFile?: File | null;
+    songBoundaries?: number[];
+    songLabels?: string[];
+  }) => Promise<void>;
 }
 
 const STEPS: Array<{
@@ -164,7 +176,10 @@ export function StudioWorkflow({
   onToggleMainAudioMute,
   onUpdateCartoonDance,
   onUpdateVideoEffectPresets,
+  onOpenSavedProjects,
+  onSendBundleToStudio,
 }: StudioWorkflowProps) {
+  const [songCreateMode, setSongCreateMode] = useState<'single' | 'bundle'>('single');
   const [step, setStep] = useState<StudioStep>(1);
   const [designSection, setDesignSection] = useState<DesignSection>('background');
   const [uiMode, setUiMode] = useState<CreatorUiMode>('simple');
@@ -257,6 +272,70 @@ export function StudioWorkflow({
 
   return (
     <div className="p-3.5 sm:p-6 max-w-[1440px] mx-auto space-y-4 sm:space-y-5">
+      {/* Song Create Mode Switcher: Single Song MP4 | Multiple Songs / Music Bundle MP4 */}
+      <div className="p-3 rounded-xl bg-[#0D1322] border border-white/[0.08] flex flex-wrap items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="inline-flex p-0.5 rounded-lg bg-[#080C17] border border-white/[0.08]">
+            <button
+              type="button"
+              onClick={() => setSongCreateMode('single')}
+              className={`inline-flex items-center gap-1.5 px-3.5 py-2 min-h-[38px] rounded-md text-xs font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                songCreateMode === 'single'
+                  ? 'bg-amber-400 text-slate-950 font-semibold'
+                  : 'text-slate-300 hover:text-white'
+              }`}
+            >
+              <Music2 className="h-3.5 w-3.5 shrink-0" />
+              Single Song MP4
+            </button>
+            <button
+              type="button"
+              onClick={() => setSongCreateMode('bundle')}
+              className={`inline-flex items-center gap-1.5 px-3.5 py-2 min-h-[38px] rounded-md text-xs font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                songCreateMode === 'bundle'
+                  ? 'bg-amber-400 text-slate-950 font-semibold'
+                  : 'text-slate-300 hover:text-white'
+              }`}
+            >
+              <Layers className="h-3.5 w-3.5 shrink-0" />
+              Music Bundle MP4
+            </button>
+          </div>
+          <span className="text-xs text-slate-400 hidden sm:inline">
+            {songCreateMode === 'single'
+              ? '16 built-in background tracks · Independent volume, loop, trim & fades'
+              : 'Combine multiple songs into a single long-duration segmented MP4'}
+          </span>
+        </div>
+
+        {onOpenSavedProjects && (
+          <button
+            type="button"
+            onClick={onOpenSavedProjects}
+            className="inline-flex items-center gap-1.5 px-3 py-2 min-h-[38px] rounded-lg text-xs font-medium bg-white/[0.05] hover:bg-white/[0.1] text-slate-200 border border-white/[0.08] cursor-pointer whitespace-nowrap"
+          >
+            <FolderKanban className="h-3.5 w-3.5 text-amber-400 shrink-0" />
+            Saved Projects
+          </button>
+        )}
+      </div>
+
+      {songCreateMode === 'bundle' && (
+        <div className="rounded-xl bg-[#0B1222]/40 border border-white/[0.06] overflow-hidden">
+          <MusicBundlePage
+            onSendBundleToStudio={async (payload) => {
+              if (onSendBundleToStudio) {
+                await onSendBundleToStudio(payload);
+              }
+              setSongCreateMode('single');
+              setStep(2);
+            }}
+          />
+        </div>
+      )}
+
+      {songCreateMode === 'single' && (
+      <>
       {/* Simple Mode / Advanced Mode Bar */}
       <div className="p-3 rounded-xl bg-[#0D1322] border border-white/[0.08] flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-2">
@@ -814,6 +893,8 @@ export function StudioWorkflow({
             onBackToPreview={() => setStep(3)}
           />
         </div>
+      )}
+      </>
       )}
     </div>
   );

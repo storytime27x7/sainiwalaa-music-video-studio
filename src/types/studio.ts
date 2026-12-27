@@ -940,7 +940,9 @@ export interface AffiliateReelConfig {
   featurePlacement?: AffiliateFeaturePlacement;
   features?: AffiliateFeatureItem[];
   scenes?: AffiliateSceneItem[];
-  totalDurationPreset?: 10 | 15 | 20 | 30 | 60 | 90 | 100;
+  totalDurationPreset?: 10 | 15 | 20 | 30 | 60 | 90 | 100 | 150;
+  durationMode?: '90' | '150' | 'match-audio' | 'custom';
+  customDurationSec?: number;
   beatSync?: boolean;
   bpmHint?: number;
   effects?: AffiliateEffectsConfig;
@@ -951,6 +953,8 @@ export interface AffiliateReelConfig {
   brandWebsite?: string;
   brandPrimaryColor?: string;
   brandAccentColor?: string;
+  aiFeaturesNotes?: string;
+  aiCategory?: string;
 }
 
 export type AffiliateHookStyle =
@@ -1368,7 +1372,7 @@ export const SONG_CATEGORIES: SongCategory[] = [
 
 export const MAX_LIBRARY_SONGS = 5;
 export const MAX_BUNDLE_SONGS = 100; // Dynamic variable-length bundles (1, 10, 20, 50+ songs subject to device RAM/storage)
-export const MAX_AFFILIATE_PHOTOS = 5;
+export const MAX_AFFILIATE_PHOTOS = 10;
 
 export interface LibrarySong {
   id: string;

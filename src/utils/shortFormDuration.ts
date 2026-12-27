@@ -23,6 +23,7 @@ export const SHORT_FORM_DURATION_PRESETS: readonly ShortFormDurationPreset[] = [
 
 export const DEFAULT_SHORT_FORM_DURATION_SEC: ShortFormDurationPreset = 90;
 export const MAX_SHORT_FORM_DURATION_SEC = 100;
+export const MAX_AFFILIATE_EXTENDED_DURATION_SEC = 300;
 export const SHORT_FORM_MIN_HOOK_SEC = 2;
 export const SHORT_FORM_MAX_HOOK_SEC = 3;
 export const SHORT_FORM_DEFAULT_FADE_OUT_SEC = 2;
@@ -167,7 +168,42 @@ export function resolveShortFormDuration(
     };
   }
 
-  // Strictly enforce short-form default (90s) and hard ceiling (100s)
+  // Extended Affiliate Video duration modes (150s, match-audio, custom within 10–300s safe limits)
+  if (project.mode === 'affiliate-reel' && project.affiliateConfig?.durationMode) {
+    const mode = project.affiliateConfig.durationMode;
+    let targetExtended: number | null = null;
+    if (mode === '150') {
+      targetExtended = 150;
+    } else if (mode === 'match-audio' && sourceDur > 0) {
+      targetExtended = Math.max(10, Math.min(MAX_AFFILIATE_EXTENDED_DURATION_SEC, Math.round(sourceDur - rawTrimStart)));
+    } else if (mode === 'custom' && typeof project.affiliateConfig.customDurationSec === 'number') {
+      targetExtended = Math.max(10, Math.min(MAX_AFFILIATE_EXTENDED_DURATION_SEC, Math.round(project.affiliateConfig.customDurationSec)));
+    }
+    if (targetExtended !== null) {
+      const hookDurationSec = 3;
+      const audioFadeOutSec = computeShortFormFadeOutSec(targetExtended);
+      const availableAudio = Math.max(0, sourceDur - rawTrimStart);
+      const audioTrimmedFromLonger = sourceDur > 0 && availableAudio > targetExtended + 0.05;
+      const audioShorterThanSelected = sourceDur > 0 && availableAudio < targetExtended - 0.05;
+      const sourceAudioUsedSec = Math.min(availableAudio, targetExtended);
+      const audioTrimEnd = sourceDur > 0 ? Math.min(sourceDur, rawTrimStart + targetExtended) : 0;
+      return {
+        isShortForm: true,
+        selectedDurationSec: targetExtended,
+        effectiveDurationSec: targetExtended,
+        audioTrimStart: rawTrimStart,
+        audioTrimEnd,
+        sourceAudioUsedSec,
+        audioFadeOutSec,
+        audioTrimmedFromLonger,
+        audioShorterThanSelected,
+        hookDurationSec,
+        sourceDurationSec: sourceDur,
+      };
+    }
+  }
+
+  // Strictly enforce short-form default (90s) and hard ceiling (100s) for legacy short-form reels
   const selected = clampShortFormDurationSec(
     project.shortFormDurationSec ?? DEFAULT_SHORT_FORM_DURATION_SEC,
   );
@@ -255,8 +291,11 @@ export function distributeAffiliateScenes(
   scenes: AffiliateSceneItem[],
   totalDurationSec: number,
   hookSec = computeShortFormHookSec(totalDurationSec),
+  allowExtended = false,
 ): AffiliateSceneItem[] {
-  const target = clampShortFormDurationSec(totalDurationSec);
+  const target = allowExtended
+    ? Math.max(10, Math.min(MAX_AFFILIATE_EXTENDED_DURATION_SEC, Math.round(totalDurationSec || 90)))
+    : clampShortFormDurationSec(totalDurationSec);
   const safeHook = Math.min(SHORT_FORM_MAX_HOOK_SEC, Math.max(SHORT_FORM_MIN_HOOK_SEC, hookSec));
 
   if (!scenes || scenes.length === 0) {

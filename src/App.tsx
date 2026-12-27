@@ -1484,6 +1484,24 @@ export default function App() {
               onToggleMainAudioMute={handleToggleMainAudioMute}
               onUpdateCartoonDance={handleUpdateCartoonDance}
               onUpdateVideoEffectPresets={handleUpdateVideoEffectPresets}
+              onOpenSavedProjects={() => navigateToPage('projects')}
+              onSendBundleToStudio={async ({
+                audioFile,
+                title,
+                description,
+                coverImageFile,
+                songBoundaries,
+                songLabels,
+              }) => {
+                await handleLoadAudioIntoStudio(audioFile, {
+                  title,
+                  description,
+                  artist: 'SAINIWALAA Bundle Mix',
+                  coverImageFile,
+                  songBoundaries,
+                  songLabels,
+                });
+              }}
             />
           )}
 
@@ -1529,6 +1547,29 @@ export default function App() {
                 handleExportCompleted(res);
                 navigateToPage('youtube');
               }}
+              aiBackendUrl={settings.aiBackendUrl}
+              onSaveAiDraft={(draft) =>
+                updateActiveProject((p) => ({ ...p, aiMetadata: draft }))
+              }
+              onOpenSavedProjects={() => navigateToPage('projects')}
+              onOpenYouTubeUpload={() => navigateToPage('youtube')}
+              bgMusicBuffer={bgMusicBuffer}
+              sfxBuffer={sfxBuffer}
+              canUndoQuickEdit={quickUndoStack.length > 0}
+              onUndoQuickEdit={handleUndoQuickEdit}
+              onPreviewCombinedAudio={handlePreviewTrim}
+              onUploadBgMusic={handleUploadBgMusic}
+              onSelectLibraryBgMusic={handleSelectLibraryBgMusic}
+              onSelectBuiltInBgMusic={handleSelectBuiltInBgMusic}
+              onRemoveBgMusic={handleRemoveBgMusic}
+              onUpdateBgMusicConfig={handleUpdateBgMusicConfig}
+              onUploadSfx={handleUploadSfx}
+              onRemoveSfx={handleRemoveSfx}
+              onUpdateSfxConfig={handleUpdateSfxConfig}
+              onUpdateMainAudioVolume={handleUpdateVolume}
+              onToggleMainAudioMute={handleToggleMainAudioMute}
+              onUpdateCartoonDance={handleUpdateCartoonDance}
+              onUpdateVideoEffectPresets={handleUpdateVideoEffectPresets}
             />
           )}
 
@@ -1551,6 +1592,15 @@ export default function App() {
               onChangeSongs={setLibrarySongs}
               onLoadSongInStudio={(file, meta) =>
                 handleLoadAudioIntoStudio(file, { title: meta.name, artist: meta.singer })
+              }
+              onAddBuiltInAsBgMusic={async (track) => {
+                await handleSelectBuiltInBgMusic(track);
+                navigateToPage('studio');
+              }}
+              activeBgBuiltInTrackId={
+                resolvedActiveProject.bgMusicConfig?.source === 'builtin'
+                  ? (resolvedActiveProject.bgMusicConfig.builtInTrackId ?? null)
+                  : null
               }
             />
           )}

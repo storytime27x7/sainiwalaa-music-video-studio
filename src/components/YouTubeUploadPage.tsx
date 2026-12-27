@@ -135,6 +135,19 @@ export function YouTubeUploadPage({
   );
   const [showAiAssistant, setShowAiAssistant] = useState(false);
   const [allowDuplicateUpload, setAllowDuplicateUpload] = useState(false);
+  const lastSyncedAiTimestampRef = useRef<string | null>(approvedAi?.generatedAt ?? null);
+
+  useEffect(() => {
+    const latest = project.aiMetadata?.approved ? project.aiMetadata : null;
+    if (!latest || latest.generatedAt === lastSyncedAiTimestampRef.current) return;
+    lastSyncedAiTimestampRef.current = latest.generatedAt;
+    if (latest.youtubeTitle) setTitle(latest.youtubeTitle);
+    if (latest.youtubeDescription) setDescription(latest.youtubeDescription);
+    if (latest.youtubeTagsInput) setTagsInput(latest.youtubeTagsInput);
+    if (latest.hashtagsInput) setHashtagsInput(latest.hashtagsInput);
+    if (latest.suggestedCategoryId) setCategoryId(latest.suggestedCategoryId);
+    setSuggestionNotice('Approved metadata prefilled. Review and edit before uploading — nothing publishes automatically.');
+  }, [project.aiMetadata]);
 
   const [videoSource, setVideoSource] = useState<'exported' | 'saved' | 'local'>(
     lastExportedVideo ? 'exported' : 'local',

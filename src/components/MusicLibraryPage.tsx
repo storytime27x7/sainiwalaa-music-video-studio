@@ -38,11 +38,20 @@ import {
 } from '../utils/mediaStorage';
 import { formatBytes, sanitizeText, validateAudioFile } from '../utils/security';
 import { formatTime } from '../utils/srt';
+import {
+  fetchBuiltInTrackAsFile,
+  loadBuiltInMusicManifest,
+  type BuiltInMusicTrack,
+  type MissingBuiltInMusicTrack,
+} from '../utils/builtInMusicLibrary';
+import { BuiltInMusicLibraryPanel } from './BuiltInMusicLibraryPanel';
 
 interface MusicLibraryPageProps {
   songs: LibrarySong[];
   onChangeSongs: (next: LibrarySong[]) => void;
   onLoadSongInStudio: (file: File, meta: { name: string; singer: string }) => Promise<void>;
+  onAddBuiltInAsBgMusic?: (track: BuiltInMusicTrack) => Promise<void>;
+  activeBgBuiltInTrackId?: string | null;
 }
 
 async function measureAudioDuration(file: File): Promise<number> {
@@ -63,6 +72,8 @@ export function MusicLibraryPage({
   songs,
   onChangeSongs,
   onLoadSongInStudio,
+  onAddBuiltInAsBgMusic,
+  activeBgBuiltInTrackId = null,
 }: MusicLibraryPageProps) {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const audioPlayerRef = useRef<HTMLAudioElement | null>(null);
@@ -83,6 +94,21 @@ export function MusicLibraryPage({
   const [editCategory, setEditCategory] = useState<SongCategory>('Desh Bhakti');
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [quotaInfo, setQuotaInfo] = useState<{ usageBytes: number; quotaBytes: number } | null>(null);
+  const [builtInTracks, setBuiltInTracks] = useState<BuiltInMusicTrack[]>([]);
+  const [missingBuiltInTracks, setMissingBuiltInTracks] = useState<MissingBuiltInMusicTrack[]>([]);
+  const [builtInLoading, setBuiltInLoading] = useState(false);
+  const [builtInError, setBuiltInError] = useState<string | null>(null);
+  const [stopBuiltInPreviewSignal, setStopBuiltInPreviewSignal] = useState(0);
+
+  const refreshBuiltInLibrary = async () => {
+    setBuiltInLoading(true);
+    setBuiltInError(null);
+    const result = await loadBuiltInMusicManifest();
+    setBuiltInTracks(result.playable);
+    setMissingBuiltInTracks(result.missing);
+    setBuiltInError(result.error ?? null);
+    setBuiltInLoading(false);
+  };
 
   const refreshQuota = () => {
     void getBrowserStorageEstimate().then(setQuotaInfo);
@@ -91,6 +117,10 @@ export function MusicLibraryPage({
   useEffect(() => {
     refreshQuota();
   }, [songs.length]);
+
+  useEffect(() => {
+    void refreshBuiltInLibrary();
+  }, []);
 
   const stopPreview = () => {
     if (audioPlayerRef.current) {
@@ -178,6 +208,7 @@ export function MusicLibraryPage({
 
   const handlePlayPreview = async (song: LibrarySong) => {
     setErrorMsg(null);
+    setStopBuiltInPreviewSignal((n) => n + 1);
     if (playingId === song.id) {
       stopPreview();
       return;
@@ -246,13 +277,17 @@ export function MusicLibraryPage({
             Music Library
           </h1>
           <p className="text-sm text-slate-400 mt-1">
-            Save up to <strong>{MAX_LIBRARY_SONGS} songs</strong> in browser IndexedDB across 4 categories for quick preview & Video Studio reuse.
+            Browse all bundled studio tracks below (unlimited), or save up to <strong>{MAX_LIBRARY_SONGS} local uploads</strong> in browser IndexedDB for reuse.
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-3 text-xs font-mono tabular-nums">
           <div className="px-3.5 py-2 rounded-lg bg-[#0D1322] border border-white/[0.08]">
-            <span className="text-slate-400">Saved Songs: </span>
+            <span className="text-slate-400">Built-in Tracks: </span>
+            <strong className="text-emerald-300">{builtInTracks.length}</strong>
+          </div>
+          <div className="px-3.5 py-2 rounded-lg bg-[#0D1322] border border-white/[0.08]">
+            <span className="text-slate-400">Local Uploads: </span>
             <strong className={songs.length >= MAX_LIBRARY_SONGS ? 'text-rose-300' : 'text-amber-300'}>
               {songs.length} / {MAX_LIBRARY_SONGS}
             </strong>
@@ -272,12 +307,54 @@ export function MusicLibraryPage({
         </div>
       </div>
 
-      {/* Upload Form */}
+      {/* Built-in Music Library (separate from 0/5 browser-local uploads limit) */}
+      <BuiltInMusicLibraryPanel
+        tracks={builtInTracks}
+        missingTracks={missingBuiltInTracks}
+        loading={builtInLoading}
+        error={builtInError}
+        addedTrackId={activeBgBuiltInTrackId}
+        onRefresh={() => void refreshBuiltInLibrary()}
+        onAddToVideo={
+          onAddBuiltInAsBgMusic
+            ? async (track) => {
+                setErrorMsg(null);
+                try {
+                  await onAddBuiltInAsBgMusic(track);
+                } catch (err) {
+                  setErrorMsg(
+                    err instanceof Error
+                      ? err.message
+                      : 'Could not add built-in track as background music.',
+                  );
+                }
+              }
+            : undefined
+        }
+        onUseAsMainSong={async (track) => {
+          setErrorMsg(null);
+          try {
+            const file = await fetchBuiltInTrackAsFile(track);
+            await onLoadSongInStudio(file, {
+              name: track.title,
+              singer: track.artist || 'SAINIWALAA Studio',
+            });
+          } catch (err) {
+            setErrorMsg(
+              err instanceof Error ? err.message : 'Could not load built-in track into Video Studio.',
+            );
+          }
+        }}
+        onError={(msg) => setErrorMsg(msg)}
+        stopPreviewSignal={stopBuiltInPreviewSignal}
+      />
+
+      {/* Local Uploads Form (Browser-Local 5-song limit) */}
       <section className="p-5 rounded-xl bg-[#0D1322] border border-white/[0.08] space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
             <h2 className="font-display text-base font-semibold text-white">
-              Add Song to Library ({songs.length}/{MAX_LIBRARY_SONGS})
+              Local Uploads ({songs.length}/{MAX_LIBRARY_SONGS})
             </h2>
             <p className="text-xs text-slate-400 mt-0.5">
               Duplicate uploads of the same file are automatically blocked.

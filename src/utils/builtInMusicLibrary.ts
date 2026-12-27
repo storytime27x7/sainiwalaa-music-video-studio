@@ -137,6 +137,48 @@ export function filterBuiltInTracks(tracks: BuiltInMusicTrack[], query: string):
   });
 }
 
+export type BuiltInSortMode =
+  | 'title-asc'
+  | 'title-desc'
+  | 'artist-asc'
+  | 'duration-asc'
+  | 'duration-desc';
+
+/**
+ * Pure sorter for built-in music tracks. Defaults to alphabetical A-Z by title.
+ */
+export function sortBuiltInTracks(
+  tracks: BuiltInMusicTrack[],
+  mode: BuiltInSortMode = 'title-asc',
+): BuiltInMusicTrack[] {
+  const copy = [...tracks];
+  const cmp = (a: string, b: string) => a.localeCompare(b, undefined, { sensitivity: 'base' });
+  copy.sort((a, b) => {
+    switch (mode) {
+      case 'title-desc':
+        return cmp(b.title, a.title);
+      case 'artist-asc': {
+        const artistCmp = cmp(a.artist ?? '', b.artist ?? '');
+        return artistCmp !== 0 ? artistCmp : cmp(a.title, b.title);
+      }
+      case 'duration-asc': {
+        const da = a.duration ?? Number.POSITIVE_INFINITY;
+        const db = b.duration ?? Number.POSITIVE_INFINITY;
+        return da !== db ? da - db : cmp(a.title, b.title);
+      }
+      case 'duration-desc': {
+        const da = a.duration ?? -1;
+        const db = b.duration ?? -1;
+        return da !== db ? db - da : cmp(a.title, b.title);
+      }
+      case 'title-asc':
+      default:
+        return cmp(a.title, b.title);
+    }
+  });
+  return copy;
+}
+
 function isHtmlContentType(res: Response): boolean {
   const ct = (res.headers.get('content-type') ?? '').toLowerCase();
   return ct.includes('text/html');

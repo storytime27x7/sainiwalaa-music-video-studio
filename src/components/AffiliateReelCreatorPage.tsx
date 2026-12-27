@@ -5,6 +5,7 @@ import {
   Check,
   Copy,
   Film,
+  FolderKanban,
   GripVertical,
   ImagePlus,
   Layers,
@@ -30,17 +31,22 @@ import {
   type AffiliateIconCategory,
   type AffiliatePriceAnimation,
   type AffiliateProductPhoto,
-  type AffiliateSceneItem,
+  type AiMetadataDraft,
   type BackgroundFit,
+  type BgMusicConfig,
+  type CartoonDanceConfig,
   type EffectLevel,
   type ExportLifecycleStatus,
   type ExportedVideoResult,
   type LibrarySong,
   type LogoPlacement,
   type ProductSlideMotion,
+  type SfxConfig,
   type SlideTransitionId,
   type StudioProject,
   type TextSlideAnimationId,
+  type VideoEffectIntensity,
+  type VideoEffectPresetId,
 } from '../types/studio';
 import { EFFECT_LEVEL_PROFILES } from '../utils/cinematicEngine';
 import { COMMERCIAL_PROMO_COPY_PRESETS } from '../utils/hookEngine';
@@ -64,14 +70,18 @@ import { createDefaultAffiliateConfig } from '../utils/projectStorage';
 import { sanitizeMultilineText, sanitizeText, validateImageFile } from '../utils/security';
 import { formatTime } from '../utils/srt';
 import { AffiliateTemplateGallery } from './AffiliateTemplateGallery';
+import { AiAffiliateAssistantPanel } from './AiAffiliateAssistantPanel';
 import { ExportPanel } from './ExportPanel';
-import { ShortFormDurationBar } from './ShortFormDurationBar';
+import { StudioQuickToolsBar } from './StudioQuickToolsBar';
+import type { BuiltInMusicTrack } from '../utils/builtInMusicLibrary';
 import {
   DEFAULT_SHORT_FORM_DURATION_SEC,
+  MAX_AFFILIATE_EXTENDED_DURATION_SEC,
   SHORT_FORM_DURATION_PRESETS,
   applyShortFormDurationToProject,
+  distributeAffiliateScenes,
 } from '../utils/shortFormDuration';
-import type { ShortFormDurationPreset } from '../types/studio';
+import type { AffiliateSceneItem, ShortFormDurationPreset } from '../types/studio';
 import { PreviewStage } from './PreviewStage';
 
 interface AffiliateReelCreatorPageProps {
@@ -89,6 +99,30 @@ interface AffiliateReelCreatorPageProps {
   onExportComplete: (res: ExportedVideoResult) => void;
   onExportLifecycleChange?: (status: ExportLifecycleStatus, message?: string) => void;
   onSendToYouTube: (res: ExportedVideoResult) => void;
+  aiBackendUrl?: string;
+  onSaveAiDraft?: (draft: AiMetadataDraft) => void;
+  onOpenSavedProjects?: () => void;
+  onOpenYouTubeUpload?: () => void;
+  bgMusicBuffer?: AudioBuffer | null;
+  sfxBuffer?: AudioBuffer | null;
+  canUndoQuickEdit?: boolean;
+  onUndoQuickEdit?: () => void;
+  onPreviewCombinedAudio?: () => void;
+  onUploadBgMusic?: (file: File) => Promise<void>;
+  onSelectLibraryBgMusic?: (song: LibrarySong) => Promise<void>;
+  onSelectBuiltInBgMusic?: (track: BuiltInMusicTrack) => Promise<void>;
+  onRemoveBgMusic?: () => void;
+  onUpdateBgMusicConfig?: (patch: Partial<BgMusicConfig>) => void;
+  onUploadSfx?: (file: File) => Promise<void>;
+  onRemoveSfx?: () => void;
+  onUpdateSfxConfig?: (patch: Partial<SfxConfig>) => void;
+  onUpdateMainAudioVolume?: (volume: number) => void;
+  onToggleMainAudioMute?: () => void;
+  onUpdateCartoonDance?: (next: CartoonDanceConfig | undefined, recordUndo?: boolean) => void;
+  onUpdateVideoEffectPresets?: (
+    next: { activePresets: VideoEffectPresetId[]; intensity: VideoEffectIntensity },
+    recordUndo?: boolean,
+  ) => void;
 }
 
 const SLIDE_MOTIONS: Array<{ id: ProductSlideMotion; label: string }> = [
@@ -166,6 +200,27 @@ export function AffiliateReelCreatorPage({
   onExportComplete,
   onExportLifecycleChange,
   onSendToYouTube,
+  aiBackendUrl,
+  onSaveAiDraft,
+  onOpenSavedProjects,
+  onOpenYouTubeUpload,
+  bgMusicBuffer = null,
+  sfxBuffer = null,
+  canUndoQuickEdit = false,
+  onUndoQuickEdit,
+  onPreviewCombinedAudio,
+  onUploadBgMusic,
+  onSelectLibraryBgMusic,
+  onSelectBuiltInBgMusic,
+  onRemoveBgMusic,
+  onUpdateBgMusicConfig,
+  onUploadSfx,
+  onRemoveSfx,
+  onUpdateSfxConfig,
+  onUpdateMainAudioVolume,
+  onToggleMainAudioMute,
+  onUpdateCartoonDance,
+  onUpdateVideoEffectPresets,
 }: AffiliateReelCreatorPageProps) {
   const [librarySongs, setLibrarySongs] = useState<LibrarySong[]>([]);
   const [showExport, setShowExport] = useState(false);
@@ -189,7 +244,9 @@ export function AffiliateReelCreatorPage({
     config.scenes && config.scenes.length > 0
       ? config.scenes
       : createDefaultAffiliateScenes(
-          project.shortFormDurationSec ?? config.totalDurationPreset ?? DEFAULT_SHORT_FORM_DURATION_SEC,
+          (project.shortFormDurationSec ??
+            (config.totalDurationPreset === 150 ? 90 : config.totalDurationPreset) ??
+            DEFAULT_SHORT_FORM_DURATION_SEC),
         );
 
   const updateConfig = (updater: (prev: typeof config) => typeof config) => {
@@ -341,10 +398,63 @@ export function AffiliateReelCreatorPage({
   };
 
   const handleSetDurationPreset = (preset: ShortFormDurationPreset) => {
-    onUpdateProject((p) =>
-      applyShortFormDurationToProject(p, preset, audioEngine.getBuffer()?.duration),
-    );
+    onUpdateProject((p) => {
+      const updated = applyShortFormDurationToProject(p, preset, audioEngine.getBuffer()?.duration);
+      return {
+        ...updated,
+        affiliateConfig: updated.affiliateConfig
+          ? {
+              ...updated.affiliateConfig,
+              durationMode: preset === 90 ? '90' : undefined,
+            }
+          : undefined,
+      };
+    });
     setStatusMsg(`Duration set to ${preset}s — Hook Intro, scenes, and audio fade updated automatically.`);
+  };
+
+  const handleSetAffiliateDurationMode = (
+    mode: '90' | '150' | 'match-audio' | 'custom',
+    customSec?: number,
+  ) => {
+    const audioDur = audioEngine.getBuffer()?.duration ?? project.audioMeta?.duration ?? 0;
+    let targetSec = 90;
+    if (mode === '90') targetSec = 90;
+    else if (mode === '150') targetSec = 150;
+    else if (mode === 'match-audio') {
+      targetSec = audioDur > 0
+        ? Math.max(10, Math.min(MAX_AFFILIATE_EXTENDED_DURATION_SEC, Math.round(audioDur)))
+        : 90;
+    } else {
+      targetSec = Math.max(
+        10,
+        Math.min(MAX_AFFILIATE_EXTENDED_DURATION_SEC, Math.round(customSec ?? config.customDurationSec ?? 90)),
+      );
+    }
+
+    onUpdateProject((p) => {
+      const cur = p.affiliateConfig ?? createDefaultAffiliateConfig();
+      const nextScenes = distributeAffiliateScenes(cur.scenes ?? [], targetSec, 3, true);
+      const nextTracks = p.tracks.map((tr) => ({ ...tr, startTime: 0, endTime: targetSec }));
+      return {
+        ...p,
+        mode: 'affiliate-reel',
+        format: 'shorts',
+        tracks: nextTracks,
+        affiliateConfig: {
+          ...cur,
+          durationMode: mode,
+          customDurationSec: mode === 'custom' ? targetSec : cur.customDurationSec,
+          totalDurationPreset: mode === '150' ? 150 : mode === '90' ? 90 : cur.totalDurationPreset,
+          scenes: nextScenes,
+        },
+      };
+    });
+    setStatusMsg(
+      mode === 'match-audio' && audioDur <= 0
+        ? 'Upload an MP3/WAV first to match exact audio duration (currently using 90s).'
+        : `Affiliate Video duration set to ${targetSec}s (safe limit: 10–${MAX_AFFILIATE_EXTENDED_DURATION_SEC}s).`,
+    );
   };
 
   const isHttpsLink =
@@ -405,10 +515,10 @@ export function AffiliateReelCreatorPage({
         <div>
           <h1 className="font-display text-lg sm:text-xl font-semibold text-white flex items-center gap-2">
             <ShoppingBag className="h-5 w-5 text-amber-400" />
-            Affiliate Product Reel Creator
+            Affiliate Video Studio
           </h1>
           <p className="text-xs text-slate-400 mt-0.5">
-            15 Business Templates · 1–5 photos (IndexedDB) · Price/MRP/Discount · Feature Icons · 9:16 MP4
+            15 Distinct Layouts · Up to {MAX_AFFILIATE_PHOTOS} Photos · 90s / 150s / Audio Match · BG Music &amp; AI Assistant
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -432,10 +542,20 @@ export function AffiliateReelCreatorPage({
               Advanced
             </button>
           </div>
+          {onOpenSavedProjects && (
+            <button
+              type="button"
+              onClick={onOpenSavedProjects}
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-medium bg-white/[0.06] hover:bg-white/[0.12] text-white border border-white/[0.1] cursor-pointer"
+            >
+              <FolderKanban className="h-3.5 w-3.5 text-amber-400" />
+              Saved Projects
+            </button>
+          )}
           <button
             type="button"
             onClick={() => void handleCopyCaptionAndLink()}
-            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-medium bg-white/[0.06] hover:bg-white/[0.12] text-white border border-white/[0.1]"
+            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-medium bg-white/[0.06] hover:bg-white/[0.12] text-white border border-white/[0.1] cursor-pointer"
           >
             {copied ? <Check className="h-3.5 w-3.5 text-emerald-400" /> : <Copy className="h-3.5 w-3.5 text-amber-400" />}
             {copied ? 'Copied!' : 'Copy Caption + Link'}
@@ -443,7 +563,7 @@ export function AffiliateReelCreatorPage({
           <button
             type="button"
             onClick={() => setShowExport((v) => !v)}
-            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-semibold bg-amber-400 text-slate-950 hover:bg-amber-300"
+            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-semibold bg-amber-400 text-slate-950 hover:bg-amber-300 cursor-pointer"
           >
             <Film className="h-4 w-4" />
             {showExport ? 'Back to Editor' : 'Export 9:16 MP4'}
@@ -462,6 +582,8 @@ export function AffiliateReelCreatorPage({
           <ExportPanel
             project={project}
             audioBuffer={audioEngine.getBuffer()}
+            bgMusicBuffer={bgMusicBuffer}
+            sfxBuffer={sfxBuffer}
             defaultLowMemory={defaultLowMemory}
             onChangeFormat={(format) => onUpdateProject((p) => ({ ...p, format }))}
             onChangeFps={(fps) => onUpdateProject((p) => ({ ...p, fps }))}
@@ -474,12 +596,58 @@ export function AffiliateReelCreatorPage({
         </div>
       ) : (
         <div className="space-y-4">
-          <ShortFormDurationBar
-            project={project}
-            sourceAudioDurationSec={audioEngine.getBuffer()?.duration}
-            onSelectDuration={handleSetDurationPreset}
-            label="Affiliate Reel Duration"
-          />
+          {/* Professional Affiliate Video Duration Controls */}
+          <div className="rounded-xl bg-[#0D1322] border border-white/[0.08] p-3.5 sm:p-4 flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <p className="text-xs font-semibold text-white">Affiliate Video Duration</p>
+              <p className="text-[11px] text-slate-400">
+                Choose 90s, 150s, match your uploaded MP3 length, or enter a custom duration (10–{MAX_AFFILIATE_EXTENDED_DURATION_SEC}s).
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              {([
+                { id: '90', label: '90s' },
+                { id: '150', label: '150s' },
+                { id: 'match-audio', label: 'Match Audio' },
+                { id: 'custom', label: 'Custom' },
+              ] as const).map((opt) => {
+                const active = (config.durationMode ?? '90') === opt.id;
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => handleSetAffiliateDurationMode(opt.id)}
+                    className={`px-3 py-2 min-h-[36px] rounded-lg text-xs font-semibold border transition-colors cursor-pointer whitespace-nowrap ${
+                      active
+                        ? 'bg-amber-400 text-slate-950 border-amber-300'
+                        : 'bg-[#080C17] text-slate-200 border-white/[0.1] hover:border-amber-400/50'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                );
+              })}
+              {config.durationMode === 'custom' && (
+                <label className="inline-flex items-center gap-1.5 text-xs text-slate-300">
+                  <input
+                    type="number"
+                    min={10}
+                    max={MAX_AFFILIATE_EXTENDED_DURATION_SEC}
+                    value={config.customDurationSec ?? 90}
+                    onChange={(e) => {
+                      const val = Number.parseInt(e.target.value, 10);
+                      if (Number.isFinite(val)) {
+                        handleSetAffiliateDurationMode('custom', val);
+                      }
+                    }}
+                    aria-label="Custom Affiliate Video duration in seconds"
+                    className="w-20 rounded-lg bg-[#080C17] border border-white/[0.15] px-2 py-1.5 text-xs font-mono text-white tabular-nums focus:border-amber-400 focus:outline-none"
+                  />
+                  <span>sec</span>
+                </label>
+              )}
+            </div>
+          </div>
 
           {/* Template Gallery above editing controls */}
           <AffiliateTemplateGallery
@@ -505,6 +673,66 @@ export function AffiliateReelCreatorPage({
                 }
                 onPlayPause={onPlayPause}
                 onStop={onStop}
+              />
+
+              {/* Background Music (16 built-in tracks), Cartoon Dance & Video Effects */}
+              {onUploadBgMusic &&
+                onSelectLibraryBgMusic &&
+                onRemoveBgMusic &&
+                onUpdateBgMusicConfig &&
+                onUploadSfx &&
+                onRemoveSfx &&
+                onUpdateSfxConfig &&
+                onUpdateMainAudioVolume &&
+                onToggleMainAudioMute &&
+                onUpdateCartoonDance &&
+                onUpdateVideoEffectPresets && (
+                  <StudioQuickToolsBar
+                    project={project}
+                    librarySongs={librarySongs}
+                    hasAudioBuffer={hasAudioBuffer}
+                    hasBgMusicBuffer={Boolean(bgMusicBuffer)}
+                    hasSfxBuffer={Boolean(sfxBuffer)}
+                    isPlaying={isPlaying}
+                    trimmedDuration={totalSceneDuration || 90}
+                    canUndo={canUndoQuickEdit}
+                    onUndo={() => onUndoQuickEdit?.()}
+                    onPlayPause={onPlayPause}
+                    onPreviewCombinedAudio={() => onPreviewCombinedAudio?.()}
+                    onUploadBgMusic={onUploadBgMusic}
+                    onSelectLibraryBgMusic={onSelectLibraryBgMusic}
+                    onSelectBuiltInBgMusic={onSelectBuiltInBgMusic}
+                    onRemoveBgMusic={onRemoveBgMusic}
+                    onUpdateBgMusicConfig={onUpdateBgMusicConfig}
+                    onUploadSfx={onUploadSfx}
+                    onRemoveSfx={onRemoveSfx}
+                    onUpdateSfxConfig={onUpdateSfxConfig}
+                    onUpdateMainAudioVolume={onUpdateMainAudioVolume}
+                    onToggleMainAudioMute={onToggleMainAudioMute}
+                    onUpdateCartoonDance={onUpdateCartoonDance}
+                    onUpdateVideoEffectPresets={onUpdateVideoEffectPresets}
+                  />
+                )}
+
+              {/* AI Affiliate Assistant */}
+              <AiAffiliateAssistantPanel
+                config={config}
+                aiBackendUrl={aiBackendUrl}
+                onUpdateConfig={updateConfig}
+                onApplyApprovedToYouTube={(draft, synced) => {
+                  onSaveAiDraft?.(draft);
+                  updateConfig((prev) => ({
+                    ...prev,
+                    title: synced.title,
+                    caption: synced.caption,
+                    tags: synced.tags,
+                    hashtags: synced.hashtags,
+                    ctaText: synced.ctaText,
+                    offerText: synced.promoText || prev.offerText,
+                  }));
+                  setStatusMsg('Approved AI Affiliate metadata applied and ready in YouTube Upload.');
+                }}
+                onGoToYouTubeUpload={onOpenYouTubeUpload}
               />
 
               <div className="p-4 rounded-xl bg-[#0D1322] border border-white/[0.08] space-y-3 text-xs">
