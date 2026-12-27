@@ -1,4 +1,133 @@
 {
   "version": 1,
-  "tracks": []
+  "tracks": [
+    {
+      "id": "aaron-kenny-happy-haunts",
+      "title": "Happy Haunts",
+      "artist": "Aaron Kenny",
+      "duration": 127.79,
+      "filePath": "/music/Aaron_Kenny_-_Happy_Haunts.mp3",
+      "mimeType": "audio/mpeg"
+    },
+    {
+      "id": "aditya-verma-basant",
+      "title": "Basant",
+      "artist": "Aditya Verma",
+      "duration": 124.84,
+      "filePath": "/music/Aditya_Verma_-_Basant.mp3",
+      "mimeType": "audio/mpeg"
+    },
+    {
+      "id": "chasms-dark-matter",
+      "title": "Dark Matter",
+      "artist": "Chasms",
+      "duration": 176.14,
+      "filePath": "/music/Chasms_-_Dark_Matter.mp3",
+      "mimeType": "audio/mpeg"
+    },
+    {
+      "id": "chris-haugen-campfire-song",
+      "title": "Campfire Song",
+      "artist": "Chris Haugen",
+      "duration": 164.23,
+      "filePath": "/music/Chris_Haugen_-_Campfire_Song.mp3",
+      "mimeType": "audio/mpeg"
+    },
+    {
+      "id": "chris-haugen-yoga-style",
+      "title": "Yoga Style",
+      "artist": "Chris Haugen",
+      "duration": 163.34,
+      "filePath": "/music/Chris_Haugen_-_Yoga_Style.mp3",
+      "mimeType": "audio/mpeg"
+    },
+    {
+      "id": "cooper-cannell-when-johnny-comes-marching-home",
+      "title": "When Johnny Comes Marching Home",
+      "artist": "Cooper Cannell",
+      "duration": 126.04,
+      "filePath": "/music/Cooper_Cannell_-_When_Johnny_Comes_Marching_Home.mp3",
+      "mimeType": "audio/mpeg"
+    },
+    {
+      "id": "french-fuse-positive-fuse",
+      "title": "Positive Fuse",
+      "artist": "French Fuse",
+      "duration": 132.1,
+      "filePath": "/music/French_Fuse_-_Positive_Fuse.mp3",
+      "mimeType": "audio/mpeg"
+    },
+    {
+      "id": "grieg-morning-mood",
+      "title": "Morning Mood (by Grieg)",
+      "artist": "Grieg",
+      "duration": 222.07,
+      "filePath": "/music/Grieg_-_Morning_Mood_by_Grieg.mp3",
+      "mimeType": "audio/mpeg"
+    },
+    {
+      "id": "half-cool-humoresque",
+      "title": "Humoresque",
+      "artist": "half.cool",
+      "duration": 202.81,
+      "filePath": "/music/half.cool_-_Humoresque.mp3",
+      "mimeType": "audio/mpeg"
+    },
+    {
+      "id": "hanu-dixit-requiem-in-cello",
+      "title": "Requiem In Cello",
+      "artist": "Hanu Dixit",
+      "duration": 150.05,
+      "filePath": "/music/Hanu_Dixit_-_Requiem_In_Cello.mp3",
+      "mimeType": "audio/mpeg"
+    },
+    {
+      "id": "kevin-macleod-allada",
+      "title": "Allada",
+      "artist": "Kevin MacLeod",
+      "duration": 223.53,
+      "filePath": "/music/Kevin_MacLeod_-_Allada.mp3",
+      "mimeType": "audio/mpeg"
+    },
+    {
+      "id": "kevin-macleod-dances-and-dames",
+      "title": "Dances and Dames",
+      "artist": "Kevin MacLeod",
+      "duration": 146.94,
+      "filePath": "/music/Kevin_MacLeod_-_Dances_and_Dames.mp3",
+      "mimeType": "audio/mpeg"
+    },
+    {
+      "id": "media-right-productions-cartoon-hoedown",
+      "title": "Cartoon Hoedown",
+      "artist": "Media Right Productions",
+      "duration": 93.54,
+      "filePath": "/music/Media_Right_Productions_-_Cartoon_Hoedown.mp3",
+      "mimeType": "audio/mpeg"
+    },
+    {
+      "id": "musics-for-everyday-indian-music-to-relax",
+      "title": "Indian Music to Relax",
+      "artist": "Musics For everyday",
+      "duration": 342.73,
+      "filePath": "/music/Musics_For_everyday_-_Indian_Music_to_Relax.mp3",
+      "mimeType": "audio/mpeg"
+    },
+    {
+      "id": "myuu-tragic-story",
+      "title": "Tragic Story",
+      "artist": "Myuu",
+      "duration": 96.29,
+      "filePath": "/music/Myuu_-_Tragic_Story.mp3",
+      "mimeType": "audio/mpeg"
+    },
+    {
+      "id": "nathan-moore-read-all-over",
+      "title": "Read All Over",
+      "artist": "Nathan Moore",
+      "duration": 180.53,
+      "filePath": "/music/Nathan_Moore_-_Read_All_Over.mp3",
+      "mimeType": "audio/mpeg"
+    }
+  ]
 }

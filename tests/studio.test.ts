@@ -3685,9 +3685,10 @@ test('builtInMusicLibrary: real public/music/manifest.json parses cleanly with z
   assert.equal(tracks.length, audioFiles.length);
 });
 
-test('builtInMusicLibrary: validates safe paths, rejects traversal/external URLs, and never invents metadata', () => {
+test('builtInMusicLibrary: validates safe paths, rejects traversal/external URLs, deduplicates files, and never invents metadata', () => {
   assert.equal(isSafeBuiltInMusicPath('/music/calm-flute.mp3'), true);
   assert.equal(isSafeBuiltInMusicPath('/music/sub/tabla_loop.wav'), true);
+  assert.equal(isSafeBuiltInMusicPath('/music/ambient.m4a'), true);
   assert.equal(isSafeBuiltInMusicPath('/music/../secret.mp3'), false);
   assert.equal(isSafeBuiltInMusicPath('/music/song.mp3?foo=bar'), false);
   assert.equal(isSafeBuiltInMusicPath('https://evil.example.com/song.mp3'), false);
@@ -3704,6 +3705,11 @@ test('builtInMusicLibrary: validates safe paths, rejects traversal/external URLs
         filePath: '/music/dup.mp3',
       },
       {
+        id: 't1-dup-file',
+        title: 'Duplicate File Path Should Drop',
+        filePath: '/music/MINIMAL.MP3',
+      },
+      {
         id: 't2',
         title: 'Full Metadata Track',
         artist: 'Known Artist',
@@ -3712,13 +3718,14 @@ test('builtInMusicLibrary: validates safe paths, rejects traversal/external URLs
         license: 'CC BY 4.0',
         attribution: 'Supplied credit line',
       },
+      { id: 't3', title: 'M4A Loop', filePath: '/music/ambient.m4a' },
       { id: 'bad1', title: 'Traversal', filePath: '/music/../evil.mp3' },
       { id: 'bad2', title: 'Missing Path' },
       { id: 'bad3', title: 'Wrong Ext', filePath: '/music/pic.png' },
     ],
   });
 
-  assert.equal(normalized.length, 2);
+  assert.equal(normalized.length, 3);
   // Minimal track MUST NOT have invented artist/license/attribution/duration
   assert.equal(normalized[0].id, 't1');
   assert.equal(normalized[0].artist, undefined);
@@ -3734,12 +3741,16 @@ test('builtInMusicLibrary: validates safe paths, rejects traversal/external URLs
   assert.equal(normalized[1].attribution, 'Supplied credit line');
   assert.equal(normalized[1].mimeType, 'audio/wav');
 
+  assert.equal(normalized[2].id, 't3');
+  assert.equal(normalized[2].mimeType, 'audio/mp4');
+
   // Search filtering
   assert.equal(filterBuiltInTracks(normalized, 'known').length, 1);
   assert.equal(filterBuiltInTracks(normalized, 'cc by').length, 1);
   assert.equal(filterBuiltInTracks(normalized, 'minimal.mp3').length, 1);
+  assert.equal(filterBuiltInTracks(normalized, 'ambient.m4a').length, 1);
   assert.equal(filterBuiltInTracks(normalized, 'nonexistent').length, 0);
-  assert.equal(filterBuiltInTracks(normalized, '   ').length, 2);
+  assert.equal(filterBuiltInTracks(normalized, '   ').length, 3);
 });
 
 test('builtInMusicLibrary: reports 404 and SPA HTML fallbacks as missing instead of playable', async () => {
@@ -3800,5 +3811,77 @@ test('builtInMusicLibrary: reports 404 and SPA HTML fallbacks as missing instead
   );
 });
 
+test('builtInMusicLibrary: all 16 real uploaded MP3 tracks load cleanly with zero invented licenses', async () => {
+  const manifestPath = path.resolve(process.cwd(), 'public/music/manifest.json');
+  const rawBytes = fs.readFileSync(manifestPath, 'utf-8');
+  const rawJson = JSON.parse(rawBytes) as { version: number; tracks: unknown[] };
+  const tracks = normalizeBuiltInManifest(rawJson);
 
+  assert.equal(tracks.length, 16);
+  for (const t of tracks) {
+    assert.ok(t.title.length > 0);
+    assert.ok(t.artist && t.artist.length > 0);
+    assert.ok(typeof t.duration === 'number' && t.duration > 60);
+    assert.equal(t.mimeType, 'audio/mpeg');
+    // Embedded ID3 tags in the uploaded MP3s do not include license/attribution — must stay omitted.
+    assert.equal(t.license, undefined);
+    assert.equal(t.attribution, undefined);
+  }
 
+  // Search checks across real library tracks
+  assert.equal(filterBuiltInTracks(tracks, 'chris haugen').length, 2);
+  assert.equal(filterBuiltInTracks(tracks, 'kevin macleod').length, 2);
+  assert.equal(filterBuiltInTracks(tracks, 'basant').length, 1);
+  assert.equal(filterBuiltInTracks(tracks, 'happy haunts').length, 1);
+  assert.equal(filterBuiltInTracks(tracks, 'dark_matter').length, 1);
+  assert.equal(filterBuiltInTracks(tracks, 'cooper cannell').length, 1);
+  assert.equal(filterBuiltInTracks(tracks, 'french fuse').length, 1);
+  assert.equal(filterBuiltInTracks(tracks, 'morning mood').length, 1);
+  assert.equal(filterBuiltInTracks(tracks, 'humoresque').length, 1);
+  assert.equal(filterBuiltInTracks(tracks, 'requiem').length, 1);
+  assert.equal(filterBuiltInTracks(tracks, 'allada').length, 1);
+  assert.equal(filterBuiltInTracks(tracks, 'dances and dames').length, 1);
+  assert.equal(filterBuiltInTracks(tracks, 'cartoon hoedown').length, 1);
+  assert.equal(filterBuiltInTracks(tracks, 'indian music').length, 1);
+  assert.equal(filterBuiltInTracks(tracks, 'tragic story').length, 1);
+  assert.equal(filterBuiltInTracks(tracks, 'read all over').length, 1);
+
+  // Disk-backed fetch verifies loadBuiltInMusicManifest + fetchBuiltInTrackAsFile for all 16 tracks
+  const diskFetch = async (url: string, init?: RequestInit): Promise<Response> => {
+    if (url === '/music/manifest.json') {
+      return new Response(rawBytes, {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      });
+    }
+    const diskPath = path.resolve(process.cwd(), 'public', url.replace(/^\/+/, ''));
+    if (!fs.existsSync(diskPath)) {
+      return new Response(null, { status: 404 });
+    }
+    if (init?.method === 'HEAD') {
+      return new Response(null, {
+        status: 200,
+        headers: { 'content-type': 'audio/mpeg' },
+      });
+    }
+    const buf = fs.readFileSync(diskPath);
+    return new Response(buf, {
+      status: 200,
+      headers: { 'content-type': 'audio/mpeg' },
+    });
+  };
+
+  const loaded = await loadBuiltInMusicManifest(diskFetch);
+  assert.equal(loaded.manifestFound, true);
+  assert.equal(loaded.playable.length, 16);
+  assert.equal(loaded.missing.length, 0);
+
+  for (const t of loaded.playable) {
+    const file = await fetchBuiltInTrackAsFile(t, diskFetch);
+    const diskPath = path.resolve(process.cwd(), 'public', t.filePath.replace(/^\/+/, ''));
+    const expectedSize = fs.statSync(diskPath).size;
+    assert.equal(file.size, expectedSize);
+    assert.equal(file.type, 'audio/mpeg');
+    assert.ok(file.size > 1_000_000);
+  }
+});

@@ -27,11 +27,11 @@ export const BUILT_IN_MUSIC_MANIFEST_URL = '/music/manifest.json';
 
 type FetchLike = (input: string, init?: RequestInit) => Promise<Response>;
 
-const AUDIO_EXT_RE = /\.(mp3|wav)$/i;
+const AUDIO_EXT_RE = /\.(mp3|wav|m4a)$/i;
 
 /**
  * Validates that a manifest filePath points strictly to a safe local audio file inside /music/.
- * Rejects external URLs, path traversal, query strings, hashes, and non-MP3/WAV files.
+ * Rejects external URLs, path traversal, query strings, hashes, and non-MP3/WAV/M4A files.
  */
 export function isSafeBuiltInMusicPath(filePath: string): boolean {
   if (typeof filePath !== 'string') return false;
@@ -51,6 +51,7 @@ function inferAudioMimeType(filePath: string, supplied?: unknown): string | unde
   }
   if (/\.wav$/i.test(filePath)) return 'audio/wav';
   if (/\.mp3$/i.test(filePath)) return 'audio/mpeg';
+  if (/\.m4a$/i.test(filePath)) return 'audio/mp4';
   return undefined;
 }
 
@@ -75,6 +76,7 @@ export function normalizeBuiltInManifest(raw: unknown): BuiltInMusicTrack[] {
   }
 
   const seenIds = new Set<string>();
+  const seenPaths = new Set<string>();
   const normalized: BuiltInMusicTrack[] = [];
 
   for (const item of list) {
@@ -87,8 +89,10 @@ export function normalizeBuiltInManifest(raw: unknown): BuiltInMusicTrack[] {
 
     if (!id || !title || !filePathRaw) continue;
     if (!isSafeBuiltInMusicPath(filePathRaw)) continue;
-    if (seenIds.has(id)) continue;
+    const normalizedPathKey = filePathRaw.toLowerCase();
+    if (seenIds.has(id) || seenPaths.has(normalizedPathKey)) continue;
     seenIds.add(id);
+    seenPaths.add(normalizedPathKey);
 
     const artist = cleanOptionalString(obj.artist);
     const license = cleanOptionalString(obj.license);
@@ -142,7 +146,15 @@ function isPlausibleAudioResponse(res: Response): boolean {
   if (!res.ok) return false;
   if (isHtmlContentType(res)) return false;
   const ct = (res.headers.get('content-type') ?? '').toLowerCase();
-  if (ct && !ct.includes('audio/') && !ct.includes('application/octet-stream') && !ct.includes('mpeg') && !ct.includes('wav')) {
+  if (
+    ct &&
+    !ct.includes('audio/') &&
+    !ct.includes('application/octet-stream') &&
+    !ct.includes('mpeg') &&
+    !ct.includes('wav') &&
+    !ct.includes('mp4') &&
+    !ct.includes('m4a')
+  ) {
     return false;
   }
   return true;

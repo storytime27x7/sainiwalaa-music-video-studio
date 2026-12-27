@@ -679,7 +679,7 @@ export function StudioQuickToolsBar({
               ) : filteredBuiltInTracks.length === 0 ? (
                 <p className="text-[11px] text-slate-400 leading-relaxed rounded-md bg-[#0D1322] border border-dashed border-white/[0.1] px-2.5 py-2.5">
                   {builtInTracks.length === 0
-                    ? 'No MP3/WAV files are currently present in public/music/. Add real audio files to public/music/ and list them in public/music/manifest.json, or use Local Uploads below.'
+                    ? 'No MP3/WAV/M4A files are currently present in public/music/. Add real audio files to public/music/ and list them in public/music/manifest.json, or use Local Uploads below.'
                     : `No built-in tracks match "${builtInSearch}".`}
                 </p>
               ) : (
@@ -750,9 +750,14 @@ export function StudioQuickToolsBar({
                             type="button"
                             disabled={!onSelectBuiltInBgMusic}
                             onClick={() => void handleAddBuiltInToVideo(track)}
-                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[10px] font-semibold bg-emerald-400 text-slate-950 hover:bg-emerald-300 disabled:opacity-40 cursor-pointer ml-auto"
+                            className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[10px] font-semibold disabled:opacity-40 cursor-pointer ml-auto ${
+                              isAdded
+                                ? 'bg-emerald-500/20 text-emerald-200 border border-emerald-400/50 hover:bg-emerald-500/30'
+                                : 'bg-emerald-400 text-slate-950 hover:bg-emerald-300'
+                            }`}
                           >
-                            Add to Video
+                            {isAdded && <Check className="h-3 w-3" />}
+                            {isAdded ? 'In Video' : 'Add to Video'}
                           </button>
                         </div>
                       </div>
@@ -843,6 +848,22 @@ export function StudioQuickToolsBar({
                     </button>
                   </div>
                 </div>
+
+                {trimmedDuration > 0 && (() => {
+                  const clipSpan = Math.max(0.5, bgCfg.trimEnd - bgCfg.trimStart);
+                  const needsLoop = clipSpan < trimmedDuration - 0.05;
+                  return (
+                    <p className="text-[10px] text-slate-400 rounded-md bg-[#080C17] border border-white/[0.06] px-2.5 py-1.5">
+                      {bgCfg.loop
+                        ? needsLoop
+                          ? `Auto-Fit: Loops smoothly (25ms crossfade) and trims final repeat at ${formatTime(trimmedDuration)}.`
+                          : `Auto-Fit: Trims automatically to video length (${formatTime(trimmedDuration)}) with fade-out.`
+                        : needsLoop
+                          ? `Loop OFF: Plays once (${formatTime(clipSpan)}) inside ${formatTime(trimmedDuration)} video.`
+                          : `Loop OFF: Plays once and trims at video length (${formatTime(trimmedDuration)}).`}
+                    </p>
+                  );
+                })()}
 
                 {/* BG Volume */}
                 <div className="flex items-center gap-3">
