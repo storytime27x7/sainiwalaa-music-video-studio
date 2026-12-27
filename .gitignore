@@ -7,8 +7,9 @@ coverage/
 .env*
 !.env.example
 
-# Never commit media exports or audio masters
+# Never commit media exports or audio masters (except built-in studio music library)
 *.mp3
+!public/music/*.mp3
 *.wav
 *.wave
 *.mp4
