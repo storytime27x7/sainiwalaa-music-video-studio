@@ -761,6 +761,7 @@ export default function App() {
   };
 
   const handleUpdateBgMusicConfig = (patch: Partial<BgMusicConfig>) => {
+    const baseCfg = resolvedActiveProject.bgMusicConfig;
     updateActiveProject((p) => {
       if (!p.bgMusicConfig) return p;
       const nextCfg = { ...p.bgMusicConfig, ...patch };
@@ -768,6 +769,22 @@ export default function App() {
       const next = { ...p, bgMusicConfig: nextCfg };
       return { ...next, tracks: syncDynamicTimelineTracks(next, dur) };
     });
+
+    const needsReschedule =
+      'loop' in patch ||
+      'trimStart' in patch ||
+      'trimEnd' in patch ||
+      'fadeIn' in patch ||
+      'fadeOut' in patch ||
+      'enabled' in patch ||
+      'muted' in patch;
+    if (isPlaying && baseCfg && needsReschedule) {
+      const nextCfg = { ...baseCfg, ...patch };
+      startCompanionForTime(audioEngine.getCurrentAbsoluteTime(), {
+        ...resolvedActiveProject,
+        bgMusicConfig: nextCfg,
+      });
+    }
   };
 
   const handleUploadSfx = async (file: File) => {

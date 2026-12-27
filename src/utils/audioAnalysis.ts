@@ -1191,11 +1191,43 @@ export function mixStudioExportStereoPcm(
     const fadeOutSec = Math.max(0, cfg.fadeOut);
     const segStartSample = Math.max(0, Math.floor(segmentStartSec * sampleRate));
 
+    // Short 25ms equal-power loop-seam micro-crossfade (capped at 10% of clip span)
+    // eliminates clicks/pops at every repeated loop boundary without altering pitch, speed,
+    // Main Song volume, or total export duration.
+    const xfadeSamples = cfg.loop
+      ? Math.min(Math.floor(0.025 * sampleRate), Math.floor(bgSpan * 0.1))
+      : 0;
+    const effectiveLoopSpan = xfadeSamples > 0 ? bgSpan - xfadeSamples : bgSpan;
+    const xfadeStartPos = effectiveLoopSpan - xfadeSamples;
+
     for (let i = 0; i < totalSamples; i++) {
       const globalSample = segStartSample + i;
       const globalTime = globalSample / sampleRate;
       if (!cfg.loop && globalSample >= bgSpan) break;
-      const srcIdx = bgTrimStart + (globalSample % bgSpan);
+
+      let sampleL: number;
+      let sampleR: number;
+      if (xfadeSamples > 0 && globalSample >= xfadeSamples) {
+        const relAfterFirstHead = globalSample - xfadeSamples;
+        const posInCycle = relAfterFirstHead % effectiveLoopSpan;
+        const rawIdx = bgTrimStart + xfadeSamples + posInCycle;
+        if (posInCycle >= xfadeStartPos) {
+          const k = posInCycle - xfadeStartPos;
+          const t = (k + 0.5) / xfadeSamples;
+          const fadeOutGain = Math.cos(t * Math.PI * 0.5);
+          const fadeInGain = Math.sin(t * Math.PI * 0.5);
+          const headIdx = bgTrimStart + k;
+          sampleL = bgL[rawIdx] * fadeOutGain + bgL[headIdx] * fadeInGain;
+          sampleR = bgR[rawIdx] * fadeOutGain + bgR[headIdx] * fadeInGain;
+        } else {
+          sampleL = bgL[rawIdx];
+          sampleR = bgR[rawIdx];
+        }
+      } else {
+        const srcIdx = bgTrimStart + (globalSample % bgSpan);
+        sampleL = bgL[srcIdx];
+        sampleR = bgR[srcIdx];
+      }
 
       let env = 1;
       if (fadeInSec > 0 && globalTime < fadeInSec) {
@@ -1212,8 +1244,8 @@ export function mixStudioExportStereoPcm(
         }
       }
       const gain = vol * env;
-      outLeft[i] += bgL[srcIdx] * gain;
-      outRight[i] += bgR[srcIdx] * gain;
+      outLeft[i] += sampleL * gain;
+      outRight[i] += sampleR * gain;
     }
   }
 
@@ -1281,6 +1313,63 @@ export function mixStudioExportAudioWav(params: StudioExportAudioMixParams): Uin
 }
 
 /**
+ * Exact instantaneous Background Music gain matching the export fade envelope.
+ * Prevents seek jumps inside the fade-in or fade-out windows.
+ */
+export function computeBgFadeGain(
+  timelineSec: number,
+  totalDurationSec: number,
+  fadeInSec: number,
+  fadeOutSec: number,
+  targetVol: number,
+): number {
+  const vol = Math.max(0, Math.min(1.5, targetVol));
+  if (vol <= 0 || totalDurationSec <= 0) return 0;
+  const t = Math.max(0, Math.min(totalDurationSec, timelineSec));
+  const safeIn = Math.max(0, fadeInSec);
+  const safeOut = Math.max(0, fadeOutSec);
+  let env = 1;
+  if (safeIn > 0 && t < safeIn) {
+    env *= Math.max(0, Math.min(1, t / safeIn));
+  }
+  const rem = totalDurationSec - t;
+  if (safeOut > 0 && rem < safeOut) {
+    env *= Math.max(0, Math.min(1, rem / safeOut));
+  }
+  return vol * env;
+}
+
+/**
+ * Returns chronological gain automation breakpoints starting at `timelineSec`
+ * and ending at `totalDurationSec`, safe for WebAudio scheduling without jumps.
+ */
+export function computeBgGainSchedule(
+  timelineSec: number,
+  totalDurationSec: number,
+  fadeInSec: number,
+  fadeOutSec: number,
+  targetVol: number,
+): Array<{ timeSec: number; gain: number }> {
+  const total = Math.max(0, totalDurationSec);
+  const start = Math.max(0, Math.min(total, timelineSec));
+  const safeIn = Math.max(0, fadeInSec);
+  const safeOut = Math.max(0, fadeOutSec);
+  const fadeOutStart = Math.max(0, total - safeOut);
+
+  const times = new Set<number>([start]);
+  if (safeIn > start && safeIn < total) times.add(safeIn);
+  if (fadeOutStart > start && fadeOutStart < total) times.add(fadeOutStart);
+  if (total > start) times.add(total);
+
+  return Array.from(times)
+    .sort((a, b) => a - b)
+    .map((t) => ({
+      timeSec: t,
+      gain: computeBgFadeGain(t, total, safeIn, safeOut, targetVol),
+    }));
+}
+
+/**
  * Lightweight companion WebAudio player that keeps Background Music and optional SFX
  * strictly synced with the main AudioStudioEngine timeline during live preview.
  */
@@ -1317,14 +1406,26 @@ export class CompanionAudioPlayer {
 
   updateBgVolume(volume: number, muted: boolean, enabled: boolean) {
     if (!this.bgGain || !this.ctx) return;
+    const now = this.ctx.currentTime;
     const target = enabled && !muted ? Math.max(0, Math.min(1.5, volume)) : 0;
-    this.bgGain.gain.setTargetAtTime(target, this.ctx.currentTime, 0.03);
+    try {
+      this.bgGain.gain.cancelScheduledValues(now);
+    } catch {
+      // ignore
+    }
+    this.bgGain.gain.setTargetAtTime(target, now, 0.03);
   }
 
   updateSfxVolume(volume: number, muted: boolean, enabled: boolean) {
     if (!this.sfxGain || !this.ctx) return;
+    const now = this.ctx.currentTime;
     const target = enabled && !muted ? Math.max(0, Math.min(1.5, volume)) : 0;
-    this.sfxGain.gain.setTargetAtTime(target, this.ctx.currentTime, 0.03);
+    try {
+      this.sfxGain.gain.cancelScheduledValues(now);
+    } catch {
+      // ignore
+    }
+    this.sfxGain.gain.setTargetAtTime(target, now, 0.03);
   }
 
   startSynced(params: {
@@ -1359,19 +1460,19 @@ export class CompanionAudioPlayer {
         const now = ctx.currentTime;
         const fadeIn = Math.max(0, bgConfig.fadeIn);
         const fadeOut = Math.max(0, bgConfig.fadeOut);
-        if (fadeIn > 0 && timelineSec < fadeIn) {
-          const initial = targetVol * Math.max(0, timelineSec / fadeIn);
-          gain.gain.setValueAtTime(initial, now);
-          gain.gain.linearRampToValueAtTime(targetVol, now + (fadeIn - timelineSec));
-        } else {
-          gain.gain.setValueAtTime(targetVol, now);
+        const schedule = computeBgGainSchedule(
+          timelineSec,
+          totalDurationSec,
+          fadeIn,
+          fadeOut,
+          targetVol,
+        );
+        gain.gain.setValueAtTime(schedule[0].gain, now);
+        for (let s = 1; s < schedule.length; s++) {
+          const offsetSec = Math.max(0, schedule[s].timeSec - timelineSec);
+          gain.gain.linearRampToValueAtTime(schedule[s].gain, now + offsetSec);
         }
         const remaining = Math.max(0, totalDurationSec - timelineSec);
-        if (fadeOut > 0 && remaining > 0.05) {
-          const fadeStartDelay = Math.max(0, remaining - fadeOut);
-          gain.gain.setValueAtTime(targetVol, now + fadeStartDelay);
-          gain.gain.linearRampToValueAtTime(0, now + remaining);
-        }
 
         src.connect(gain);
         gain.connect(ctx.destination);

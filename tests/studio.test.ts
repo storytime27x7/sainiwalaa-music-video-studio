@@ -22,6 +22,8 @@ import {
   reorderLayers,
 } from '../src/utils/easing.ts';
 import {
+  computeBgFadeGain,
+  computeBgGainSchedule,
   mixStudioExportAudioWav,
   mixStudioExportStereoPcm,
 } from '../src/utils/audioAnalysis.ts';
@@ -3496,4 +3498,164 @@ test('Project normalization & dynamic timeline tracks: legacy compatibility + BG
   const longPlan = buildExportPlan('landscape', 24, 3225, '720p', 'balanced');
   assert.ok(longPlan.duration >= 3225, 'Long-form 53m45s export must remain uncapped');
 });
+
+test('BUG 1 Regression: CompanionAudioPlayer fade-out seek gain never jumps to full volume', () => {
+  const total = 300;
+  const fadeIn = 3;
+  const fadeOut = 4;
+  const target = 0.4;
+
+  // Before fade-out (100s) and exactly at fade-out start (296s)
+  const at100 = computeBgGainSchedule(100, total, fadeIn, fadeOut, target);
+  assert.equal(at100[0].timeSec, 100);
+  assert.ok(Math.abs(at100[0].gain - 0.4) < 1e-9);
+  assert.equal(at100[1].timeSec, 296);
+  assert.ok(Math.abs(at100[1].gain - 0.4) < 1e-9);
+  assert.equal(at100[2].timeSec, 300);
+  assert.equal(at100[2].gain, 0);
+
+  const at296 = computeBgGainSchedule(296, total, fadeIn, fadeOut, target);
+  assert.equal(at296.length, 2);
+  assert.ok(Math.abs(at296[0].gain - 0.4) < 1e-9);
+  assert.equal(at296[1].gain, 0);
+
+  // Seek directly at 298s (halfway into 4s fade-out): MUST be 0.20, NEVER 0.40!
+  const at298 = computeBgGainSchedule(298, total, fadeIn, fadeOut, target);
+  assert.equal(at298.length, 2);
+  assert.ok(Math.abs(at298[0].gain - 0.2) < 1e-9, `Expected 0.20 at 298s, got ${at298[0].gain}`);
+  assert.equal(at298[1].timeSec, 300);
+  assert.equal(at298[1].gain, 0);
+
+  // Multiple positions inside fade-out window must decrease strictly monotonically
+  const insideTimes = [296.5, 297, 298, 299, 299.5, 299.8, 300];
+  let prevGain = target;
+  for (const t of insideTimes) {
+    const g = computeBgFadeGain(t, total, fadeIn, fadeOut, target);
+    assert.ok(g < prevGain, `Gain at ${t}s (${g}) must be < previous (${prevGain})`);
+    const sched = computeBgGainSchedule(t, total, fadeIn, fadeOut, target);
+    assert.ok(Math.abs(sched[0].gain - g) < 1e-9);
+    prevGain = g;
+  }
+
+  // Overlapping fadeIn + fadeOut on a short 4s track produces strictly chronological breakpoints
+  const overlap = computeBgGainSchedule(0.5, 4, 3, 3, 1.0);
+  for (let i = 1; i < overlap.length; i++) {
+    assert.ok(overlap[i].timeSec > overlap[i - 1].timeSec);
+  }
+  assert.equal(overlap[overlap.length - 1].gain, 0);
+});
+
+test('BUG 2 Regression: 25ms equal-power BG loop seam crossfade eliminates opposite-phase clicks across 300s mix', () => {
+  const sr = 16000;
+  const makeTone = (sec: number, freq: number, amp: number, phase = 0) => {
+    const len = Math.floor(sec * sr);
+    const left = new Float32Array(len);
+    const right = new Float32Array(len);
+    for (let i = 0; i < len; i++) {
+      const s = Math.sin((2 * Math.PI * freq * i) / sr + phase) * amp;
+      left[i] = s;
+      right[i] = s;
+    }
+    return { left, right, sampleRate: sr, duration: sec };
+  };
+
+  // Non-integer-cycle tone produces a real seam mismatch at 120s without crossfade
+  const main300 = makeTone(300, 440, 0.5);
+  const bg120 = makeTone(120, 220.004, 0.45, Math.PI * 0.5);
+  const bgCfg = {
+    enabled: true,
+    fileName: 'bg_2min.wav',
+    fileSize: 1000,
+    mimeType: 'audio/wav',
+    duration: 120,
+    trimStart: 0,
+    trimEnd: 120,
+    volume: 0.4,
+    muted: false,
+    loop: true,
+    fadeIn: 3.0,
+    fadeOut: 4.0,
+  };
+
+  const rawEnd = bg120.left[bg120.left.length - 1];
+  const rawStart = bg120.left[0];
+  const rawWrapJump = Math.abs(rawEnd - rawStart) * bgCfg.volume;
+
+  const bgOnly300 = mixStudioExportStereoPcm({
+    mainPcm: main300,
+    mainTrimStart: 0,
+    mainTrimEnd: 300,
+    mainVolume: 0,
+    mainMuted: true,
+    bgMusic: { pcm: bg120, config: bgCfg },
+    sampleRate: sr,
+    segmentStartSec: 0,
+    segmentDurationSec: 300,
+    totalDurationSec: 300,
+  });
+
+  // Exact 300s duration preserved
+  assert.equal(bgOnly300.left.length, 300 * sr);
+  assert.equal(bgOnly300.duration, 300);
+
+  // Check max sample-to-sample step across EVERY crossfade seam region (loop 1->2 & loop 2->3)
+  const xfadeSamples = Math.floor(0.025 * sr);
+  const effectiveLoopSpan = 120 * sr - xfadeSamples;
+  const seam1Center = effectiveLoopSpan;
+  const seam2Center = 2 * effectiveLoopSpan;
+
+  const maxStepAround = (arr: Float32Array, center: number, radius: number) => {
+    let m = 0;
+    for (let i = Math.max(1, center - radius); i < Math.min(arr.length, center + radius); i++) {
+      m = Math.max(m, Math.abs(arr[i] - arr[i - 1]));
+    }
+    return m;
+  };
+  const stepSeam1 = maxStepAround(bgOnly300.left, seam1Center, xfadeSamples + 50);
+  const stepSeam2 = maxStepAround(bgOnly300.left, seam2Center, xfadeSamples + 50);
+
+  // Must be dramatically smaller than raw opposite-phase seam jump!
+  assert.ok(rawWrapJump > 0.25, `Expected large raw mismatch for test validity, got ${rawWrapJump}`);
+  assert.ok(stepSeam1 < 0.025, `Seam 1 jump (${stepSeam1}) must be smoothly crossfaded`);
+  assert.ok(stepSeam2 < 0.025, `Seam 2 jump (${stepSeam2}) must be smoothly crossfaded`);
+
+  // Verify fade-in, steady partial 3rd loop, and fade-out at 300s
+  assert.ok(Math.abs(bgOnly300.left[0]) < 0.001);
+  assert.ok(Math.abs(bgOnly300.left[bgOnly300.left.length - 1]) < 0.005);
+
+  // Verify Main Song volume is completely unaffected when BG crossfades
+  const mainOnlyRef = mixStudioExportStereoPcm({
+    mainPcm: main300,
+    mainTrimStart: 0,
+    mainTrimEnd: 300,
+    mainVolume: 0.9,
+    mainMuted: false,
+    bgMusic: null,
+    sampleRate: sr,
+    segmentStartSec: 0,
+    segmentDurationSec: 300,
+    totalDurationSec: 300,
+  });
+  const combined = mixStudioExportStereoPcm({
+    mainPcm: main300,
+    mainTrimStart: 0,
+    mainTrimEnd: 300,
+    mainVolume: 0.9,
+    mainMuted: false,
+    bgMusic: { pcm: bg120, config: bgCfg },
+    sampleRate: sr,
+    segmentStartSec: 0,
+    segmentDurationSec: 300,
+    totalDurationSec: 300,
+  });
+  // Peak stays <= 1.0 and difference inside non-limited region matches exact BG track
+  const diffSample = combined.left[seam1Center] - mainOnlyRef.left[seam1Center];
+  assert.ok(Math.abs(diffSample - bgOnly300.left[seam1Center]) < 1e-5);
+
+  // Verify 53:45 / 3225s Music Bundle plan remains unaffected
+  const bundlePlan = buildExportPlan('landscape', 24, 3225, '720p', 'balanced');
+  assert.equal(bundlePlan.duration, 3225);
+  assert.ok(bundlePlan.totalSegments > 1);
+});
+
 
