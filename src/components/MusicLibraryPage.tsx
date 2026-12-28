@@ -52,6 +52,8 @@ interface MusicLibraryPageProps {
   onLoadSongInStudio: (file: File, meta: { name: string; singer: string }) => Promise<void>;
   onAddBuiltInAsBgMusic?: (track: BuiltInMusicTrack) => Promise<void>;
   activeBgBuiltInTrackId?: string | null;
+  isBgConnected?: boolean;
+  bgmAddStatusMessage?: string | null;
 }
 
 async function measureAudioDuration(file: File): Promise<number> {
@@ -74,6 +76,8 @@ export function MusicLibraryPage({
   onLoadSongInStudio,
   onAddBuiltInAsBgMusic,
   activeBgBuiltInTrackId = null,
+  isBgConnected = false,
+  bgmAddStatusMessage = null,
 }: MusicLibraryPageProps) {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const audioPlayerRef = useRef<HTMLAudioElement | null>(null);
@@ -314,6 +318,8 @@ export function MusicLibraryPage({
         loading={builtInLoading}
         error={builtInError}
         addedTrackId={activeBgBuiltInTrackId}
+        activeBgConnected={isBgConnected}
+        statusMessage={bgmAddStatusMessage}
         onRefresh={() => void refreshBuiltInLibrary()}
         onAddToVideo={
           onAddBuiltInAsBgMusic
@@ -322,11 +328,17 @@ export function MusicLibraryPage({
                 try {
                   await onAddBuiltInAsBgMusic(track);
                 } catch (err) {
-                  setErrorMsg(
-                    err instanceof Error
-                      ? err.message
-                      : 'Could not add built-in track as background music.',
-                  );
+                  const isAbort =
+                    (err instanceof DOMException && err.name === 'AbortError') ||
+                    (err instanceof Error && err.name === 'AbortError');
+                  if (!isAbort) {
+                    setErrorMsg(
+                      err instanceof Error
+                        ? err.message
+                        : 'Could not add built-in track as background music.',
+                    );
+                  }
+                  throw err;
                 }
               }
             : undefined

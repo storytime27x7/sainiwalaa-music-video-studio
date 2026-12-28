@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import {
+  BUILT_IN_VERIFY_CONCURRENCY,
+  encodeBuiltInMusicUrl,
   fetchBuiltInTrackAsFile,
   filterBuiltInTracks,
   isSafeBuiltInMusicPath,
@@ -4671,5 +4673,150 @@ test('BGM UI controls, status indicators, and export parity wiring are present',
   assert.ok(bgTrackChecks.length >= 2, 'Both WebCodecs and FFmpeg export paths must respect bgTrackOn');
 });
 
+test('BGM reliability: URL encoding, bounded HEAD concurrency, timeout, abort, retry, and Allada/Basant/DaDaDum progress', async () => {
+  assert.equal(
+    encodeBuiltInMusicUrl('/music/Kevin MacLeod - Allada.mp3'),
+    '/music/Kevin%20MacLeod%20-%20Allada.mp3',
+  );
+  assert.equal(
+    encodeBuiltInMusicUrl('/music/Aditya Verma - Basant.mp3'),
+    '/music/Aditya%20Verma%20-%20Basant.mp3',
+  );
+  assert.equal(
+    encodeBuiltInMusicUrl('/music/The Soundlings - DaDaDum.mp3'),
+    '/music/The%20Soundlings%20-%20DaDaDum.mp3',
+  );
 
+  // Bounded concurrency across all 19 real tracks in manifest.json
+  const manifestPath = path.resolve(process.cwd(), 'public/music/manifest.json');
+  const rawBytes = fs.readFileSync(manifestPath);
+  let active = 0;
+  let maxActive = 0;
+  const concurrentFetch = async (url: string, init?: RequestInit): Promise<Response> => {
+    if (url === '/music/manifest.json') {
+      return new Response(rawBytes, { status: 200, headers: { 'content-type': 'application/json' } });
+    }
+    active += 1;
+    maxActive = Math.max(maxActive, active);
+    await new Promise((r) => setTimeout(r, 8));
+    active -= 1;
+    if (init?.method === 'HEAD') {
+      return new Response(null, { status: 200, headers: { 'content-type': 'audio/mpeg' } });
+    }
+    const diskPath = path.resolve(process.cwd(), 'public', url.replace(/^\/+/, ''));
+    const buf = fs.readFileSync(diskPath);
+    return new Response(buf, {
+      status: 200,
+      headers: { 'content-type': 'audio/mpeg', 'content-length': String(buf.byteLength) },
+    });
+  };
 
+  const manifestRes = await loadBuiltInMusicManifest(concurrentFetch);
+  assert.equal(manifestRes.playable.length, 19);
+  assert.equal(manifestRes.missing.length, 0);
+  assert.ok(
+    maxActive <= BUILT_IN_VERIFY_CONCURRENCY,
+    `Expected HEAD concurrency <= ${BUILT_IN_VERIFY_CONCURRENCY}, got ${maxActive}`,
+  );
+
+  // Verify streaming progress on Allada, Basant, DaDaDum
+  for (const targetTitle of ['Allada', 'Basant', 'DaDaDum']) {
+    const track = manifestRes.playable.find((t) => t.title === targetTitle);
+    assert.ok(track, `Expected "${targetTitle}" in manifest`);
+    let lastLoaded = 0;
+    let lastTotal = 0;
+    const file = await fetchBuiltInTrackAsFile(track, concurrentFetch, {
+      onProgress: (loaded, total) => {
+        lastLoaded = loaded;
+        lastTotal = total;
+      },
+    });
+    assert.ok(file.size > 1_000_000, `${targetTitle} should be >1MB`);
+    assert.equal(lastLoaded, file.size, `${targetTitle} final progress should match file size`);
+    assert.equal(lastTotal, file.size, `${targetTitle} content-length should match file size`);
+  }
+
+  // Transient failure retries once and succeeds without leaving stuck state
+  let attempts = 0;
+  const flakyFetch = async (): Promise<Response> => {
+    attempts += 1;
+    if (attempts === 1) {
+      throw new Error('temporary socket reset');
+    }
+    return new Response(new Uint8Array(1024), {
+      status: 200,
+      headers: { 'content-type': 'audio/mpeg' },
+    });
+  };
+  const alladaTrack = manifestRes.playable.find((t) => t.title === 'Allada')!;
+  const recoveredFile = await fetchBuiltInTrackAsFile(alladaTrack, flakyFetch, { retries: 1 });
+  assert.equal(attempts, 2);
+  assert.equal(recoveredFile.size, 1024);
+
+  // Timeout aborts hung fetch cleanly
+  const hangingFetch = (_url: string, init?: RequestInit): Promise<Response> =>
+    new Promise((_resolve, reject) => {
+      init?.signal?.addEventListener('abort', () => {
+        reject(new DOMException('aborted', 'AbortError'));
+      });
+    });
+  await assert.rejects(
+    () => fetchBuiltInTrackAsFile(alladaTrack, hangingFetch, { timeoutMs: 30, retries: 0 }),
+    /Timed out downloading/i,
+  );
+
+  // Caller abort rejects immediately with AbortError (no retry)
+  const ac = new AbortController();
+  ac.abort();
+  let abortAttempts = 0;
+  await assert.rejects(
+    () =>
+      fetchBuiltInTrackAsFile(
+        alladaTrack,
+        async () => {
+          abortAttempts += 1;
+          return new Response(new Uint8Array(16), { status: 200 });
+        },
+        { signal: ac.signal, retries: 2 },
+      ),
+    (err: unknown) => err instanceof Error && err.name === 'AbortError',
+  );
+  assert.equal(abortAttempts, 0);
+
+  // Deterministic 404 never retries
+  let notFoundAttempts = 0;
+  await assert.rejects(
+    () =>
+      fetchBuiltInTrackAsFile(
+        alladaTrack,
+        async () => {
+          notFoundAttempts += 1;
+          return new Response(null, { status: 404 });
+        },
+        { retries: 2 },
+      ),
+    /HTTP 404/i,
+  );
+  assert.equal(notFoundAttempts, 1);
+});
+
+test('BGM reliability: Green Added gating, Failed — Retry, 100/20 defaults, abort guard, and stale-track unmute fix', () => {
+  const panelSrc = fs.readFileSync(path.resolve('src/components/BuiltInMusicLibraryPanel.tsx'), 'utf8');
+  assert.ok(panelSrc.includes('Added ✓'), 'Panel must display green Added ✓ button when connected');
+  assert.ok(panelSrc.includes('Failed — Retry'), 'Panel must display Failed — Retry button on failure');
+  assert.ok(panelSrc.includes('activeBgConnected'), 'Green Added must be gated by activeBgConnected');
+  assert.ok(panelSrc.includes('Audio Engine Ready'), 'Panel must confirm Audio Engine connection');
+
+  const appSrc = fs.readFileSync(path.resolve('src/App.tsx'), 'utf8');
+  assert.ok(appSrc.includes('bgmAddRequestIdRef'), 'App must guard concurrent built-in BGM add requests');
+  assert.ok(appSrc.includes('bgmAddAbortRef'), 'App must abort stale in-flight BGM add requests');
+  assert.ok(appSrc.includes('companionAudio.isBgReady()'), 'App must verify Audio Engine connection before success');
+  assert.ok(appSrc.includes('RECOMMENDED_MIX_VOLUMES.bgm'), 'New BGM tracks must default to recommended 20% volume');
+  assert.ok(appSrc.includes('RECOMMENDED_MIX_VOLUMES.main'), 'New main songs must default to recommended 100% volume');
+  assert.ok(appSrc.includes('nextTracksForEngine'), 'handleUpdateBgMusicConfig must use freshly synced tracks on unmute');
+  assert.ok(appSrc.includes('playAttemptIdRef'), 'handlePlayPause must guard AudioContext.resume sync');
+
+  const libPageSrc = fs.readFileSync(path.resolve('src/components/MusicLibraryPage.tsx'), 'utf8');
+  assert.ok(libPageSrc.includes('isBgConnected'), 'MusicLibraryPage must forward isBgConnected');
+  assert.ok(libPageSrc.includes('throw err;'), 'MusicLibraryPage must rethrow add errors so Retry state triggers');
+});

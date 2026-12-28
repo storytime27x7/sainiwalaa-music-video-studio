@@ -439,10 +439,81 @@ export class AudioStudioEngine {
     return this.ensureContext();
   }
 
-  async decodeFileStandalone(file: File): Promise<AudioBuffer> {
+  async decodeFileStandalone(
+    file: File,
+    options?: { timeoutMs?: number; signal?: AbortSignal },
+  ): Promise<AudioBuffer> {
+    if (options?.signal?.aborted) {
+      throw new DOMException(`Cancelled decoding "${file.name}".`, 'AbortError');
+    }
     const ctx = this.ensureContext();
-    const arrayBuffer = await file.arrayBuffer();
-    return await ctx.decodeAudioData(arrayBuffer);
+    const rawBuffer = await file.arrayBuffer();
+    if (rawBuffer.byteLength === 0) {
+      throw new Error(`Audio file "${file.name}" is empty.`);
+    }
+    // Copy buffer because decodeAudioData detaches the passed ArrayBuffer in browsers
+    const safeCopy = rawBuffer.slice(0);
+    const timeoutMs = options?.timeoutMs ?? 25_000;
+
+    const decoded = await new Promise<AudioBuffer>((resolve, reject) => {
+      let settled = false;
+      const finish = (fn: () => void) => {
+        if (settled) return;
+        settled = true;
+        if (timer !== null) clearTimeout(timer);
+        if (options?.signal) options.signal.removeEventListener('abort', onAbort);
+        fn();
+      };
+      const onAbort = () => {
+        finish(() => reject(new DOMException(`Cancelled decoding "${file.name}".`, 'AbortError')));
+      };
+      const timer =
+        timeoutMs > 0
+          ? setTimeout(() => {
+              finish(() =>
+                reject(
+                  new Error(
+                    `Timed out decoding "${file.name}" (${Math.round(timeoutMs / 1000)}s). Try again or pick another track.`,
+                  ),
+                ),
+              );
+            }, timeoutMs)
+          : null;
+
+      if (options?.signal) {
+        options.signal.addEventListener('abort', onAbort, { once: true });
+      }
+
+      try {
+        ctx.decodeAudioData(
+          safeCopy,
+          (audioBuf) => finish(() => resolve(audioBuf)),
+          (err) =>
+            finish(() =>
+              reject(
+                new Error(
+                  err instanceof Error && err.message
+                    ? `Could not decode "${file.name}": ${err.message}`
+                    : `Could not decode audio file "${file.name}".`,
+                ),
+              ),
+            ),
+        );
+      } catch (err) {
+        finish(() =>
+          reject(
+            err instanceof Error
+              ? new Error(`Could not decode "${file.name}": ${err.message}`)
+              : new Error(`Could not decode audio file "${file.name}".`),
+          ),
+        );
+      }
+    });
+
+    if (!decoded || !Number.isFinite(decoded.duration) || decoded.duration <= 0) {
+      throw new Error(`Decoded audio for "${file.name}" has invalid duration.`);
+    }
+    return decoded;
   }
 
   setTrimBounds(start: number, end: number) {
@@ -1453,6 +1524,14 @@ export class CompanionAudioPlayer {
     return this.bgBuffer;
   }
 
+  isBgReady(): boolean {
+    return Boolean(this.bgBuffer && Number.isFinite(this.bgBuffer.duration) && this.bgBuffer.duration > 0);
+  }
+
+  getBgBufferDuration(): number {
+    return this.bgBuffer && Number.isFinite(this.bgBuffer.duration) ? this.bgBuffer.duration : 0;
+  }
+
   getSfxBuffer(): AudioBuffer | null {
     return this.sfxBuffer;
   }
@@ -1460,7 +1539,8 @@ export class CompanionAudioPlayer {
   updateBgVolume(volume: number, muted: boolean, enabled: boolean) {
     if (!this.bgGain || !this.ctx) return;
     const now = this.ctx.currentTime;
-    const target = enabled && !muted ? Math.max(0, Math.min(1.5, volume)) : 0;
+    const safeVol = Number.isFinite(volume) ? volume : 0;
+    const target = enabled && !muted ? Math.max(0, Math.min(1.5, safeVol)) : 0;
     try {
       this.bgGain.gain.cancelScheduledValues(now);
     } catch {
@@ -1533,11 +1613,16 @@ export class CompanionAudioPlayer {
         const playDur = bgConfig.loop ? Math.max(0.1, remaining) : Math.min(Math.max(0.05, span - offsetInClip), Math.max(0.1, remaining));
         try {
           src.start(now, trimStart + offsetInClip, playDur);
+          this.bgSource = src;
+          this.bgGain = gain;
         } catch {
-          // ignore scheduling edge cases
+          try {
+            src.disconnect();
+            gain.disconnect();
+          } catch {
+            // ignore
+          }
         }
-        this.bgSource = src;
-        this.bgGain = gain;
       }
     }
 

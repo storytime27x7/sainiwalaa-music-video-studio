@@ -164,6 +164,7 @@ interface StudioQuickToolsBarProps {
     next: { activePresets: VideoEffectPresetId[]; intensity: VideoEffectIntensity },
     recordUndo?: boolean,
   ) => void;
+  bgmAddStatusMessage?: string | null;
   defaultOpenTab?: QuickToolTab;
 }
 
@@ -191,6 +192,7 @@ export function StudioQuickToolsBar({
   onToggleMainAudioMute,
   onUpdateCartoonDance,
   onUpdateVideoEffectPresets,
+  bgmAddStatusMessage = null,
   defaultOpenTab = 'none',
 }: StudioQuickToolsBarProps) {
   const [openTab, setOpenTab] = useState<QuickToolTab>(defaultOpenTab);
@@ -225,7 +227,9 @@ export function StudioQuickToolsBar({
 
   useEffect(() => {
     if (openTab === 'bg-music') {
-      void refreshBuiltInLibrary();
+      if (builtInTracks.length === 0 && !builtInLoading) {
+        void refreshBuiltInLibrary();
+      }
     } else {
       stopBuiltInPreview();
     }
@@ -305,10 +309,21 @@ export function StudioQuickToolsBar({
     setBusyMsg(`Adding "${track.title}" to video...`);
     try {
       await onSelectBuiltInBgMusic(track);
+      setBusyMsg(`Added "${track.title}" & connected to Audio Engine ✓`);
+      window.setTimeout(() => {
+        setBusyMsg((cur) => (cur && cur.startsWith(`Added "${track.title}"`) ? null : cur));
+      }, 2800);
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Could not load built-in background music.');
-    } finally {
+      const isAbort =
+        (err instanceof DOMException && err.name === 'AbortError') ||
+        (err instanceof Error && err.name === 'AbortError');
+      if (!isAbort) {
+        const message =
+          err instanceof Error ? err.message : 'Could not load built-in background music.';
+        setErrorMsg(message);
+      }
       setBusyMsg(null);
+      throw err;
     }
   };
 
@@ -651,6 +666,8 @@ export function StudioQuickToolsBar({
               loading={builtInLoading}
               error={builtInError}
               addedTrackId={bgCfg?.source === 'builtin' ? (bgCfg?.builtInTrackId ?? null) : null}
+              activeBgConnected={hasBgMusicBuffer}
+              statusMessage={bgmAddStatusMessage ?? busyMsg}
               onRefresh={() => void refreshBuiltInLibrary()}
               onAddToVideo={onSelectBuiltInBgMusic ? handleAddBuiltInToVideo : undefined}
               onError={setErrorMsg}

@@ -1,9 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
 import {
+  AlertTriangle,
   ArrowUpDown,
   Check,
   Film,
   Library,
+  Loader2,
   Pause,
   Play,
   RefreshCw,
@@ -24,6 +26,10 @@ interface BuiltInMusicLibraryPanelProps {
   loading: boolean;
   error: string | null;
   addedTrackId?: string | null;
+  /** True ONLY when the active BGM AudioBuffer is decoded and attached to CompanionAudioPlayer. */
+  activeBgConnected?: boolean;
+  /** Optional live phase message (e.g., Downloading 3.2/8.6 MB, Decoding, Connecting). */
+  statusMessage?: string | null;
   onRefresh: () => void;
   onAddToVideo?: (track: BuiltInMusicTrack) => Promise<void> | void;
   onUseAsMainSong?: (track: BuiltInMusicTrack) => Promise<void> | void;
@@ -34,12 +40,19 @@ interface BuiltInMusicLibraryPanelProps {
   title?: string;
 }
 
+type TrackAddState = {
+  status: 'idle' | 'loading' | 'failed';
+  error?: string;
+};
+
 export function BuiltInMusicLibraryPanel({
   tracks,
   missingTracks,
   loading,
   error,
   addedTrackId = null,
+  activeBgConnected = true,
+  statusMessage = null,
   onRefresh,
   onAddToVideo,
   onUseAsMainSong,
@@ -52,8 +65,11 @@ export function BuiltInMusicLibraryPanel({
   const [sortMode, setSortMode] = useState<BuiltInSortMode>('title-asc');
   const [activeTrackId, setActiveTrackId] = useState<string | null>(null);
   const [isPreviewPlaying, setIsPreviewPlaying] = useState(false);
-  const [busyTrackId, setBusyTrackId] = useState<string | null>(null);
+  const [busyMainSongId, setBusyMainSongId] = useState<string | null>(null);
+  const [trackAddStates, setTrackAddStates] = useState<Record<string, TrackAddState>>({});
   const audioRef = useRef<HTMLAudioElement | null>(null);
+  const addAttemptRef = useRef<Record<string, number>>({});
+  const latestAddTrackRef = useRef<string | null>(null);
 
   const stopPreview = () => {
     const audio = audioRef.current;
@@ -78,8 +94,19 @@ export function BuiltInMusicLibraryPanel({
     }
   }, [stopPreviewSignal]);
 
+  // Clear any stale failed/loading state once a track genuinely connects to the Audio Engine
+  useEffect(() => {
+    if (addedTrackId && activeBgConnected) {
+      setTrackAddStates((prev) => {
+        if (!prev[addedTrackId]) return prev;
+        const next = { ...prev };
+        delete next[addedTrackId];
+        return next;
+      });
+    }
+  }, [addedTrackId, activeBgConnected]);
+
   const handlePlayTrack = (track: BuiltInMusicTrack) => {
-    // Resume if the same track is currently paused
     if (activeTrackId === track.id && audioRef.current) {
       void audioRef.current.play().then(() => {
         setIsPreviewPlaying(true);
@@ -132,23 +159,74 @@ export function BuiltInMusicLibraryPanel({
 
   const handleAddClick = async (track: BuiltInMusicTrack) => {
     if (!onAddToVideo) return;
+    // Already connected to Audio Engine — prevent duplicate fetch/decode/source
+    if (addedTrackId === track.id && activeBgConnected) return;
+
     stopPreview();
-    setBusyTrackId(track.id);
+
+    // If user switches to another track while one was loading, clear the old spinner immediately
+    const prevLoadingId = latestAddTrackRef.current;
+    latestAddTrackRef.current = track.id;
+    const seq = (addAttemptRef.current[track.id] ?? 0) + 1;
+    addAttemptRef.current[track.id] = seq;
+
+    setTrackAddStates((prev) => {
+      const next: Record<string, TrackAddState> = { ...prev };
+      if (prevLoadingId && prevLoadingId !== track.id && next[prevLoadingId]?.status === 'loading') {
+        delete next[prevLoadingId];
+      }
+      next[track.id] = { status: 'loading' };
+      return next;
+    });
+
     try {
       await onAddToVideo(track);
+      if (addAttemptRef.current[track.id] === seq) {
+        setTrackAddStates((prev) => {
+          const next = { ...prev };
+          delete next[track.id];
+          return next;
+        });
+      }
+    } catch (err) {
+      // Ignore silent cancellation when user switched to a different track
+      const isAbort =
+        (err instanceof DOMException && err.name === 'AbortError') ||
+        (err instanceof Error && err.name === 'AbortError');
+      if (isAbort || addAttemptRef.current[track.id] !== seq) {
+        if (addAttemptRef.current[track.id] === seq) {
+          setTrackAddStates((prev) => {
+            const next = { ...prev };
+            delete next[track.id];
+            return next;
+          });
+        }
+        return;
+      }
+      const message =
+        err instanceof Error && err.message
+          ? err.message
+          : `Could not add "${track.title}" to video.`;
+      setTrackAddStates((prev) => ({
+        ...prev,
+        [track.id]: { status: 'failed', error: message },
+      }));
+      onError?.(message);
     } finally {
-      setBusyTrackId(null);
+      if (latestAddTrackRef.current === track.id) {
+        latestAddTrackRef.current = null;
+      }
     }
   };
 
   const handleMainSongClick = async (track: BuiltInMusicTrack) => {
     if (!onUseAsMainSong) return;
     stopPreview();
-    setBusyTrackId(track.id);
+    setBusyMainSongId(track.id);
     try {
       await onUseAsMainSong(track);
     } finally {
-      setBusyTrackId(null);
+      setBusyMainSongId(null);
     }
   };
 
@@ -158,6 +236,7 @@ export function BuiltInMusicLibraryPanel({
   );
 
   const activeAddedTrack = tracks.find((t) => t.id === addedTrackId) ?? null;
+  const anyLoading = Object.values(trackAddStates).some((s) => s.status === 'loading');
 
   return (
     <div
@@ -227,16 +306,38 @@ export function BuiltInMusicLibraryPanel({
         </label>
       </div>
 
-      {/* Currently Added Notice */}
-      {activeAddedTrack && (
-        <div className="flex flex-wrap items-center justify-between gap-2 rounded-md bg-emerald-500/10 border border-emerald-500/30 px-2.5 py-1.5 text-[11px]">
-          <span className="text-emerald-100 truncate">
-            Active in Video: <span className="font-semibold">{activeAddedTrack.title}</span>
-            {activeAddedTrack.duration !== undefined
-              ? ` · ${formatTime(activeAddedTrack.duration)}`
-              : ''}
+      {/* Live Loading Phase */}
+      {anyLoading && statusMessage && (
+        <div className="flex items-center gap-2 rounded-md bg-amber-500/10 border border-amber-500/30 px-2.5 py-1.5 text-[11px] text-amber-200">
+          <Loader2 className="h-3.5 w-3.5 animate-spin shrink-0" />
+          <span className="truncate">{statusMessage}</span>
+        </div>
+      )}
+
+      {/* Currently Connected Notice */}
+      {activeAddedTrack && activeBgConnected && (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-md bg-emerald-500/15 border border-emerald-500/40 px-2.5 py-1.5 text-[11px]">
+          <span className="text-emerald-100 truncate inline-flex items-center gap-1.5">
+            <Check className="h-3.5 w-3.5 text-emerald-300 shrink-0" />
+            <span>
+              Active in Video: <span className="font-semibold">{activeAddedTrack.title}</span>
+              {activeAddedTrack.duration !== undefined
+                ? ` · ${formatTime(activeAddedTrack.duration)}`
+                : ''}
+            </span>
           </span>
-          <span className="text-[10px] font-mono text-emerald-300 shrink-0">Added to Mixer</span>
+          <span className="text-[10px] font-mono text-emerald-300 shrink-0">Audio Engine Ready</span>
+        </div>
+      )}
+
+      {activeAddedTrack && !activeBgConnected && (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-md bg-amber-500/10 border border-amber-500/35 px-2.5 py-1.5 text-[11px]">
+          <span className="text-amber-100 truncate inline-flex items-center gap-1.5">
+            <AlertTriangle className="h-3.5 w-3.5 text-amber-300 shrink-0" />
+            <span>
+              {activeAddedTrack.title} is not connected to the Audio Engine — click Add to Video to reconnect.
+            </span>
+          </span>
         </div>
       )}
 
@@ -275,10 +376,13 @@ export function BuiltInMusicLibraryPanel({
           }
         >
           {visibleTracks.map((track, idx) => {
-            const isAdded = addedTrackId === track.id;
+            const trackState = trackAddStates[track.id];
+            const isTrackLoading = trackState?.status === 'loading';
+            const isTrackFailed = trackState?.status === 'failed';
+            const isAdded = addedTrackId === track.id && activeBgConnected && !isTrackLoading;
             const isThisActive = activeTrackId === track.id;
             const isThisPlaying = isThisActive && isPreviewPlaying;
-            const isBusy = busyTrackId === track.id;
+            const isMainBusy = busyMainSongId === track.id;
 
             return (
               <div
@@ -287,17 +391,21 @@ export function BuiltInMusicLibraryPanel({
                   compact
                     ? `rounded-lg border p-2.5 flex flex-col gap-2 transition-colors ${
                         isAdded
-                          ? 'bg-emerald-500/10 border-emerald-400/50'
-                          : isThisPlaying
-                            ? 'bg-amber-400/10 border-amber-400/50'
-                            : 'bg-[#0D1322] border-white/[0.08]'
+                          ? 'bg-emerald-500/10 border-emerald-400/60'
+                          : isTrackFailed
+                            ? 'bg-rose-500/10 border-rose-400/50'
+                            : isThisPlaying
+                              ? 'bg-amber-400/10 border-amber-400/50'
+                              : 'bg-[#0D1322] border-white/[0.08]'
                       }`
                     : `p-3 sm:px-4 flex flex-col md:flex-row md:items-center justify-between gap-3 transition-colors ${
                         isAdded
-                          ? 'bg-emerald-500/[0.07]'
-                          : isThisPlaying
-                            ? 'bg-amber-400/[0.06]'
-                            : ''
+                          ? 'bg-emerald-500/[0.08]'
+                          : isTrackFailed
+                            ? 'bg-rose-500/[0.06]'
+                            : isThisPlaying
+                              ? 'bg-amber-400/[0.06]'
+                              : ''
                       }`
                 }
               >
@@ -312,7 +420,7 @@ export function BuiltInMusicLibraryPanel({
                     {isAdded && (
                       <span className="inline-flex items-center gap-0.5 text-[10px] font-mono text-emerald-300 shrink-0">
                         <Check className="h-3 w-3" />
-                        Added
+                        Connected
                       </span>
                     )}
                   </div>
@@ -327,6 +435,11 @@ export function BuiltInMusicLibraryPanel({
                   </div>
                   {track.attribution && (
                     <p className="text-[10px] text-slate-500 break-words">{track.attribution}</p>
+                  )}
+                  {isTrackFailed && trackState?.error && (
+                    <p className="text-[10px] text-rose-300 break-words pt-0.5">
+                      {trackState.error}
+                    </p>
                   )}
                 </div>
 
@@ -364,23 +477,44 @@ export function BuiltInMusicLibraryPanel({
                   {onAddToVideo && (
                     <button
                       type="button"
-                      disabled={isBusy}
+                      disabled={isTrackLoading || isAdded}
                       onClick={() => void handleAddClick(track)}
-                      className={`inline-flex items-center justify-center gap-1 px-3 py-1.5 min-h-[34px] rounded-md text-[11px] font-semibold disabled:opacity-50 cursor-pointer ${
+                      aria-live="polite"
+                      className={`inline-flex items-center justify-center gap-1 px-3 py-1.5 min-h-[34px] rounded-md text-[11px] font-semibold border transition-colors ${
                         isAdded
-                          ? 'bg-emerald-500/20 text-emerald-200 border border-emerald-400/50 hover:bg-emerald-500/30'
-                          : 'bg-emerald-400 text-slate-950 hover:bg-emerald-300'
+                          ? 'bg-emerald-500 text-slate-950 border-emerald-400 cursor-default'
+                          : isTrackLoading
+                            ? 'bg-amber-400/20 text-amber-200 border-amber-400/50 cursor-wait'
+                            : isTrackFailed
+                              ? 'bg-rose-500/20 text-rose-100 border-rose-400/60 hover:bg-rose-500/30 cursor-pointer'
+                              : 'bg-[#080C17] text-emerald-200 border-emerald-500/45 hover:bg-emerald-500/15 cursor-pointer'
                       }`}
                     >
-                      {isAdded && <Check className="h-3 w-3 shrink-0" />}
-                      {isBusy ? 'Adding...' : isAdded ? 'In Video' : 'Add to Video'}
+                      {isTrackLoading ? (
+                        <>
+                          <Loader2 className="h-3 w-3 shrink-0 animate-spin" />
+                          Adding...
+                        </>
+                      ) : isAdded ? (
+                        <>
+                          <Check className="h-3 w-3 shrink-0" />
+                          Added ✓
+                        </>
+                      ) : isTrackFailed ? (
+                        <>
+                          <AlertTriangle className="h-3 w-3 shrink-0" />
+                          Failed — Retry
+                        </>
+                      ) : (
+                        'Add to Video'
+                      )}
                     </button>
                   )}
 
                   {onUseAsMainSong && (
                     <button
                       type="button"
-                      disabled={isBusy}
+                      disabled={isMainBusy}
                       onClick={() => void handleMainSongClick(track)}
                       className="inline-flex items-center justify-center gap-1 px-2.5 py-1.5 min-h-[34px] rounded-md text-[11px] font-semibold bg-amber-400 text-slate-950 hover:bg-amber-300 disabled:opacity-50 cursor-pointer"
                     >

@@ -43,6 +43,7 @@ import type {
 import {
   AudioStudioEngine,
   CompanionAudioPlayer,
+  RECOMMENDED_MIX_VOLUMES,
   extractWaveformPeaks,
 } from './utils/audioAnalysis';
 import {
@@ -249,6 +250,10 @@ export default function App() {
 
   const [bgMusicBuffer, setBgMusicBuffer] = useState<AudioBuffer | null>(null);
   const [sfxBuffer, setSfxBuffer] = useState<AudioBuffer | null>(null);
+  const [bgmAddStatusMessage, setBgmAddStatusMessage] = useState<string | null>(null);
+  const bgmAddRequestIdRef = useRef(0);
+  const bgmAddAbortRef = useRef<AbortController | null>(null);
+  const playAttemptIdRef = useRef(0);
   const [quickUndoStack, setQuickUndoStack] = useState<
     Array<{
       mainAudioMuted?: boolean;
@@ -571,7 +576,7 @@ export default function App() {
     const duration = buffer.duration;
 
     audioEngine.setTrimBounds(0, duration);
-    const baseVol = resolvedActiveProject.audioMeta?.volume ?? 0.9;
+    const baseVol = resolvedActiveProject.audioMeta?.volume ?? RECOMMENDED_MIX_VOLUMES.main;
     audioEngine.setVolume(audioTrackEnabled ? baseVol : 0);
     setHasAudioBuffer(true);
     setIsPlaying(false);
@@ -598,7 +603,7 @@ export default function App() {
           channels: buffer.numberOfChannels,
           trimStart: 0,
           trimEnd: duration,
-          volume: p.audioMeta?.volume ?? 0.9,
+          volume: p.audioMeta?.volume ?? RECOMMENDED_MIX_VOLUMES.main,
           peaks,
           songBoundaries: extraMeta?.songBoundaries,
           songLabels: extraMeta?.songLabels,
@@ -730,7 +735,7 @@ export default function App() {
       duration: buf.duration,
       trimStart: 0,
       trimEnd: buf.duration,
-      volume: resolvedActiveProject.bgMusicConfig?.volume ?? 0.35,
+      volume: resolvedActiveProject.bgMusicConfig?.volume ?? RECOMMENDED_MIX_VOLUMES.bgm,
       muted: false,
       loop: resolvedActiveProject.bgMusicConfig?.loop ?? true,
       fadeIn: resolvedActiveProject.bgMusicConfig?.fadeIn ?? 1.5,
@@ -743,9 +748,13 @@ export default function App() {
       return { ...next, tracks: syncDynamicTimelineTracks(next, dur) };
     });
     if (isPlaying) {
+      const dur = resolvedActiveProject.audioMeta
+        ? Math.max(0.5, resolvedActiveProject.audioMeta.trimEnd - resolvedActiveProject.audioMeta.trimStart)
+        : 180;
+      const nextProj = { ...resolvedActiveProject, bgMusicConfig: nextCfg };
       startCompanionForTime(audioEngine.getCurrentAbsoluteTime(), {
-        ...resolvedActiveProject,
-        bgMusicConfig: nextCfg,
+        ...nextProj,
+        tracks: syncDynamicTimelineTracks(nextProj, dur),
       });
     }
   };
@@ -772,7 +781,7 @@ export default function App() {
       duration: buf.duration,
       trimStart: 0,
       trimEnd: buf.duration,
-      volume: resolvedActiveProject.bgMusicConfig?.volume ?? 0.35,
+      volume: resolvedActiveProject.bgMusicConfig?.volume ?? RECOMMENDED_MIX_VOLUMES.bgm,
       muted: false,
       loop: resolvedActiveProject.bgMusicConfig?.loop ?? true,
       fadeIn: resolvedActiveProject.bgMusicConfig?.fadeIn ?? 1.5,
@@ -787,53 +796,134 @@ export default function App() {
       return { ...next, tracks: syncDynamicTimelineTracks(next, dur) };
     });
     if (isPlaying) {
+      const dur = resolvedActiveProject.audioMeta
+        ? Math.max(0.5, resolvedActiveProject.audioMeta.trimEnd - resolvedActiveProject.audioMeta.trimStart)
+        : 180;
+      const nextProj = { ...resolvedActiveProject, bgMusicConfig: nextCfg };
       startCompanionForTime(audioEngine.getCurrentAbsoluteTime(), {
-        ...resolvedActiveProject,
-        bgMusicConfig: nextCfg,
+        ...nextProj,
+        tracks: syncDynamicTimelineTracks(nextProj, dur),
       });
     }
   };
 
   const handleSelectBuiltInBgMusic = async (track: BuiltInMusicTrack) => {
-    const file = await fetchBuiltInTrackAsFile(track);
-    const buf = await audioEngine.decodeFileStandalone(file);
-    companionAudio.attachContext(audioEngine.getAudioContext());
-    companionAudio.setBgBuffer(buf);
-    setBgMusicBuffer(buf);
-    if (settings.autoSaveLocal) {
-      void saveProjectMedia(resolvedActiveProject.id, 'bgMusic', file, file.name);
+    // Skip redundant fetch/decode if this exact track is already connected to the Audio Engine
+    if (
+      companionAudio.isBgReady() &&
+      resolvedActiveProject.bgMusicConfig?.source === 'builtin' &&
+      resolvedActiveProject.bgMusicConfig?.builtInTrackId === track.id
+    ) {
+      setBgmAddStatusMessage(null);
+      return;
     }
-    pushQuickUndo(resolvedActiveProject);
-    const nextCfg: BgMusicConfig = {
-      enabled: true,
-      fileName: track.title,
-      fileSize: file.size,
-      mimeType: file.type || track.mimeType || 'audio/mpeg',
-      duration: buf.duration,
-      trimStart: 0,
-      trimEnd: buf.duration,
-      volume: resolvedActiveProject.bgMusicConfig?.volume ?? 0.35,
-      muted: false,
-      loop: resolvedActiveProject.bgMusicConfig?.loop ?? true,
-      fadeIn: resolvedActiveProject.bgMusicConfig?.fadeIn ?? 1.5,
-      fadeOut: resolvedActiveProject.bgMusicConfig?.fadeOut ?? 2.0,
-      source: 'builtin',
-      builtInTrackId: track.id,
-    };
-    updateActiveProject((p) => {
-      const dur = p.audioMeta ? Math.max(0.5, p.audioMeta.trimEnd - p.audioMeta.trimStart) : 180;
-      const next = { ...p, bgMusicConfig: nextCfg };
-      return { ...next, tracks: syncDynamicTimelineTracks(next, dur) };
-    });
-    if (isPlaying) {
-      startCompanionForTime(audioEngine.getCurrentAbsoluteTime(), {
-        ...resolvedActiveProject,
-        bgMusicConfig: nextCfg,
+
+    // Cancel any previous in-flight built-in BGM add to prevent duplicate loads or race overwrites
+    bgmAddAbortRef.current?.abort();
+    const controller = new AbortController();
+    bgmAddAbortRef.current = controller;
+    const requestId = ++bgmAddRequestIdRef.current;
+    const targetProjectId = resolvedActiveProject.id;
+
+    try {
+      setBgmAddStatusMessage(`Downloading "${track.title}"...`);
+      const file = await fetchBuiltInTrackAsFile(track, fetch, {
+        signal: controller.signal,
+        onProgress: (loadedBytes, totalBytes) => {
+          if (requestId !== bgmAddRequestIdRef.current) return;
+          const loadedMb = (loadedBytes / (1024 * 1024)).toFixed(1);
+          if (totalBytes > 0) {
+            const totalMb = (totalBytes / (1024 * 1024)).toFixed(1);
+            setBgmAddStatusMessage(`Downloading "${track.title}" (${loadedMb} / ${totalMb} MB)...`);
+          } else {
+            setBgmAddStatusMessage(`Downloading "${track.title}" (${loadedMb} MB)...`);
+          }
+        },
       });
+      if (requestId !== bgmAddRequestIdRef.current || controller.signal.aborted) {
+        throw new DOMException(`Cancelled loading "${track.title}".`, 'AbortError');
+      }
+
+      setBgmAddStatusMessage(`Decoding "${track.title}"...`);
+      const buf = await audioEngine.decodeFileStandalone(file, {
+        signal: controller.signal,
+      });
+      if (requestId !== bgmAddRequestIdRef.current || controller.signal.aborted) {
+        throw new DOMException(`Cancelled loading "${track.title}".`, 'AbortError');
+      }
+
+      setBgmAddStatusMessage(`Connecting "${track.title}" to Audio Engine...`);
+      const ctx = audioEngine.getAudioContext();
+      companionAudio.attachContext(ctx);
+      companionAudio.setBgBuffer(buf);
+      if (!companionAudio.isBgReady()) {
+        throw new Error(`Could not connect "${track.title}" to the Audio Engine.`);
+      }
+
+      setBgMusicBuffer(buf);
+      if (settings.autoSaveLocal) {
+        void saveProjectMedia(targetProjectId, 'bgMusic', file, file.name).catch(() => {
+          // Storage quota errors must never block live Audio Engine playback or trap UI in loading
+        });
+      }
+
+      let syncedNextCfg: BgMusicConfig | null = null;
+      let syncedNextTracks = resolvedActiveProject.tracks;
+      pushQuickUndo(resolvedActiveProject);
+      updateActiveProject((p) => {
+        if (p.id !== targetProjectId) return p;
+        const nextCfg: BgMusicConfig = {
+          enabled: true,
+          fileName: track.title,
+          fileSize: file.size,
+          mimeType: file.type || track.mimeType || 'audio/mpeg',
+          duration: buf.duration,
+          trimStart: 0,
+          trimEnd: buf.duration,
+          volume: p.bgMusicConfig?.volume ?? RECOMMENDED_MIX_VOLUMES.bgm,
+          muted: false,
+          loop: p.bgMusicConfig?.loop ?? true,
+          fadeIn: p.bgMusicConfig?.fadeIn ?? 1.5,
+          fadeOut: p.bgMusicConfig?.fadeOut ?? 2.0,
+          source: 'builtin',
+          builtInTrackId: track.id,
+        };
+        syncedNextCfg = nextCfg;
+        const dur = p.audioMeta ? Math.max(0.5, p.audioMeta.trimEnd - p.audioMeta.trimStart) : 180;
+        const next = { ...p, bgMusicConfig: nextCfg };
+        const nextTracks = syncDynamicTimelineTracks(next, dur);
+        syncedNextTracks = nextTracks;
+        return { ...next, tracks: nextTracks };
+      });
+
+      if (isPlaying && syncedNextCfg) {
+        startCompanionForTime(audioEngine.getCurrentAbsoluteTime(), {
+          ...resolvedActiveProject,
+          bgMusicConfig: syncedNextCfg,
+          tracks: syncedNextTracks,
+        });
+      }
+
+      if (requestId === bgmAddRequestIdRef.current) {
+        setBgmAddStatusMessage(null);
+      }
+    } catch (err) {
+      if (requestId === bgmAddRequestIdRef.current) {
+        setBgmAddStatusMessage(null);
+      }
+      throw err;
+    } finally {
+      if (bgmAddAbortRef.current === controller) {
+        bgmAddAbortRef.current = null;
+      }
     }
   };
 
   const handleRemoveBgMusic = () => {
+    bgmAddAbortRef.current?.abort();
+    bgmAddAbortRef.current = null;
+    bgmAddRequestIdRef.current += 1;
+    setBgmAddStatusMessage(null);
     pushQuickUndo(resolvedActiveProject);
     companionAudio.setBgBuffer(null);
     setBgMusicBuffer(null);
@@ -847,19 +937,30 @@ export default function App() {
 
   const handleUpdateBgMusicConfig = (patch: Partial<BgMusicConfig>) => {
     const baseCfg = resolvedActiveProject.bgMusicConfig;
+    const nextCfgForEngine = baseCfg ? { ...baseCfg, ...patch } : null;
+    const dur = resolvedActiveProject.audioMeta
+      ? Math.max(0.5, resolvedActiveProject.audioMeta.trimEnd - resolvedActiveProject.audioMeta.trimStart)
+      : 180;
+    const nextTracksForEngine = nextCfgForEngine
+      ? syncDynamicTimelineTracks({ ...resolvedActiveProject, bgMusicConfig: nextCfgForEngine }, dur)
+      : resolvedActiveProject.tracks;
+
     updateActiveProject((p) => {
       if (!p.bgMusicConfig) return p;
       const nextCfg = { ...p.bgMusicConfig, ...patch };
-      const dur = p.audioMeta ? Math.max(0.5, p.audioMeta.trimEnd - p.audioMeta.trimStart) : 180;
+      const pDur = p.audioMeta ? Math.max(0.5, p.audioMeta.trimEnd - p.audioMeta.trimStart) : 180;
       const next = { ...p, bgMusicConfig: nextCfg };
-      return { ...next, tracks: syncDynamicTimelineTracks(next, dur) };
+      return { ...next, tracks: syncDynamicTimelineTracks(next, pDur) };
     });
 
-    // Immediately apply gain update in WebAudio for zero-latency audible slider/mute feedback
-    if (baseCfg && ('volume' in patch || 'muted' in patch || 'enabled' in patch)) {
-      const nextCfg = { ...baseCfg, ...patch };
-      const bgTrackOn = resolvedActiveProject.tracks.find((t) => t.id === 'bgMusic')?.enabled ?? true;
-      companionAudio.updateBgVolume(nextCfg.volume, nextCfg.muted, nextCfg.enabled && bgTrackOn);
+    // Immediately apply gain update using the FRESH enabled/muted state (avoids stale tracks bug on unmute!)
+    if (nextCfgForEngine && ('volume' in patch || 'muted' in patch || 'enabled' in patch)) {
+      const bgTrackOn = nextTracksForEngine.find((t) => t.id === 'bgMusic')?.enabled ?? true;
+      companionAudio.updateBgVolume(
+        nextCfgForEngine.volume,
+        nextCfgForEngine.muted,
+        nextCfgForEngine.enabled && bgTrackOn,
+      );
     }
 
     const needsReschedule =
@@ -869,11 +970,11 @@ export default function App() {
       'fadeIn' in patch ||
       'fadeOut' in patch ||
       'enabled' in patch;
-    if (isPlaying && baseCfg && needsReschedule) {
-      const nextCfg = { ...baseCfg, ...patch };
+    if (isPlaying && nextCfgForEngine && needsReschedule) {
       startCompanionForTime(audioEngine.getCurrentAbsoluteTime(), {
         ...resolvedActiveProject,
-        bgMusicConfig: nextCfg,
+        bgMusicConfig: nextCfgForEngine,
+        tracks: nextTracksForEngine,
       });
     }
   };
@@ -951,19 +1052,32 @@ export default function App() {
   const handlePlayPause = () => {
     if (!audioEngine.getBuffer()) return;
     if (isPlaying) {
+      playAttemptIdRef.current += 1;
       audioEngine.pause();
       companionAudio.stopAll();
       setIsPlaying(false);
       setCurrentAbsoluteTime(audioEngine.getCurrentAbsoluteTime());
     } else {
       const cur = audioEngine.getCurrentAbsoluteTime();
-      void audioEngine.play();
-      startCompanionForTime(cur, resolvedActiveProject);
+      const attemptId = ++playAttemptIdRef.current;
+      const projSnapshot = resolvedActiveProject;
+      const ctx = audioEngine.getAudioContext();
       setIsPlaying(true);
+      if (ctx.state === 'running') {
+        void audioEngine.play();
+        startCompanionForTime(cur, projSnapshot);
+      } else {
+        void audioEngine.play().then(() => {
+          if (attemptId === playAttemptIdRef.current) {
+            startCompanionForTime(cur, projSnapshot);
+          }
+        });
+      }
     }
   };
 
   const handleStop = () => {
+    playAttemptIdRef.current += 1;
     audioEngine.stop();
     companionAudio.stopAll();
     setIsPlaying(false);
@@ -972,13 +1086,22 @@ export default function App() {
 
   const handlePreviewTrim = () => {
     if (!audioEngine.getBuffer() || !resolvedActiveProject.audioMeta) return;
-    audioEngine.setTrimBounds(
-      resolvedActiveProject.audioMeta.trimStart,
-      resolvedActiveProject.audioMeta.trimEnd,
-    );
-    void audioEngine.play(resolvedActiveProject.audioMeta.trimStart);
-    startCompanionForTime(resolvedActiveProject.audioMeta.trimStart, resolvedActiveProject);
+    const startAt = resolvedActiveProject.audioMeta.trimStart;
+    const attemptId = ++playAttemptIdRef.current;
+    const projSnapshot = resolvedActiveProject;
+    audioEngine.setTrimBounds(startAt, resolvedActiveProject.audioMeta.trimEnd);
+    const ctx = audioEngine.getAudioContext();
     setIsPlaying(true);
+    if (ctx.state === 'running') {
+      void audioEngine.play(startAt);
+      startCompanionForTime(startAt, projSnapshot);
+    } else {
+      void audioEngine.play(startAt).then(() => {
+        if (attemptId === playAttemptIdRef.current) {
+          startCompanionForTime(startAt, projSnapshot);
+        }
+      });
+    }
   };
 
   const handleSeekAbsolute = (absSec: number) => {
@@ -1537,6 +1660,7 @@ export default function App() {
               onToggleMainAudioMute={handleToggleMainAudioMute}
               onUpdateCartoonDance={handleUpdateCartoonDance}
               onUpdateVideoEffectPresets={handleUpdateVideoEffectPresets}
+              bgmAddStatusMessage={bgmAddStatusMessage}
               onOpenSavedProjects={() => navigateToPage('projects')}
               onSendBundleToStudio={async ({
                 audioFile,
@@ -1655,6 +1779,8 @@ export default function App() {
                   ? (resolvedActiveProject.bgMusicConfig.builtInTrackId ?? null)
                   : null
               }
+              isBgConnected={Boolean(bgMusicBuffer) && companionAudio.isBgReady()}
+              bgmAddStatusMessage={bgmAddStatusMessage}
             />
           )}
 

@@ -110,6 +110,7 @@ interface StudioWorkflowProps {
     next: { activePresets: VideoEffectPresetId[]; intensity: VideoEffectIntensity },
     recordUndo?: boolean,
   ) => void;
+  bgmAddStatusMessage?: string | null;
   onOpenSavedProjects?: () => void;
   onSendBundleToStudio?: (payload: {
     audioFile: File;
@@ -167,6 +168,7 @@ export function StudioWorkflow({
   onToggleMainAudioMute,
   onUpdateCartoonDance,
   onUpdateVideoEffectPresets,
+  bgmAddStatusMessage = null,
   onOpenSavedProjects,
   onSendBundleToStudio,
 }: StudioWorkflowProps) {
@@ -695,6 +697,7 @@ export function StudioWorkflow({
                     onToggleMainAudioMute={onToggleMainAudioMute}
                     onUpdateCartoonDance={onUpdateCartoonDance}
                     onUpdateVideoEffectPresets={onUpdateVideoEffectPresets}
+                    bgmAddStatusMessage={bgmAddStatusMessage}
                   />
                 )}
             </div>
@@ -882,6 +885,7 @@ export function StudioWorkflow({
                 onToggleMainAudioMute={onToggleMainAudioMute}
                 onUpdateCartoonDance={onUpdateCartoonDance}
                 onUpdateVideoEffectPresets={onUpdateVideoEffectPresets}
+                bgmAddStatusMessage={bgmAddStatusMessage}
               />
             )}
 
