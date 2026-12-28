@@ -12,6 +12,7 @@ import {
   Search,
 } from 'lucide-react';
 import {
+  encodeBuiltInMusicUrl,
   filterBuiltInTracks,
   sortBuiltInTracks,
   type BuiltInMusicTrack,
@@ -119,7 +120,7 @@ export function BuiltInMusicLibraryPanel({
 
     stopPreview();
     try {
-      const audio = new Audio(track.filePath);
+      const audio = new Audio(encodeBuiltInMusicUrl(track.filePath));
       audio.onended = () => {
         if (audioRef.current === audio) {
           audioRef.current = null;

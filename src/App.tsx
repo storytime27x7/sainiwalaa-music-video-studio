@@ -47,7 +47,8 @@ import {
   extractWaveformPeaks,
 } from './utils/audioAnalysis';
 import {
-  fetchBuiltInTrackAsFile,
+  loadBuiltInMusicManifest,
+  loadBuiltInTrackAsset,
   type BuiltInMusicTrack,
 } from './utils/builtInMusicLibrary';
 import { createDefaultHookConfig, inferHookCategoryFromTemplate } from './utils/hookEngine';
@@ -253,6 +254,7 @@ export default function App() {
   const [bgmAddStatusMessage, setBgmAddStatusMessage] = useState<string | null>(null);
   const bgmAddRequestIdRef = useRef(0);
   const bgmAddAbortRef = useRef<AbortController | null>(null);
+  const builtInDecodedCacheRef = useRef<Map<string, AudioBuffer>>(new Map());
   const playAttemptIdRef = useRef(0);
   const [quickUndoStack, setQuickUndoStack] = useState<
     Array<{
@@ -396,6 +398,43 @@ export default function App() {
           }
         } catch {
           // Ignore corrupt/unplayable cached bgMusic gracefully
+        }
+      } else {
+        // Hydrate built-in BGM from decoded buffer cache / persistent Cache Storage (never duplicated in IndexedDB)
+        const projMeta = projects.find((p) => p.id === activeProjId);
+        const bgCfg = projMeta?.bgMusicConfig;
+        if (bgCfg?.source === 'builtin' && bgCfg.builtInTrackId) {
+          try {
+            let track: BuiltInMusicTrack | null = bgCfg.builtInFilePath
+              ? {
+                  id: bgCfg.builtInTrackId,
+                  title: bgCfg.fileName,
+                  filePath: bgCfg.builtInFilePath,
+                  mimeType: bgCfg.mimeType || 'audio/mpeg',
+                }
+              : null;
+            if (!track) {
+              const manifest = await loadBuiltInMusicManifest();
+              track = manifest.playable.find((t) => t.id === bgCfg.builtInTrackId) ?? null;
+            }
+            if (track && !cancelled) {
+              const cachedBuf = builtInDecodedCacheRef.current.get(track.id);
+              let bgBuf = cachedBuf ?? null;
+              if (!bgBuf) {
+                const { file } = await loadBuiltInTrackAsset(track);
+                if (cancelled) return;
+                bgBuf = await audioEngine.decodeFileStandalone(file);
+                builtInDecodedCacheRef.current.set(track.id, bgBuf);
+              }
+              if (!cancelled) {
+                companionAudio.attachContext(audioEngine.getAudioContext());
+                companionAudio.setBgBuffer(bgBuf);
+                setBgMusicBuffer(bgBuf);
+              }
+            }
+          } catch {
+            // Leave UI honest (Not connected — click Add to Video to reconnect)
+          }
         }
       }
 
@@ -826,30 +865,58 @@ export default function App() {
     const targetProjectId = resolvedActiveProject.id;
 
     try {
-      setBgmAddStatusMessage(`Downloading "${track.title}"...`);
-      const file = await fetchBuiltInTrackAsFile(track, fetch, {
-        signal: controller.signal,
-        onProgress: (loadedBytes, totalBytes) => {
-          if (requestId !== bgmAddRequestIdRef.current) return;
-          const loadedMb = (loadedBytes / (1024 * 1024)).toFixed(1);
-          if (totalBytes > 0) {
-            const totalMb = (totalBytes / (1024 * 1024)).toFixed(1);
-            setBgmAddStatusMessage(`Downloading "${track.title}" (${loadedMb} / ${totalMb} MB)...`);
-          } else {
-            setBgmAddStatusMessage(`Downloading "${track.title}" (${loadedMb} MB)...`);
-          }
-        },
-      });
-      if (requestId !== bgmAddRequestIdRef.current || controller.signal.aborted) {
-        throw new DOMException(`Cancelled loading "${track.title}".`, 'AbortError');
-      }
+      // 1. Check in-memory decoded AudioBuffer cache first (0ms network, 0ms decode!)
+      let buf = builtInDecodedCacheRef.current.get(track.id) ?? null;
+      let resolvedFileSize = buf ? (resolvedActiveProject.bgMusicConfig?.fileSize ?? 0) : 0;
+      let resolvedMimeType = track.mimeType || 'audio/mpeg';
 
-      setBgmAddStatusMessage(`Decoding "${track.title}"...`);
-      const buf = await audioEngine.decodeFileStandalone(file, {
-        signal: controller.signal,
-      });
-      if (requestId !== bgmAddRequestIdRef.current || controller.signal.aborted) {
-        throw new DOMException(`Cancelled loading "${track.title}".`, 'AbortError');
+      if (buf) {
+        // Refresh LRU order
+        builtInDecodedCacheRef.current.delete(track.id);
+        builtInDecodedCacheRef.current.set(track.id, buf);
+        setBgmAddStatusMessage(`Connecting cached "${track.title}" to Audio Engine...`);
+      } else {
+        // 2. Check memory File cache -> persistent Cache Storage -> existing static /music/... URL
+        setBgmAddStatusMessage(`Loading "${track.title}" from cache...`);
+        const asset = await loadBuiltInTrackAsset(track, fetch, {
+          signal: controller.signal,
+          onProgress: (loadedBytes, totalBytes) => {
+            if (requestId !== bgmAddRequestIdRef.current) return;
+            const loadedMb = (loadedBytes / (1024 * 1024)).toFixed(1);
+            if (totalBytes > 0) {
+              const totalMb = (totalBytes / (1024 * 1024)).toFixed(1);
+              setBgmAddStatusMessage(`Loading "${track.title}" (${loadedMb} / ${totalMb} MB)...`);
+            } else {
+              setBgmAddStatusMessage(`Loading "${track.title}" (${loadedMb} MB)...`);
+            }
+          },
+        });
+        if (requestId !== bgmAddRequestIdRef.current || controller.signal.aborted) {
+          throw new DOMException(`Cancelled loading "${track.title}".`, 'AbortError');
+        }
+
+        resolvedFileSize = asset.file.size;
+        resolvedMimeType = asset.file.type || track.mimeType || 'audio/mpeg';
+
+        setBgmAddStatusMessage(
+          asset.source === 'cache' || asset.source === 'memory'
+            ? `Decoding cached "${track.title}"...`
+            : `Decoding "${track.title}"...`,
+        );
+        buf = await audioEngine.decodeFileStandalone(asset.file, {
+          signal: controller.signal,
+        });
+        if (requestId !== bgmAddRequestIdRef.current || controller.signal.aborted) {
+          throw new DOMException(`Cancelled loading "${track.title}".`, 'AbortError');
+        }
+
+        // Keep up to 6 decoded built-in AudioBuffers in memory for instant re-add / switching
+        builtInDecodedCacheRef.current.set(track.id, buf);
+        while (builtInDecodedCacheRef.current.size > 6) {
+          const oldestId = builtInDecodedCacheRef.current.keys().next().value;
+          if (oldestId === undefined) break;
+          builtInDecodedCacheRef.current.delete(oldestId);
+        }
       }
 
       setBgmAddStatusMessage(`Connecting "${track.title}" to Audio Engine...`);
@@ -861,11 +928,8 @@ export default function App() {
       }
 
       setBgMusicBuffer(buf);
-      if (settings.autoSaveLocal) {
-        void saveProjectMedia(targetProjectId, 'bgMusic', file, file.name).catch(() => {
-          // Storage quota errors must never block live Audio Engine playback or trap UI in loading
-        });
-      }
+      // Do NOT duplicate bundled built-in MP3 bytes into IndexedDB; remove any prior uploaded slot
+      void deleteProjectMediaSlot(targetProjectId, 'bgMusic').catch(() => {});
 
       let syncedNextCfg: BgMusicConfig | null = null;
       let syncedNextTracks = resolvedActiveProject.tracks;
@@ -875,8 +939,8 @@ export default function App() {
         const nextCfg: BgMusicConfig = {
           enabled: true,
           fileName: track.title,
-          fileSize: file.size,
-          mimeType: file.type || track.mimeType || 'audio/mpeg',
+          fileSize: resolvedFileSize || p.bgMusicConfig?.fileSize || 0,
+          mimeType: resolvedMimeType,
           duration: buf.duration,
           trimStart: 0,
           trimEnd: buf.duration,
@@ -887,6 +951,7 @@ export default function App() {
           fadeOut: p.bgMusicConfig?.fadeOut ?? 2.0,
           source: 'builtin',
           builtInTrackId: track.id,
+          builtInFilePath: track.filePath,
         };
         syncedNextCfg = nextCfg;
         const dur = p.audioMeta ? Math.max(0.5, p.audioMeta.trimEnd - p.audioMeta.trimStart) : 180;

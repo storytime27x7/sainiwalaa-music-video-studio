@@ -3,14 +3,19 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import {
+  BUILT_IN_MUSIC_CACHE_NAME,
   BUILT_IN_VERIFY_CONCURRENCY,
+  clearBuiltInFileCache,
   encodeBuiltInMusicUrl,
   fetchBuiltInTrackAsFile,
   filterBuiltInTracks,
   isSafeBuiltInMusicPath,
   loadBuiltInMusicManifest,
+  loadBuiltInTrackAsset,
   normalizeBuiltInManifest,
+  pruneStaleBuiltInMusicCaches,
   sortBuiltInTracks,
+  type CacheStorageLike,
 } from '../src/utils/builtInMusicLibrary.ts';
 import {
   AFFILIATE_CATEGORY_IDENTITIES,
@@ -4762,7 +4767,7 @@ test('BGM reliability: URL encoding, bounded HEAD concurrency, timeout, abort, r
     });
   await assert.rejects(
     () => fetchBuiltInTrackAsFile(alladaTrack, hangingFetch, { timeoutMs: 30, retries: 0 }),
-    /Timed out downloading/i,
+    /Timed out (loading|downloading)/i,
   );
 
   // Caller abort rejects immediately with AbortError (no retry)
@@ -4819,4 +4824,146 @@ test('BGM reliability: Green Added gating, Failed — Retry, 100/20 defaults, ab
   const libPageSrc = fs.readFileSync(path.resolve('src/components/MusicLibraryPage.tsx'), 'utf8');
   assert.ok(libPageSrc.includes('isBgConnected'), 'MusicLibraryPage must forward isBgConnected');
   assert.ok(libPageSrc.includes('throw err;'), 'MusicLibraryPage must rethrow add errors so Retry state triggers');
+});
+
+test('builtInMusicLibrary persistent Cache Storage: no repeat downloads, HEAD skip, version invalidation & fallback', async () => {
+  clearBuiltInFileCache();
+
+  // Minimal in-memory CacheStorage implementation simulating persistent browser cache
+  const createFakeCacheStorage = (initial: Record<string, Map<string, Response>> = {}) => {
+    const buckets = new Map<string, Map<string, Response>>(
+      Object.entries(initial).map(([k, v]) => [k, new Map(v)]),
+    );
+    const storage: CacheStorageLike = {
+      async open(name: string) {
+        if (!buckets.has(name)) buckets.set(name, new Map());
+        const map = buckets.get(name)!;
+        return {
+          async match(req: RequestInfo | URL) {
+            const key = typeof req === 'string' ? req : req.toString();
+            const found = map.get(key);
+            return found ? found.clone() : undefined;
+          },
+          async put(req: RequestInfo | URL, res: Response) {
+            const key = typeof req === 'string' ? req : req.toString();
+            map.set(key, res.clone());
+          },
+          async delete(req: RequestInfo | URL) {
+            const key = typeof req === 'string' ? req : req.toString();
+            return map.delete(key);
+          },
+          async keys() {
+            return Array.from(map.keys()).map((k) => new Request(`http://localhost${k}`));
+          },
+          async add() {},
+          async addAll() {},
+          async matchAll() {
+            return [];
+          },
+        } as unknown as Cache;
+      },
+      async keys() {
+        return Array.from(buckets.keys());
+      },
+      async delete(name: string) {
+        return buckets.delete(name);
+      },
+    };
+    return { storage, buckets };
+  };
+
+  const { storage, buckets } = createFakeCacheStorage({
+    'sainiwalaa-builtin-music-v0-old': new Map(),
+    'other-app-cache': new Map(),
+  });
+
+  // Prune removes old built-in buckets without touching unrelated caches
+  await pruneStaleBuiltInMusicCaches(storage);
+  assert.equal(buckets.has('sainiwalaa-builtin-music-v0-old'), false);
+  assert.equal(buckets.has('other-app-cache'), true);
+
+  const manifestPath = path.resolve(process.cwd(), 'public/music/manifest.json');
+  const rawManifestV1 = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+  const tracks = normalizeBuiltInManifest(rawManifestV1);
+  const allada = tracks.find((t) => t.title === 'Allada')!;
+  const basant = tracks.find((t) => t.title === 'Basant')!;
+  const dadadum = tracks.find((t) => t.title === 'DaDaDum')!;
+
+  const getCounts = new Map<string, number>();
+  const headCounts = new Map<string, number>();
+  let manifestVersion = 1;
+  const mockFetch = async (url: string, init?: RequestInit): Promise<Response> => {
+    if (url === '/music/manifest.json') {
+      return new Response(JSON.stringify({ ...rawManifestV1, version: manifestVersion }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      });
+    }
+    if (init?.method === 'HEAD') {
+      headCounts.set(url, (headCounts.get(url) ?? 0) + 1);
+      return new Response(null, { status: 200, headers: { 'content-type': 'audio/mpeg' } });
+    }
+    getCounts.set(url, (getCounts.get(url) ?? 0) + 1);
+    const diskPath = path.resolve(process.cwd(), 'public', url.replace(/^\/+/, ''));
+    const buf = fs.readFileSync(diskPath);
+    return new Response(buf, {
+      status: 200,
+      headers: { 'content-type': 'audio/mpeg', 'content-length': String(buf.byteLength) },
+    });
+  };
+
+  // First add loads from network and populates Cache Storage
+  for (const t of [allada, basant, dadadum]) {
+    const first = await loadBuiltInTrackAsset(t, mockFetch, { cacheStorage: storage });
+    assert.equal(first.source, 'network');
+    assert.equal(getCounts.get(t.filePath), 1);
+
+    // Repeat add (simulates remove/re-add and browser refresh) hits persistent cache with 0 network GETs
+    const second = await loadBuiltInTrackAsset(t, mockFetch, { cacheStorage: storage });
+    assert.equal(second.source, 'cache');
+    assert.equal(second.file.size, first.file.size);
+    assert.equal(getCounts.get(t.filePath), 1);
+  }
+
+  // Wait for async cache.put microtasks to settle
+  await new Promise((r) => setTimeout(r, 20));
+  assert.ok(buckets.get(BUILT_IN_MUSIC_CACHE_NAME)?.has(encodeBuiltInMusicUrl(allada.filePath)));
+
+  // Subsequent manifest load skips HEAD probes for cached Allada, Basant, DaDaDum
+  const manifestReload = await loadBuiltInMusicManifest(mockFetch, storage);
+  assert.equal(manifestReload.playable.length, 19);
+  assert.equal(headCounts.get(allada.filePath) ?? 0, 0);
+  assert.equal(headCounts.get(basant.filePath) ?? 0, 0);
+  assert.equal(headCounts.get(dadadum.filePath) ?? 0, 0);
+
+  // Manifest version bump invalidates stale cached MP3s safely
+  manifestVersion = 2;
+  await loadBuiltInMusicManifest(mockFetch, storage);
+  assert.equal(buckets.get(BUILT_IN_MUSIC_CACHE_NAME)?.has(encodeBuiltInMusicUrl(allada.filePath)), false);
+  const afterBump = await loadBuiltInTrackAsset(allada, mockFetch, { cacheStorage: storage });
+  assert.equal(afterBump.source, 'network');
+  assert.equal(getCounts.get(allada.filePath), 2);
+
+  // Broken Cache Storage falls back cleanly to static asset fetch
+  const brokenStorage: CacheStorageLike = {
+    async open() {
+      throw new Error('SecurityError: Cache API disabled');
+    },
+  };
+  const fallback = await loadBuiltInTrackAsset(basant, mockFetch, { cacheStorage: brokenStorage });
+  assert.equal(fallback.source, 'network');
+  assert.ok(fallback.file.size > 1_000_000);
+
+  // Ensure App.tsx does NOT duplicate built-in MP3 bytes into IndexedDB & reuses decoded AudioBuffers
+  const appSrc = fs.readFileSync(path.resolve('src/App.tsx'), 'utf8');
+  assert.ok(appSrc.includes('builtInDecodedCacheRef'), 'App must reuse decoded built-in AudioBuffers');
+  assert.ok(appSrc.includes('builtInFilePath: track.filePath'), 'App must store static path reference only');
+  assert.ok(
+    appSrc.includes("void deleteProjectMediaSlot(targetProjectId, 'bgMusic')"),
+    'Built-in tracks must not duplicate MP3 bytes into IndexedDB',
+  );
+  assert.ok(
+    !appSrc.includes("saveProjectMedia(targetProjectId, 'bgMusic'"),
+    'Built-in add handler must never write MP3 bytes to IndexedDB',
+  );
 });

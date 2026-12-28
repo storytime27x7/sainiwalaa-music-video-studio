@@ -1038,6 +1038,8 @@ export interface BgMusicConfig {
   librarySongId?: string;
   libraryMediaKey?: string;
   builtInTrackId?: string;
+  /** Safe /music/... static path reference (never duplicates MP3 bytes in IndexedDB). */
+  builtInFilePath?: string;
 }
 
 export interface SfxConfig {

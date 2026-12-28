@@ -24,6 +24,9 @@ export interface BuiltInMusicManifestResult {
 }
 
 export const BUILT_IN_MUSIC_MANIFEST_URL = '/music/manifest.json';
+export const BUILT_IN_MUSIC_CACHE_PREFIX = 'sainiwalaa-builtin-music-';
+export const BUILT_IN_MUSIC_CACHE_NAME = `${BUILT_IN_MUSIC_CACHE_PREFIX}v1`;
+const MANIFEST_VERSION_CACHE_KEY = '/music/__manifest_version__';
 export const BUILT_IN_HEAD_TIMEOUT_MS = 6_000;
 export const BUILT_IN_FETCH_TIMEOUT_MS = 25_000;
 export const BUILT_IN_VERIFY_CONCURRENCY = 4;
@@ -38,11 +41,25 @@ export type BuiltInAddPhase =
   | 'added'
   | 'failed';
 
+export type BuiltInAssetSource = 'memory' | 'cache' | 'network';
+
+export interface BuiltInTrackAssetResult {
+  file: File;
+  source: BuiltInAssetSource;
+}
+
+export interface CacheStorageLike {
+  open(cacheName: string): Promise<Cache>;
+  keys?(): Promise<string[]>;
+  delete?(cacheName: string): Promise<boolean>;
+}
+
 export interface FetchBuiltInTrackOptions {
   signal?: AbortSignal;
   timeoutMs?: number;
   retries?: number;
   skipCache?: boolean;
+  cacheStorage?: CacheStorageLike | null;
   onProgress?: (loadedBytes: number, totalBytes: number) => void;
 }
 
@@ -53,6 +70,107 @@ const builtInFileCache = new Map<string, File>();
 
 export function clearBuiltInFileCache(): void {
   builtInFileCache.clear();
+}
+
+function getDefaultCacheStorage(
+  fetchFn: FetchLike,
+  explicit?: CacheStorageLike | null,
+): CacheStorageLike | null {
+  if (explicit !== undefined) return explicit;
+  if (fetchFn !== fetch) return null;
+  if (typeof globalThis !== 'undefined' && 'caches' in globalThis && globalThis.caches) {
+    return globalThis.caches;
+  }
+  return null;
+}
+
+async function openBuiltInCache(storage: CacheStorageLike | null): Promise<Cache | null> {
+  if (!storage) return null;
+  try {
+    return await storage.open(BUILT_IN_MUSIC_CACHE_NAME);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Removes older sainiwalaa-builtin-music-* cache buckets without touching any other app cache.
+ */
+export async function pruneStaleBuiltInMusicCaches(
+  storage?: CacheStorageLike | null,
+): Promise<void> {
+  const target =
+    storage ??
+    (typeof globalThis !== 'undefined' && 'caches' in globalThis ? globalThis.caches : null);
+  if (!target?.keys || !target.delete) return;
+  try {
+    const names = await target.keys();
+    await Promise.all(
+      names
+        .filter(
+          (name) =>
+            name.startsWith(BUILT_IN_MUSIC_CACHE_PREFIX) && name !== BUILT_IN_MUSIC_CACHE_NAME,
+        )
+        .map((name) => target.delete!(name).catch(() => false)),
+    );
+  } catch {
+    // Ignore Cache Storage access errors (e.g., private browsing restrictions)
+  }
+}
+
+async function syncManifestCacheVersion(
+  storage: CacheStorageLike | null,
+  rawManifest: unknown,
+): Promise<void> {
+  if (!storage) return;
+  const rawVersion =
+    rawManifest && typeof rawManifest === 'object' && 'version' in rawManifest
+      ? String((rawManifest as { version?: unknown }).version ?? '1')
+      : '1';
+  await pruneStaleBuiltInMusicCaches(storage);
+  try {
+    const cache = await openBuiltInCache(storage);
+    if (!cache) return;
+    const prev = await cache.match(MANIFEST_VERSION_CACHE_KEY);
+    const prevVersion = prev ? (await prev.text()).trim() : null;
+    if (prevVersion !== null && prevVersion !== rawVersion) {
+      // Manifest version changed — clear cached MP3 entries so updated files reload safely
+      if (storage.delete) {
+        await storage.delete(BUILT_IN_MUSIC_CACHE_NAME);
+      }
+      const freshCache = await openBuiltInCache(storage);
+      await freshCache?.put(
+        MANIFEST_VERSION_CACHE_KEY,
+        new Response(rawVersion, { headers: { 'content-type': 'text/plain' } }),
+      );
+      clearBuiltInFileCache();
+    } else if (prevVersion === null) {
+      await cache.put(
+        MANIFEST_VERSION_CACHE_KEY,
+        new Response(rawVersion, { headers: { 'content-type': 'text/plain' } }),
+      );
+    }
+  } catch {
+    // Never fail library loading if Cache Storage is restricted or full
+  }
+}
+
+export async function isBuiltInTrackCached(
+  track: BuiltInMusicTrack,
+  fetchFn: FetchLike = fetch,
+  explicitStorage?: CacheStorageLike | null,
+): Promise<boolean> {
+  if (!isSafeBuiltInMusicPath(track.filePath)) return false;
+  if (fetchFn === fetch && builtInFileCache.has(track.filePath)) return true;
+  const storage = getDefaultCacheStorage(fetchFn, explicitStorage);
+  const cache = await openBuiltInCache(storage);
+  if (!cache) return false;
+  try {
+    const hit = await cache.match(encodeBuiltInMusicUrl(track.filePath));
+    return Boolean(hit && isPlausibleAudioResponse(hit));
+  } catch {
+    return false;
+  }
 }
 
 /**
@@ -359,6 +477,7 @@ async function mapWithConcurrency<T, R>(
  */
 export async function loadBuiltInMusicManifest(
   fetchFn: FetchLike = fetch,
+  explicitStorage?: CacheStorageLike | null,
 ): Promise<BuiltInMusicManifestResult> {
   const { signal, cleanup, didTimeout } = createCombinedSignal(10_000);
   try {
@@ -375,6 +494,9 @@ export async function loadBuiltInMusicManifest(
       };
     }
     const raw = (await res.json()) as unknown;
+    const storage = getDefaultCacheStorage(fetchFn, explicitStorage);
+    await syncManifestCacheVersion(storage, raw);
+
     const candidates = normalizeBuiltInManifest(raw);
     if (candidates.length === 0) {
       return {
@@ -390,10 +512,16 @@ export async function loadBuiltInMusicManifest(
     const checks = await mapWithConcurrency(
       candidates,
       BUILT_IN_VERIFY_CONCURRENCY,
-      async (track) => ({
-        track,
-        status: await verifyBuiltInTrackAvailability(track, fetchFn),
-      }),
+      async (track) => {
+        // Avoid redundant HEAD requests when the track is already safely cached locally
+        if (await isBuiltInTrackCached(track, fetchFn, storage)) {
+          return { track, status: { available: true } };
+        }
+        return {
+          track,
+          status: await verifyBuiltInTrackAvailability(track, fetchFn),
+        };
+      },
     );
 
     for (const { track, status } of checks) {
@@ -469,25 +597,52 @@ async function readResponseBlobWithProgress(
 }
 
 /**
- * Fetches a verified built-in MP3/WAV asset and returns a browser File compatible
- * with AudioStudioEngine.decodeFileStandalone and IndexedDB persistence.
- * Enforces timeout, abort signal, bounded retry, streaming progress, and LRU File caching.
+ * Loads a built-in MP3/WAV asset using strict cache-first resolution:
+ * 1) In-memory LRU File cache (0ms, 0 network requests)
+ * 2) Persistent versioned browser Cache Storage (survives refreshes, 0 network requests)
+ * 3) Existing static /music/... URL with force-cache, stored into Cache Storage for future adds.
  */
-export async function fetchBuiltInTrackAsFile(
+export async function loadBuiltInTrackAsset(
   track: BuiltInMusicTrack,
   fetchFn: FetchLike = fetch,
   options: FetchBuiltInTrackOptions = {},
-): Promise<File> {
+): Promise<BuiltInTrackAssetResult> {
   if (!isSafeBuiltInMusicPath(track.filePath)) {
     throw new Error(`Invalid built-in track path: ${track.filePath}`);
   }
 
-  const useCache = fetchFn === fetch && !options.skipCache;
-  if (useCache) {
-    const cached = builtInFileCache.get(track.filePath);
-    if (cached && cached.size > 0) {
-      options.onProgress?.(cached.size, cached.size);
-      return cached;
+  const fileName = track.filePath.split('/').pop() || `${track.id}.mp3`;
+  const useMemoryCache = fetchFn === fetch && !options.skipCache;
+  if (useMemoryCache) {
+    const cachedMem = builtInFileCache.get(track.filePath);
+    if (cachedMem && cachedMem.size > 0) {
+      options.onProgress?.(cachedMem.size, cachedMem.size);
+      return { file: cachedMem, source: 'memory' };
+    }
+  }
+
+  const cacheKey = encodeBuiltInMusicUrl(track.filePath);
+  const storage = options.skipCache ? null : getDefaultCacheStorage(fetchFn, options.cacheStorage);
+  const persistentCache = await openBuiltInCache(storage);
+
+  if (persistentCache) {
+    try {
+      const cachedRes = await persistentCache.match(cacheKey);
+      if (cachedRes && isPlausibleAudioResponse(cachedRes)) {
+        const blob = await cachedRes.blob();
+        if (blob.size > 0) {
+          const mimeType =
+            track.mimeType || inferAudioMimeType(fileName) || blob.type || 'audio/mpeg';
+          const file = new File([blob], fileName, { type: mimeType });
+          if (useMemoryCache) {
+            rememberCachedFile(track.filePath, file);
+          }
+          options.onProgress?.(file.size, file.size);
+          return { file, source: 'cache' };
+        }
+      }
+    } catch {
+      // Cache read failed — fall back cleanly to existing static asset URL
     }
   }
 
@@ -503,7 +658,7 @@ export async function fetchBuiltInTrackAsFile(
     const { signal, cleanup, didTimeout } = createCombinedSignal(timeoutMs, options.signal);
     try {
       const res = await fetchFn(requestUrl, {
-        cache: fetchFn === fetch ? 'default' : 'no-store',
+        cache: fetchFn === fetch ? 'force-cache' : 'no-store',
         signal,
       });
       if (!isPlausibleAudioResponse(res)) {
@@ -511,19 +666,23 @@ export async function fetchBuiltInTrackAsFile(
           `Audio file "${track.filePath}" is missing or invalid (HTTP ${res.status}).`,
         );
       }
+      const resForCache = persistentCache && res.status === 200 ? res.clone() : null;
       const blob = await readResponseBlobWithProgress(res, options.onProgress);
       if (blob.size === 0) {
         throw new Error(`Audio file "${track.filePath}" is empty.`);
       }
-      const fileName = track.filePath.split('/').pop() || `${track.id}.mp3`;
+      if (persistentCache && resForCache) {
+        void persistentCache.put(cacheKey, resForCache).catch(() => {
+          // Ignore Cache Storage quota/restriction failures cleanly
+        });
+      }
       const mimeType = track.mimeType || inferAudioMimeType(fileName) || blob.type || 'audio/mpeg';
       const file = new File([blob], fileName, { type: mimeType });
-      if (useCache) {
+      if (useMemoryCache) {
         rememberCachedFile(track.filePath, file);
       }
-      return file;
+      return { file, source: 'network' };
     } catch (err) {
-      // Never retry caller-initiated cancellations or deterministic HTTP/empty errors
       if (options.signal?.aborted) {
         throw new DOMException(`Cancelled loading "${track.title}".`, 'AbortError');
       }
@@ -531,10 +690,10 @@ export async function fetchBuiltInTrackAsFile(
         throw err;
       }
       lastError = didTimeout()
-        ? new Error(`Timed out downloading "${track.title}" (${Math.round(timeoutMs / 1000)}s). Please retry.`)
+        ? new Error(`Timed out loading "${track.title}" (${Math.round(timeoutMs / 1000)}s). Please retry.`)
         : err instanceof Error
           ? err
-          : new Error(`Network error downloading "${track.title}".`);
+          : new Error(`Network error loading "${track.title}".`);
       if (attempt >= maxRetries) {
         throw lastError;
       }
@@ -543,5 +702,18 @@ export async function fetchBuiltInTrackAsFile(
     }
   }
 
-  throw lastError ?? new Error(`Could not download "${track.title}".`);
+  throw lastError ?? new Error(`Could not load "${track.title}".`);
+}
+
+/**
+ * Fetches a verified built-in MP3/WAV asset and returns a browser File compatible
+ * with AudioStudioEngine.decodeFileStandalone. Reuses memory and persistent Cache Storage.
+ */
+export async function fetchBuiltInTrackAsFile(
+  track: BuiltInMusicTrack,
+  fetchFn: FetchLike = fetch,
+  options: FetchBuiltInTrackOptions = {},
+): Promise<File> {
+  const { file } = await loadBuiltInTrackAsset(track, fetchFn, options);
+  return file;
 }
