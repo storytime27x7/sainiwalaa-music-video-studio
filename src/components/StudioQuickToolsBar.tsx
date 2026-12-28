@@ -210,10 +210,13 @@ export function StudioQuickToolsBar({
     setStopPreviewSignal((n) => n + 1);
   };
 
-  const refreshBuiltInLibrary = async () => {
+  const refreshBuiltInLibrary = async (forceRefresh = false) => {
     setBuiltInLoading(true);
     setBuiltInError(null);
-    const result = await loadBuiltInMusicManifest();
+    const result = await loadBuiltInMusicManifest(fetch, undefined, {
+      skipHeadProbes: true,
+      forceRefresh,
+    });
     setBuiltInTracks(result.playable);
     setMissingBuiltInTracks(result.missing);
     setBuiltInError(result.error ?? null);
@@ -221,14 +224,19 @@ export function StudioQuickToolsBar({
   };
 
   useEffect(() => {
-    void refreshBuiltInLibrary();
+    void refreshBuiltInLibrary(false);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   useEffect(() => {
+    setBusyMsg(null);
+    setErrorMsg(null);
+  }, [project.id]);
+
+  useEffect(() => {
     if (openTab === 'bg-music') {
       if (builtInTracks.length === 0 && !builtInLoading) {
-        void refreshBuiltInLibrary();
+        void refreshBuiltInLibrary(false);
       }
     } else {
       stopBuiltInPreview();
@@ -306,7 +314,7 @@ export function StudioQuickToolsBar({
     if (!onSelectBuiltInBgMusic) return;
     stopBuiltInPreview();
     setErrorMsg(null);
-    setBusyMsg(`Adding "${track.title}" to video...`);
+    setBusyMsg(null);
     try {
       await onSelectBuiltInBgMusic(track);
       setBusyMsg(`Added "${track.title}" & connected to Audio Engine ✓`);
@@ -668,7 +676,7 @@ export function StudioQuickToolsBar({
               addedTrackId={bgCfg?.source === 'builtin' ? (bgCfg?.builtInTrackId ?? null) : null}
               activeBgConnected={hasBgMusicBuffer}
               statusMessage={bgmAddStatusMessage ?? busyMsg}
-              onRefresh={() => void refreshBuiltInLibrary()}
+              onRefresh={() => void refreshBuiltInLibrary(true)}
               onAddToVideo={onSelectBuiltInBgMusic ? handleAddBuiltInToVideo : undefined}
               onError={setErrorMsg}
               stopPreviewSignal={stopPreviewSignal}

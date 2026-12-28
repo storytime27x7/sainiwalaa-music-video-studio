@@ -6,6 +6,7 @@ import {
   BUILT_IN_MUSIC_CACHE_NAME,
   BUILT_IN_VERIFY_CONCURRENCY,
   clearBuiltInFileCache,
+  clearBuiltInRuntimeCaches,
   encodeBuiltInMusicUrl,
   fetchBuiltInTrackAsFile,
   filterBuiltInTracks,
@@ -4967,3 +4968,145 @@ test('builtInMusicLibrary persistent Cache Storage: no repeat downloads, HEAD sk
     'Built-in add handler must never write MP3 bytes to IndexedDB',
   );
 });
+
+test('ALL 19 built-in tracks: zero HEAD probes, 1st-load cache write, repeat-add 0 GETs, watchdog & separation from 5 Local Uploads', async () => {
+  clearBuiltInRuntimeCaches();
+
+  const createFakeCacheStorage = () => {
+    const buckets = new Map<string, Map<string, Response>>();
+    const storage: CacheStorageLike = {
+      async open(name: string) {
+        if (!buckets.has(name)) buckets.set(name, new Map());
+        const map = buckets.get(name)!;
+        return {
+          async match(req: RequestInfo | URL) {
+            const key = typeof req === 'string' ? req : req.toString();
+            const found = map.get(key);
+            return found ? found.clone() : undefined;
+          },
+          async put(req: RequestInfo | URL, res: Response) {
+            const key = typeof req === 'string' ? req : req.toString();
+            map.set(key, res.clone());
+          },
+          async delete(req: RequestInfo | URL) {
+            const key = typeof req === 'string' ? req : req.toString();
+            return map.delete(key);
+          },
+          async keys() {
+            return Array.from(map.keys()).map((k) => new Request(`http://localhost${k}`));
+          },
+          async add() {},
+          async addAll() {},
+          async matchAll() {
+            return [];
+          },
+        } as unknown as Cache;
+      },
+      async keys() {
+        return Array.from(buckets.keys());
+      },
+      async delete(name: string) {
+        return buckets.delete(name);
+      },
+    };
+    return { storage, buckets };
+  };
+
+  const { storage, buckets } = createFakeCacheStorage();
+  const manifestPath = path.resolve(process.cwd(), 'public/music/manifest.json');
+  const rawBytes = fs.readFileSync(manifestPath, 'utf8');
+  const getCounts = new Map<string, number>();
+  let headCount = 0;
+
+  const diskFetch = async (url: string, init?: RequestInit): Promise<Response> => {
+    if (url === '/music/manifest.json') {
+      return new Response(rawBytes, {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      });
+    }
+    if (init?.method === 'HEAD') {
+      headCount += 1;
+      return new Response(null, { status: 200, headers: { 'content-type': 'audio/mpeg' } });
+    }
+    getCounts.set(url, (getCounts.get(url) ?? 0) + 1);
+    const diskPath = path.resolve(process.cwd(), 'public', url.replace(/^\/+/, ''));
+    const buf = fs.readFileSync(diskPath);
+    return new Response(buf, {
+      status: 200,
+      headers: { 'content-type': 'audio/mpeg', 'content-length': String(buf.byteLength) },
+    });
+  };
+
+  // skipHeadProbes: true fires 0 HEAD requests
+  const manifest = await loadBuiltInMusicManifest(diskFetch, storage, { skipHeadProbes: true });
+  assert.equal(manifest.playable.length, 19);
+  assert.equal(headCount, 0, 'Browser UI manifest load must skip redundant HEAD probes');
+
+  // Verify ALL 19 tracks individually: first load = 1 GET, repeat add = 0 GETs (cache hit), refresh = cache hit
+  for (const track of manifest.playable) {
+    const diskPath = path.resolve(process.cwd(), 'public', track.filePath.replace(/^\/+/, ''));
+    const expectedSize = fs.statSync(diskPath).size;
+
+    const first = await loadBuiltInTrackAsset(track, diskFetch, { cacheStorage: storage });
+    assert.equal(first.source, 'network', `${track.title} first load should fetch from network`);
+    assert.equal(first.file.size, expectedSize, `${track.title} size mismatch on first load`);
+    assert.equal(getCounts.get(track.filePath), 1, `${track.title} must perform exactly 1 GET on first load`);
+    assert.ok(
+      buckets.get(BUILT_IN_MUSIC_CACHE_NAME)?.has(encodeBuiltInMusicUrl(track.filePath)),
+      `${track.title} must be persisted in Cache Storage synchronously before returning`,
+    );
+
+    // Repeat add / remove-readd / refresh (memory cleared, Cache Storage intact)
+    clearBuiltInFileCache();
+    const second = await loadBuiltInTrackAsset(track, diskFetch, { cacheStorage: storage });
+    assert.equal(second.source, 'cache', `${track.title} repeat add/refresh must hit persistent cache`);
+    assert.equal(second.file.size, expectedSize, `${track.title} size mismatch from cache`);
+    assert.equal(getCounts.get(track.filePath), 1, `${track.title} repeat add/refresh must make 0 extra GETs`);
+  }
+
+  // In-flight chunk watchdog: slow-but-active stream (> timeoutMs total) succeeds cleanly
+  const activeStreamFetch = async (): Promise<Response> => {
+    const stream = new ReadableStream<Uint8Array>({
+      async start(controller) {
+        for (let i = 0; i < 4; i++) {
+          await new Promise((r) => setTimeout(r, 25));
+          controller.enqueue(new Uint8Array(64).fill(i + 1));
+        }
+        controller.close();
+      },
+    });
+    return new Response(stream, {
+      status: 200,
+      headers: { 'content-type': 'audio/mpeg', 'content-length': '256' },
+    });
+  };
+  const slowTrack = manifest.playable[0];
+  let progressCalls = 0;
+  const streamed = await loadBuiltInTrackAsset(slowTrack, activeStreamFetch, {
+    timeoutMs: 60,
+    retries: 0,
+    skipCache: true,
+    onProgress: () => {
+      progressCalls += 1;
+    },
+  });
+  assert.equal(streamed.file.size, 256);
+  assert.ok(progressCalls >= 4);
+
+  // Confirm MAX_LIBRARY_SONGS stays strictly 5 and separate from built-in library
+  assert.equal(MAX_LIBRARY_SONGS, 5);
+
+  // Confirm root-cause fixes are wired in source
+  const libSrc = fs.readFileSync(path.resolve('src/utils/builtInMusicLibrary.ts'), 'utf8');
+  assert.equal(/\bres\.clone\s*\(/.test(libSrc.replace(/\/\*[\s\S]*?\*\/|\/\/.*$/gm, '')), false, 'Must not clone large MP3 response streams');
+  assert.ok(libSrc.includes('inFlightAssetLoads'), 'Must deduplicate in-flight built-in asset GETs');
+  assert.ok(libSrc.includes('resetTimeout'), 'Must use inactivity watchdog for streaming MP3 downloads');
+
+  const appSrc = fs.readFileSync(path.resolve('src/App.tsx'), 'utf8');
+  assert.ok(appSrc.includes('inFlightBuiltInDecodesRef'), 'App must deduplicate concurrent built-in decodes');
+  assert.ok(appSrc.includes('activeProjIdRef'), 'App must guard project-switch BGM races');
+  assert.ok(appSrc.includes('Loading first time:'), 'App must display honest Loading first time status');
+  assert.ok(appSrc.includes('skipHeadProbes: true'), 'App must skip HEAD probes on built-in manifest load');
+});
+

@@ -61,6 +61,14 @@ export interface FetchBuiltInTrackOptions {
   skipCache?: boolean;
   cacheStorage?: CacheStorageLike | null;
   onProgress?: (loadedBytes: number, totalBytes: number) => void;
+  onPhase?: (phase: BuiltInAssetSource) => void;
+}
+
+export interface LoadBuiltInManifestOptions {
+  /** Skip per-track HEAD probes when loading bundled static assets in the browser UI. */
+  skipHeadProbes?: boolean;
+  /** Bypass the in-memory manifest cache (e.g. when the user explicitly clicks Refresh). */
+  forceRefresh?: boolean;
 }
 
 type FetchLike = (input: string, init?: RequestInit) => Promise<Response>;
@@ -68,8 +76,30 @@ type FetchLike = (input: string, init?: RequestInit) => Promise<Response>;
 const AUDIO_EXT_RE = /\.(mp3|wav|m4a)$/i;
 const builtInFileCache = new Map<string, File>();
 
+let cachedManifestResult: BuiltInMusicManifestResult | null = null;
+let inFlightManifestPromise: Promise<BuiltInMusicManifestResult> | null = null;
+
+interface InFlightAssetEntry {
+  promise: Promise<BuiltInTrackAssetResult>;
+  controller: AbortController;
+  subscribers: number;
+}
+const inFlightAssetLoads = new Map<string, InFlightAssetEntry>();
+
 export function clearBuiltInFileCache(): void {
   builtInFileCache.clear();
+}
+
+export function clearBuiltInManifestCache(): void {
+  cachedManifestResult = null;
+  inFlightManifestPromise = null;
+}
+
+export function clearBuiltInRuntimeCaches(): void {
+  builtInFileCache.clear();
+  cachedManifestResult = null;
+  inFlightManifestPromise = null;
+  inFlightAssetLoads.clear();
 }
 
 function getDefaultCacheStorage(
@@ -174,6 +204,38 @@ export async function isBuiltInTrackCached(
 }
 
 /**
+ * Returns the set of track IDs currently available locally in memory or persistent Cache Storage.
+ * Performs zero network requests.
+ */
+export async function getCachedBuiltInTrackIds(
+  tracks: BuiltInMusicTrack[],
+  explicitStorage?: CacheStorageLike | null,
+): Promise<Set<string>> {
+  const cachedIds = new Set<string>();
+  const storage = getDefaultCacheStorage(fetch, explicitStorage);
+  const cache = await openBuiltInCache(storage);
+  await Promise.all(
+    tracks.map(async (track) => {
+      if (!isSafeBuiltInMusicPath(track.filePath)) return;
+      if (builtInFileCache.has(track.filePath)) {
+        cachedIds.add(track.id);
+        return;
+      }
+      if (!cache) return;
+      try {
+        const hit = await cache.match(encodeBuiltInMusicUrl(track.filePath));
+        if (hit && isPlausibleAudioResponse(hit)) {
+          cachedIds.add(track.id);
+        }
+      } catch {
+        // Ignore Cache Storage read failures cleanly
+      }
+    }),
+  );
+  return cachedIds;
+}
+
+/**
  * Encodes each segment of a safe /music/... path for reliable HTTP fetching
  * while preserving leading slash and folder delimiters.
  */
@@ -191,9 +253,10 @@ function getRequestUrl(filePath: string, fetchFn: FetchLike): string {
 function createCombinedSignal(
   timeoutMs: number,
   externalSignal?: AbortSignal,
-): { signal: AbortSignal; cleanup: () => void; didTimeout: () => boolean } {
+): { signal: AbortSignal; cleanup: () => void; resetTimeout: () => void; didTimeout: () => boolean } {
   const controller = new AbortController();
   let timedOut = false;
+  let timer: ReturnType<typeof setTimeout> | null = null;
 
   const onExternalAbort = () => {
     controller.abort(externalSignal?.reason ?? new DOMException('Aborted', 'AbortError'));
@@ -207,19 +270,31 @@ function createCombinedSignal(
     }
   }
 
-  const timer =
-    timeoutMs > 0
-      ? setTimeout(() => {
-          timedOut = true;
-          controller.abort(new DOMException(`Timed out after ${timeoutMs}ms`, 'TimeoutError'));
-        }, timeoutMs)
-      : null;
+  const startTimer = () => {
+    if (timer !== null) {
+      clearTimeout(timer);
+      timer = null;
+    }
+    if (timeoutMs > 0 && !controller.signal.aborted) {
+      timer = setTimeout(() => {
+        timedOut = true;
+        controller.abort(new DOMException(`Timed out after ${timeoutMs}ms`, 'TimeoutError'));
+      }, timeoutMs);
+    }
+  };
+  startTimer();
 
   return {
     signal: controller.signal,
     didTimeout: () => timedOut,
+    resetTimeout: () => {
+      if (!timedOut) startTimer();
+    },
     cleanup: () => {
-      if (timer !== null) clearTimeout(timer);
+      if (timer !== null) {
+        clearTimeout(timer);
+        timer = null;
+      }
       if (externalSignal) externalSignal.removeEventListener('abort', onExternalAbort);
     },
   };
@@ -472,101 +547,144 @@ async function mapWithConcurrency<T, R>(
 }
 
 /**
- * Loads /music/manifest.json, validates entries, and verifies file reachability with bounded
- * concurrency so opening the library never starves browser connections during Add to Video.
+ * Loads /music/manifest.json, validates entries, and optionally verifies file reachability
+ * with bounded concurrency. Shares an in-memory cache and in-flight promise for the real
+ * browser fetch so mounting multiple library views never triggers duplicate manifest/HEAD floods.
  */
 export async function loadBuiltInMusicManifest(
   fetchFn: FetchLike = fetch,
   explicitStorage?: CacheStorageLike | null,
+  options: LoadBuiltInManifestOptions = {},
 ): Promise<BuiltInMusicManifestResult> {
-  const { signal, cleanup, didTimeout } = createCombinedSignal(10_000);
-  try {
-    const res = await fetchFn(BUILT_IN_MUSIC_MANIFEST_URL, {
-      cache: 'no-store',
-      signal,
-    });
-    if (!res.ok || isHtmlContentType(res)) {
+  const canUseSharedCache = fetchFn === fetch && explicitStorage === undefined;
+  if (canUseSharedCache && !options.forceRefresh) {
+    if (cachedManifestResult && cachedManifestResult.manifestFound && cachedManifestResult.playable.length > 0) {
+      return cachedManifestResult;
+    }
+    if (inFlightManifestPromise) {
+      return inFlightManifestPromise;
+    }
+  }
+
+  const execute = async (): Promise<BuiltInMusicManifestResult> => {
+    const { signal, cleanup, didTimeout } = createCombinedSignal(10_000);
+    try {
+      const res = await fetchFn(BUILT_IN_MUSIC_MANIFEST_URL, {
+        cache: fetchFn === fetch ? 'default' : 'no-store',
+        signal,
+      });
+      if (!res.ok || isHtmlContentType(res)) {
+        return {
+          playable: [],
+          missing: [],
+          manifestFound: false,
+          error: 'Built-in music manifest (/music/manifest.json) was not found.',
+        };
+      }
+      const raw = (await res.json()) as unknown;
+      const storage = getDefaultCacheStorage(fetchFn, explicitStorage);
+      await syncManifestCacheVersion(storage, raw);
+
+      const candidates = normalizeBuiltInManifest(raw);
+      if (candidates.length === 0) {
+        return {
+          playable: [],
+          missing: [],
+          manifestFound: true,
+        };
+      }
+
+      // Browser UI skips redundant 19-track HEAD probes so opening the library never starves
+      // the connection pool; loadBuiltInTrackAsset still strictly rejects 404/HTML on Add.
+      if (options.skipHeadProbes) {
+        return {
+          playable: candidates,
+          missing: [],
+          manifestFound: true,
+        };
+      }
+
+      const playable: BuiltInMusicTrack[] = [];
+      const missing: MissingBuiltInMusicTrack[] = [];
+
+      const checks = await mapWithConcurrency(
+        candidates,
+        BUILT_IN_VERIFY_CONCURRENCY,
+        async (track) => {
+          // Avoid redundant HEAD requests when the track is already safely cached locally
+          if (await isBuiltInTrackCached(track, fetchFn, storage)) {
+            return { track, status: { available: true } };
+          }
+          return {
+            track,
+            status: await verifyBuiltInTrackAvailability(track, fetchFn),
+          };
+        },
+      );
+
+      for (const { track, status } of checks) {
+        if (status.available) {
+          playable.push(track);
+        } else {
+          missing.push({
+            id: track.id,
+            title: track.title,
+            filePath: track.filePath,
+            reason: status.reason ?? 'Unavailable',
+          });
+        }
+      }
+
+      return {
+        playable,
+        missing,
+        manifestFound: true,
+      };
+    } catch (err) {
       return {
         playable: [],
         missing: [],
         manifestFound: false,
-        error: 'Built-in music manifest (/music/manifest.json) was not found.',
+        error: didTimeout()
+          ? 'Timed out loading built-in music library manifest.'
+          : err instanceof Error
+            ? err.message
+            : 'Could not load built-in music library.',
       };
+    } finally {
+      cleanup();
     }
-    const raw = (await res.json()) as unknown;
-    const storage = getDefaultCacheStorage(fetchFn, explicitStorage);
-    await syncManifestCacheVersion(storage, raw);
+  };
 
-    const candidates = normalizeBuiltInManifest(raw);
-    if (candidates.length === 0) {
-      return {
-        playable: [],
-        missing: [],
-        manifestFound: true,
-      };
-    }
-
-    const playable: BuiltInMusicTrack[] = [];
-    const missing: MissingBuiltInMusicTrack[] = [];
-
-    const checks = await mapWithConcurrency(
-      candidates,
-      BUILT_IN_VERIFY_CONCURRENCY,
-      async (track) => {
-        // Avoid redundant HEAD requests when the track is already safely cached locally
-        if (await isBuiltInTrackCached(track, fetchFn, storage)) {
-          return { track, status: { available: true } };
-        }
-        return {
-          track,
-          status: await verifyBuiltInTrackAvailability(track, fetchFn),
-        };
-      },
-    );
-
-    for (const { track, status } of checks) {
-      if (status.available) {
-        playable.push(track);
-      } else {
-        missing.push({
-          id: track.id,
-          title: track.title,
-          filePath: track.filePath,
-          reason: status.reason ?? 'Unavailable',
-        });
-      }
-    }
-
-    return {
-      playable,
-      missing,
-      manifestFound: true,
-    };
-  } catch (err) {
-    return {
-      playable: [],
-      missing: [],
-      manifestFound: false,
-      error: didTimeout()
-        ? 'Timed out loading built-in music library manifest.'
-        : err instanceof Error
-          ? err.message
-          : 'Could not load built-in music library.',
-    };
-  } finally {
-    cleanup();
+  if (!canUseSharedCache) {
+    return execute();
   }
+
+  const promise = execute().then((result) => {
+    if (result.manifestFound && !result.error) {
+      cachedManifestResult = result;
+    }
+    return result;
+  }).finally(() => {
+    if (inFlightManifestPromise === promise) {
+      inFlightManifestPromise = null;
+    }
+  });
+  inFlightManifestPromise = promise;
+  return promise;
 }
 
 async function readResponseBlobWithProgress(
   res: Response,
   onProgress?: (loadedBytes: number, totalBytes: number) => void,
+  onActivity?: () => void,
 ): Promise<Blob> {
   const mime = res.headers.get('content-type') || 'audio/mpeg';
   const totalBytes = Number.parseInt(res.headers.get('content-length') || '0', 10) || 0;
 
   if (!onProgress || !res.body || typeof res.body.getReader !== 'function') {
     const blob = await res.blob();
+    onActivity?.();
     if (onProgress) onProgress(blob.size, totalBytes || blob.size);
     return blob;
   }
@@ -580,6 +698,7 @@ async function readResponseBlobWithProgress(
       const { done, value } = await reader.read();
       if (done) break;
       if (value && value.byteLength > 0) {
+        onActivity?.();
         chunks.push(value);
         loaded += value.byteLength;
         onProgress(loaded, totalBytes);
@@ -596,11 +715,42 @@ async function readResponseBlobWithProgress(
   return new Blob(chunks as BlobPart[], { type: mime });
 }
 
+function waitWithAbort<T>(
+  promise: Promise<T>,
+  title: string,
+  signal: AbortSignal | undefined,
+  onAbort: () => void,
+): Promise<T> {
+  if (!signal) return promise;
+  if (signal.aborted) {
+    onAbort();
+    return Promise.reject(new DOMException(`Cancelled loading "${title}".`, 'AbortError'));
+  }
+  return new Promise<T>((resolve, reject) => {
+    const handleAbort = () => {
+      onAbort();
+      reject(new DOMException(`Cancelled loading "${title}".`, 'AbortError'));
+    };
+    signal.addEventListener('abort', handleAbort, { once: true });
+    promise.then(
+      (val) => {
+        signal.removeEventListener('abort', handleAbort);
+        resolve(val);
+      },
+      (err) => {
+        signal.removeEventListener('abort', handleAbort);
+        reject(err);
+      },
+    );
+  });
+}
+
 /**
  * Loads a built-in MP3/WAV asset using strict cache-first resolution:
  * 1) In-memory LRU File cache (0ms, 0 network requests)
  * 2) Persistent versioned browser Cache Storage (survives refreshes, 0 network requests)
- * 3) Existing static /music/... URL with force-cache, stored into Cache Storage for future adds.
+ * 3) Deduplicated static /music/... GET with single-read body + stall watchdog (no res.clone()
+ *    backpressure stall), awaited Cache Storage write for instant subsequent adds.
  */
 export async function loadBuiltInTrackAsset(
   track: BuiltInMusicTrack,
@@ -611,11 +761,18 @@ export async function loadBuiltInTrackAsset(
     throw new Error(`Invalid built-in track path: ${track.filePath}`);
   }
 
+  if (options.signal?.aborted) {
+    throw new DOMException(`Cancelled loading "${track.title}".`, 'AbortError');
+  }
+
   const fileName = track.filePath.split('/').pop() || `${track.id}.mp3`;
   const useMemoryCache = fetchFn === fetch && !options.skipCache;
   if (useMemoryCache) {
     const cachedMem = builtInFileCache.get(track.filePath);
     if (cachedMem && cachedMem.size > 0) {
+      // Refresh LRU position
+      rememberCachedFile(track.filePath, cachedMem);
+      options.onPhase?.('memory');
       options.onProgress?.(cachedMem.size, cachedMem.size);
       return { file: cachedMem, source: 'memory' };
     }
@@ -637,6 +794,7 @@ export async function loadBuiltInTrackAsset(
           if (useMemoryCache) {
             rememberCachedFile(track.filePath, file);
           }
+          options.onPhase?.('cache');
           options.onProgress?.(file.size, file.size);
           return { file, source: 'cache' };
         }
@@ -646,63 +804,146 @@ export async function loadBuiltInTrackAsset(
     }
   }
 
-  const timeoutMs = options.timeoutMs ?? BUILT_IN_FETCH_TIMEOUT_MS;
-  const maxRetries = Math.max(0, options.retries ?? BUILT_IN_MAX_FETCH_RETRIES);
-  const requestUrl = getRequestUrl(track.filePath, fetchFn);
+  if (options.signal?.aborted) {
+    throw new DOMException(`Cancelled loading "${track.title}".`, 'AbortError');
+  }
 
-  let lastError: Error | null = null;
-  for (let attempt = 0; attempt <= maxRetries; attempt++) {
-    if (options.signal?.aborted) {
-      throw new DOMException(`Cancelled loading "${track.title}".`, 'AbortError');
-    }
-    const { signal, cleanup, didTimeout } = createCombinedSignal(timeoutMs, options.signal);
-    try {
-      const res = await fetchFn(requestUrl, {
-        cache: fetchFn === fetch ? 'force-cache' : 'no-store',
-        signal,
-      });
-      if (!isPlausibleAudioResponse(res)) {
-        throw new Error(
-          `Audio file "${track.filePath}" is missing or invalid (HTTP ${res.status}).`,
-        );
+  // Deduplicate concurrent network GETs for the same track (only on real fetch or matching cacheKey)
+  const dedupeKey = fetchFn === fetch && !options.skipCache ? track.filePath : null;
+  if (dedupeKey) {
+    const existing = inFlightAssetLoads.get(dedupeKey);
+    if (existing) {
+      existing.subscribers += 1;
+      options.onPhase?.('network');
+      let released = false;
+      const release = (aborted: boolean) => {
+        if (released) return;
+        released = true;
+        existing.subscribers = Math.max(0, existing.subscribers - 1);
+        if (aborted && existing.subscribers === 0) {
+          existing.controller.abort(new DOMException(`Cancelled loading "${track.title}".`, 'AbortError'));
+        }
+      };
+      try {
+        return await waitWithAbort(existing.promise, track.title, options.signal, () => release(true));
+      } finally {
+        release(false);
       }
-      const resForCache = persistentCache && res.status === 200 ? res.clone() : null;
-      const blob = await readResponseBlobWithProgress(res, options.onProgress);
-      if (blob.size === 0) {
-        throw new Error(`Audio file "${track.filePath}" is empty.`);
-      }
-      if (persistentCache && resForCache) {
-        void persistentCache.put(cacheKey, resForCache).catch(() => {
-          // Ignore Cache Storage quota/restriction failures cleanly
-        });
-      }
-      const mimeType = track.mimeType || inferAudioMimeType(fileName) || blob.type || 'audio/mpeg';
-      const file = new File([blob], fileName, { type: mimeType });
-      if (useMemoryCache) {
-        rememberCachedFile(track.filePath, file);
-      }
-      return { file, source: 'network' };
-    } catch (err) {
-      if (options.signal?.aborted) {
-        throw new DOMException(`Cancelled loading "${track.title}".`, 'AbortError');
-      }
-      if (err instanceof Error && /missing or invalid|is empty|Invalid built-in/i.test(err.message)) {
-        throw err;
-      }
-      lastError = didTimeout()
-        ? new Error(`Timed out loading "${track.title}" (${Math.round(timeoutMs / 1000)}s). Please retry.`)
-        : err instanceof Error
-          ? err
-          : new Error(`Network error loading "${track.title}".`);
-      if (attempt >= maxRetries) {
-        throw lastError;
-      }
-    } finally {
-      cleanup();
     }
   }
 
-  throw lastError ?? new Error(`Could not load "${track.title}".`);
+  const sharedController = new AbortController();
+  const timeoutMs = options.timeoutMs ?? BUILT_IN_FETCH_TIMEOUT_MS;
+  const maxRetries = Math.max(0, options.retries ?? BUILT_IN_MAX_FETCH_RETRIES);
+  const requestUrl = getRequestUrl(track.filePath, fetchFn);
+  options.onPhase?.('network');
+
+  const fetchTask = (async (): Promise<BuiltInTrackAssetResult> => {
+    let lastError: Error | null = null;
+    for (let attempt = 0; attempt <= maxRetries; attempt++) {
+      if (sharedController.signal.aborted) {
+        throw new DOMException(`Cancelled loading "${track.title}".`, 'AbortError');
+      }
+      const { signal, cleanup, resetTimeout, didTimeout } = createCombinedSignal(
+        timeoutMs,
+        sharedController.signal,
+      );
+      try {
+        const res = await fetchFn(requestUrl, {
+          cache: fetchFn === fetch ? 'force-cache' : 'no-store',
+          signal,
+        });
+        if (!isPlausibleAudioResponse(res)) {
+          throw new Error(
+            `Audio file "${track.filePath}" is missing or invalid (HTTP ${res.status}).`,
+          );
+        }
+        // Reset inactivity timer once headers arrive; every received chunk keeps the timer alive
+        // so genuinely active streams on slower networks never abort mid-download.
+        resetTimeout();
+        const blob = await readResponseBlobWithProgress(res, options.onProgress, resetTimeout);
+        if (blob.size === 0) {
+          throw new Error(`Audio file "${track.filePath}" is empty.`);
+        }
+        const mimeType = track.mimeType || inferAudioMimeType(fileName) || blob.type || 'audio/mpeg';
+
+        // Store the single already-read Blob cleanly into Cache Storage (no res.clone() stream stall!)
+        // and await commit so immediate re-add/refresh hits persistent cache deterministically.
+        if (persistentCache && res.status === 200) {
+          try {
+            const cacheableRes = new Response(blob, {
+              status: 200,
+              headers: {
+                'content-type': mimeType,
+                'content-length': String(blob.size),
+              },
+            });
+            await persistentCache.put(cacheKey, cacheableRes);
+          } catch {
+            // Ignore Cache Storage quota/restriction failures cleanly
+          }
+        }
+
+        const file = new File([blob], fileName, { type: mimeType });
+        if (useMemoryCache) {
+          rememberCachedFile(track.filePath, file);
+        }
+        return { file, source: 'network' };
+      } catch (err) {
+        if (sharedController.signal.aborted) {
+          throw new DOMException(`Cancelled loading "${track.title}".`, 'AbortError');
+        }
+        if (err instanceof Error && /missing or invalid|is empty|Invalid built-in/i.test(err.message)) {
+          throw err;
+        }
+        lastError = didTimeout()
+          ? new Error(`Timed out loading "${track.title}" (${Math.round(timeoutMs / 1000)}s without data). Please retry.`)
+          : err instanceof Error
+            ? err
+            : new Error(`Network error loading "${track.title}".`);
+        if (attempt >= maxRetries) {
+          throw lastError;
+        }
+      } finally {
+        cleanup();
+      }
+    }
+
+    throw lastError ?? new Error(`Could not load "${track.title}".`);
+  })();
+
+  if (dedupeKey) {
+    const entry: InFlightAssetEntry = {
+      promise: fetchTask,
+      controller: sharedController,
+      subscribers: 1,
+    };
+    inFlightAssetLoads.set(dedupeKey, entry);
+    void fetchTask.finally(() => {
+      if (inFlightAssetLoads.get(dedupeKey) === entry) {
+        inFlightAssetLoads.delete(dedupeKey);
+      }
+    });
+
+    let released = false;
+    const release = (aborted: boolean) => {
+      if (released) return;
+      released = true;
+      entry.subscribers = Math.max(0, entry.subscribers - 1);
+      if (aborted && entry.subscribers === 0) {
+        sharedController.abort(new DOMException(`Cancelled loading "${track.title}".`, 'AbortError'));
+      }
+    };
+    try {
+      return await waitWithAbort(fetchTask, track.title, options.signal, () => release(true));
+    } finally {
+      release(false);
+    }
+  }
+
+  return waitWithAbort(fetchTask, track.title, options.signal, () => {
+    sharedController.abort(new DOMException(`Cancelled loading "${track.title}".`, 'AbortError'));
+  });
 }
 
 /**

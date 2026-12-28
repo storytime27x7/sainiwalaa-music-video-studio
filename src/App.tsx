@@ -255,6 +255,8 @@ export default function App() {
   const bgmAddRequestIdRef = useRef(0);
   const bgmAddAbortRef = useRef<AbortController | null>(null);
   const builtInDecodedCacheRef = useRef<Map<string, AudioBuffer>>(new Map());
+  const inFlightBuiltInDecodesRef = useRef<Map<string, Promise<AudioBuffer>>>(new Map());
+  const activeProjIdRef = useRef<string | undefined>(undefined);
   const playAttemptIdRef = useRef(0);
   const lastBgGainSigRef = useRef<string>('');
   const lastSfxGainSigRef = useRef<string>('');
@@ -365,9 +367,15 @@ export default function App() {
 
   // Hydrate saved IndexedDB media (audio, logo, background image/video) for the active project on boot or project switch
   const activeProjId = resolvedActiveProject?.id;
+  activeProjIdRef.current = activeProjId;
   useEffect(() => {
     if (!activeProjId) return;
     let cancelled = false;
+    // Cancel any in-flight BGM add from the previous project so it never overwrites or stays stuck
+    bgmAddAbortRef.current?.abort();
+    bgmAddAbortRef.current = null;
+    const hydrateReqSnapshot = ++bgmAddRequestIdRef.current;
+    setBgmAddStatusMessage(null);
 
     const hydrateMedia = async () => {
       revokeHydratedUrls();
@@ -382,9 +390,12 @@ export default function App() {
       ]);
       if (cancelled) return;
 
-      companionAudio.setBgBuffer(null);
+      // Never wipe a BGM track the user just manually added while IndexedDB reads were settling
+      if (hydrateReqSnapshot === bgmAddRequestIdRef.current) {
+        companionAudio.setBgBuffer(null);
+        setBgMusicBuffer(null);
+      }
       companionAudio.setSfxBuffer(null);
-      setBgMusicBuffer(null);
       setSfxBuffer(null);
 
       if (savedBgMusic) {
@@ -393,7 +404,7 @@ export default function App() {
             type: savedBgMusic.mimeType || 'audio/mpeg',
           });
           const bgBuf = await audioEngine.decodeFileStandalone(bgFile);
-          if (!cancelled) {
+          if (!cancelled && hydrateReqSnapshot === bgmAddRequestIdRef.current) {
             companionAudio.attachContext(audioEngine.getAudioContext());
             companionAudio.setBgBuffer(bgBuf);
             setBgMusicBuffer(bgBuf);
@@ -401,7 +412,7 @@ export default function App() {
         } catch {
           // Ignore corrupt/unplayable cached bgMusic gracefully
         }
-      } else {
+      } else if (hydrateReqSnapshot === bgmAddRequestIdRef.current) {
         // Hydrate built-in BGM from decoded buffer cache / persistent Cache Storage (never duplicated in IndexedDB)
         const projMeta = projects.find((p) => p.id === activeProjId);
         const bgCfg = projMeta?.bgMusicConfig;
@@ -416,19 +427,44 @@ export default function App() {
                 }
               : null;
             if (!track) {
-              const manifest = await loadBuiltInMusicManifest();
+              const manifest = await loadBuiltInMusicManifest(fetch, undefined, {
+                skipHeadProbes: true,
+              });
               track = manifest.playable.find((t) => t.id === bgCfg.builtInTrackId) ?? null;
             }
-            if (track && !cancelled) {
+            if (track && !cancelled && hydrateReqSnapshot === bgmAddRequestIdRef.current) {
               const cachedBuf = builtInDecodedCacheRef.current.get(track.id);
               let bgBuf = cachedBuf ?? null;
-              if (!bgBuf) {
-                const { file } = await loadBuiltInTrackAsset(track);
-                if (cancelled) return;
-                bgBuf = await audioEngine.decodeFileStandalone(file);
+              if (bgBuf) {
+                builtInDecodedCacheRef.current.delete(track.id);
                 builtInDecodedCacheRef.current.set(track.id, bgBuf);
+              } else {
+                const pendingDecode = inFlightBuiltInDecodesRef.current.get(track.id);
+                if (pendingDecode) {
+                  bgBuf = await pendingDecode;
+                } else {
+                  const decodePromise = (async () => {
+                    const { file } = await loadBuiltInTrackAsset(track!);
+                    const decoded = await audioEngine.decodeFileStandalone(file);
+                    builtInDecodedCacheRef.current.set(track!.id, decoded);
+                    while (builtInDecodedCacheRef.current.size > 6) {
+                      const oldestId = builtInDecodedCacheRef.current.keys().next().value;
+                      if (oldestId === undefined) break;
+                      builtInDecodedCacheRef.current.delete(oldestId);
+                    }
+                    return decoded;
+                  })();
+                  inFlightBuiltInDecodesRef.current.set(track.id, decodePromise);
+                  try {
+                    bgBuf = await decodePromise;
+                  } finally {
+                    if (inFlightBuiltInDecodesRef.current.get(track.id) === decodePromise) {
+                      inFlightBuiltInDecodesRef.current.delete(track.id);
+                    }
+                  }
+                }
               }
-              if (!cancelled) {
+              if (!cancelled && hydrateReqSnapshot === bgmAddRequestIdRef.current && bgBuf) {
                 companionAudio.attachContext(audioEngine.getAudioContext());
                 companionAudio.setBgBuffer(bgBuf);
                 setBgMusicBuffer(bgBuf);
@@ -891,47 +927,78 @@ export default function App() {
         builtInDecodedCacheRef.current.set(track.id, buf);
         setBgmAddStatusMessage(`Connecting cached "${track.title}" to Audio Engine...`);
       } else {
-        // 2. Check memory File cache -> persistent Cache Storage -> existing static /music/... URL
-        setBgmAddStatusMessage(`Loading "${track.title}" from cache...`);
-        const asset = await loadBuiltInTrackAsset(track, fetch, {
-          signal: controller.signal,
-          onProgress: (loadedBytes, totalBytes) => {
-            if (requestId !== bgmAddRequestIdRef.current) return;
-            const loadedMb = (loadedBytes / (1024 * 1024)).toFixed(1);
-            if (totalBytes > 0) {
-              const totalMb = (totalBytes / (1024 * 1024)).toFixed(1);
-              setBgmAddStatusMessage(`Loading "${track.title}" (${loadedMb} / ${totalMb} MB)...`);
-            } else {
-              setBgmAddStatusMessage(`Loading "${track.title}" (${loadedMb} MB)...`);
+        const pendingDecode = inFlightBuiltInDecodesRef.current.get(track.id);
+        if (pendingDecode) {
+          setBgmAddStatusMessage(`Decoding "${track.title}"...`);
+          buf = await pendingDecode;
+          if (requestId !== bgmAddRequestIdRef.current || controller.signal.aborted || activeProjIdRef.current !== targetProjectId) {
+            throw new DOMException(`Cancelled loading "${track.title}".`, 'AbortError');
+          }
+        } else {
+          // 2. Check memory File cache -> persistent Cache Storage -> deduplicated static /music/... URL
+          let activePhase: 'memory' | 'cache' | 'network' = 'cache';
+          const asset = await loadBuiltInTrackAsset(track, fetch, {
+            signal: controller.signal,
+            onPhase: (phase) => {
+              activePhase = phase;
+              if (requestId !== bgmAddRequestIdRef.current) return;
+              if (phase === 'network') {
+                setBgmAddStatusMessage(`Loading first time: "${track.title}"...`);
+              } else {
+                setBgmAddStatusMessage(`Loading cached "${track.title}"...`);
+              }
+            },
+            onProgress: (loadedBytes, totalBytes) => {
+              if (requestId !== bgmAddRequestIdRef.current) return;
+              if (activePhase !== 'network') return;
+              const loadedMb = (loadedBytes / (1024 * 1024)).toFixed(1);
+              if (totalBytes > 0) {
+                const totalMb = (totalBytes / (1024 * 1024)).toFixed(1);
+                setBgmAddStatusMessage(`Loading first time: "${track.title}" (${loadedMb} / ${totalMb} MB)...`);
+              } else {
+                setBgmAddStatusMessage(`Loading first time: "${track.title}" (${loadedMb} MB)...`);
+              }
+            },
+          });
+          if (requestId !== bgmAddRequestIdRef.current || controller.signal.aborted || activeProjIdRef.current !== targetProjectId) {
+            throw new DOMException(`Cancelled loading "${track.title}".`, 'AbortError');
+          }
+
+          resolvedFileSize = asset.file.size;
+          resolvedMimeType = asset.file.type || track.mimeType || 'audio/mpeg';
+
+          setBgmAddStatusMessage(
+            asset.source === 'cache' || asset.source === 'memory'
+              ? `Decoding cached "${track.title}"...`
+              : `Decoding "${track.title}"...`,
+          );
+          const decodePromise = audioEngine.decodeFileStandalone(asset.file, {
+            signal: controller.signal,
+          });
+          inFlightBuiltInDecodesRef.current.set(track.id, decodePromise);
+          try {
+            buf = await decodePromise;
+          } finally {
+            if (inFlightBuiltInDecodesRef.current.get(track.id) === decodePromise) {
+              inFlightBuiltInDecodesRef.current.delete(track.id);
             }
-          },
-        });
-        if (requestId !== bgmAddRequestIdRef.current || controller.signal.aborted) {
-          throw new DOMException(`Cancelled loading "${track.title}".`, 'AbortError');
-        }
+          }
+          if (requestId !== bgmAddRequestIdRef.current || controller.signal.aborted || activeProjIdRef.current !== targetProjectId) {
+            throw new DOMException(`Cancelled loading "${track.title}".`, 'AbortError');
+          }
 
-        resolvedFileSize = asset.file.size;
-        resolvedMimeType = asset.file.type || track.mimeType || 'audio/mpeg';
-
-        setBgmAddStatusMessage(
-          asset.source === 'cache' || asset.source === 'memory'
-            ? `Decoding cached "${track.title}"...`
-            : `Decoding "${track.title}"...`,
-        );
-        buf = await audioEngine.decodeFileStandalone(asset.file, {
-          signal: controller.signal,
-        });
-        if (requestId !== bgmAddRequestIdRef.current || controller.signal.aborted) {
-          throw new DOMException(`Cancelled loading "${track.title}".`, 'AbortError');
+          // Keep up to 6 decoded built-in AudioBuffers in memory for instant re-add / switching
+          builtInDecodedCacheRef.current.set(track.id, buf);
+          while (builtInDecodedCacheRef.current.size > 6) {
+            const oldestId = builtInDecodedCacheRef.current.keys().next().value;
+            if (oldestId === undefined) break;
+            builtInDecodedCacheRef.current.delete(oldestId);
+          }
         }
+      }
 
-        // Keep up to 6 decoded built-in AudioBuffers in memory for instant re-add / switching
-        builtInDecodedCacheRef.current.set(track.id, buf);
-        while (builtInDecodedCacheRef.current.size > 6) {
-          const oldestId = builtInDecodedCacheRef.current.keys().next().value;
-          if (oldestId === undefined) break;
-          builtInDecodedCacheRef.current.delete(oldestId);
-        }
+      if (activeProjIdRef.current !== targetProjectId || requestId !== bgmAddRequestIdRef.current) {
+        throw new DOMException(`Cancelled loading "${track.title}".`, 'AbortError');
       }
 
       setBgmAddStatusMessage(`Connecting "${track.title}" to Audio Engine...`);

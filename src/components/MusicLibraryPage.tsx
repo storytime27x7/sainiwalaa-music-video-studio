@@ -104,10 +104,13 @@ export function MusicLibraryPage({
   const [builtInError, setBuiltInError] = useState<string | null>(null);
   const [stopBuiltInPreviewSignal, setStopBuiltInPreviewSignal] = useState(0);
 
-  const refreshBuiltInLibrary = async () => {
+  const refreshBuiltInLibrary = async (forceRefresh = false) => {
     setBuiltInLoading(true);
     setBuiltInError(null);
-    const result = await loadBuiltInMusicManifest();
+    const result = await loadBuiltInMusicManifest(fetch, undefined, {
+      skipHeadProbes: true,
+      forceRefresh,
+    });
     setBuiltInTracks(result.playable);
     setMissingBuiltInTracks(result.missing);
     setBuiltInError(result.error ?? null);
@@ -123,7 +126,7 @@ export function MusicLibraryPage({
   }, [songs.length]);
 
   useEffect(() => {
-    void refreshBuiltInLibrary();
+    void refreshBuiltInLibrary(false);
   }, []);
 
   const stopPreview = () => {
@@ -320,7 +323,7 @@ export function MusicLibraryPage({
         addedTrackId={activeBgBuiltInTrackId}
         activeBgConnected={isBgConnected}
         statusMessage={bgmAddStatusMessage}
-        onRefresh={() => void refreshBuiltInLibrary()}
+        onRefresh={() => void refreshBuiltInLibrary(true)}
         onAddToVideo={
           onAddBuiltInAsBgMusic
             ? async (track) => {

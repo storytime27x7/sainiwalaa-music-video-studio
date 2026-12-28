@@ -14,6 +14,7 @@ import {
 import {
   encodeBuiltInMusicUrl,
   filterBuiltInTracks,
+  getCachedBuiltInTrackIds,
   sortBuiltInTracks,
   type BuiltInMusicTrack,
   type BuiltInSortMode,
@@ -68,9 +69,11 @@ export function BuiltInMusicLibraryPanel({
   const [isPreviewPlaying, setIsPreviewPlaying] = useState(false);
   const [busyMainSongId, setBusyMainSongId] = useState<string | null>(null);
   const [trackAddStates, setTrackAddStates] = useState<Record<string, TrackAddState>>({});
+  const [cachedTrackIds, setCachedTrackIds] = useState<Set<string>>(() => new Set());
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const addAttemptRef = useRef<Record<string, number>>({});
   const latestAddTrackRef = useRef<string | null>(null);
+  const inFlightClickRef = useRef<string | null>(null);
 
   const stopPreview = () => {
     const audio = audioRef.current;
@@ -94,6 +97,18 @@ export function BuiltInMusicLibraryPanel({
       stopPreview();
     }
   }, [stopPreviewSignal]);
+
+  // Inspect local memory/Cache Storage status without any network calls
+  useEffect(() => {
+    let cancelled = false;
+    if (tracks.length === 0) return;
+    void getCachedBuiltInTrackIds(tracks).then((ids) => {
+      if (!cancelled) setCachedTrackIds(ids);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [tracks, addedTrackId, activeBgConnected]);
 
   // Clear any stale failed/loading state once a track genuinely connects to the Audio Engine
   useEffect(() => {
@@ -162,12 +177,15 @@ export function BuiltInMusicLibraryPanel({
     if (!onAddToVideo) return;
     // Already connected to Audio Engine — prevent duplicate fetch/decode/source
     if (addedTrackId === track.id && activeBgConnected) return;
+    // Synchronous guard blocks rapid double-clicks on the same track within the same render tick
+    if (inFlightClickRef.current === track.id) return;
 
     stopPreview();
 
     // If user switches to another track while one was loading, clear the old spinner immediately
     const prevLoadingId = latestAddTrackRef.current;
     latestAddTrackRef.current = track.id;
+    inFlightClickRef.current = track.id;
     const seq = (addAttemptRef.current[track.id] ?? 0) + 1;
     addAttemptRef.current[track.id] = seq;
 
@@ -183,6 +201,12 @@ export function BuiltInMusicLibraryPanel({
     try {
       await onAddToVideo(track);
       if (addAttemptRef.current[track.id] === seq) {
+        setCachedTrackIds((prev) => {
+          if (prev.has(track.id)) return prev;
+          const next = new Set(prev);
+          next.add(track.id);
+          return next;
+        });
         setTrackAddStates((prev) => {
           const next = { ...prev };
           delete next[track.id];
@@ -214,6 +238,9 @@ export function BuiltInMusicLibraryPanel({
       }));
       onError?.(message);
     } finally {
+      if (inFlightClickRef.current === track.id) {
+        inFlightClickRef.current = null;
+      }
       if (latestAddTrackRef.current === track.id) {
         latestAddTrackRef.current = null;
       }
@@ -385,6 +412,11 @@ export function BuiltInMusicLibraryPanel({
             const isThisPlaying = isThisActive && isPreviewPlaying;
             const isMainBusy = busyMainSongId === track.id;
 
+            const isTrackCached = cachedTrackIds.has(track.id);
+            const isFirstTimeLoading =
+              isTrackLoading &&
+              (!isTrackCached || Boolean(statusMessage && /first time/i.test(statusMessage)));
+
             return (
               <div
                 key={track.id}
@@ -418,12 +450,21 @@ export function BuiltInMusicLibraryPanel({
                       </span>
                       {track.title}
                     </p>
-                    {isAdded && (
+                    {isAdded ? (
                       <span className="inline-flex items-center gap-0.5 text-[10px] font-mono text-emerald-300 shrink-0">
                         <Check className="h-3 w-3" />
                         Connected
                       </span>
-                    )}
+                    ) : isTrackLoading ? (
+                      <span className="inline-flex items-center gap-1 text-[10px] font-mono text-amber-300 shrink-0">
+                        <Loader2 className="h-3 w-3 animate-spin" />
+                        {isFirstTimeLoading ? 'Loading first time' : 'Connecting...'}
+                      </span>
+                    ) : !isTrackFailed ? (
+                      <span className="text-[10px] font-mono text-slate-400 shrink-0">
+                        {isTrackCached ? 'Ready · Cached' : 'Ready'}
+                      </span>
+                    ) : null}
                   </div>
                   <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[10px] sm:text-[11px] text-slate-400">
                     {track.artist && <span className="text-slate-300">{track.artist}</span>}
@@ -494,7 +535,7 @@ export function BuiltInMusicLibraryPanel({
                       {isTrackLoading ? (
                         <>
                           <Loader2 className="h-3 w-3 shrink-0 animate-spin" />
-                          Adding...
+                          {isFirstTimeLoading ? 'Loading first time' : 'Adding...'}
                         </>
                       ) : isAdded ? (
                         <>

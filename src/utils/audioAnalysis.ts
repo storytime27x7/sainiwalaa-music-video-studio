@@ -446,13 +446,16 @@ export class AudioStudioEngine {
     if (options?.signal?.aborted) {
       throw new DOMException(`Cancelled decoding "${file.name}".`, 'AbortError');
     }
+    if (this.ctx && this.ctx.state === 'closed') {
+      this.ctx = null;
+      this.analyser = null;
+      this.gainNode = null;
+    }
     const ctx = this.ensureContext();
     const rawBuffer = await file.arrayBuffer();
     if (rawBuffer.byteLength === 0) {
       throw new Error(`Audio file "${file.name}" is empty.`);
     }
-    // Copy buffer because decodeAudioData detaches the passed ArrayBuffer in browsers
-    const safeCopy = rawBuffer.slice(0);
     const timeoutMs = options?.timeoutMs ?? 25_000;
 
     const decoded = await new Promise<AudioBuffer>((resolve, reject) => {
@@ -486,7 +489,7 @@ export class AudioStudioEngine {
 
       try {
         ctx.decodeAudioData(
-          safeCopy,
+          rawBuffer,
           (audioBuf) => finish(() => resolve(audioBuf)),
           (err) =>
             finish(() =>
