@@ -1528,6 +1528,10 @@ export class CompanionAudioPlayer {
     return Boolean(this.bgBuffer && Number.isFinite(this.bgBuffer.duration) && this.bgBuffer.duration > 0);
   }
 
+  isBgActive(): boolean {
+    return Boolean(this.bgSource && this.bgGain);
+  }
+
   getBgBufferDuration(): number {
     return this.bgBuffer && Number.isFinite(this.bgBuffer.duration) ? this.bgBuffer.duration : 0;
   }
@@ -1594,9 +1598,12 @@ export class CompanionAudioPlayer {
         const now = ctx.currentTime;
         const fadeIn = Math.max(0, bgConfig.fadeIn);
         const fadeOut = Math.max(0, bgConfig.fadeOut);
+        const effectiveFadeTotal = bgConfig.loop
+          ? totalDurationSec
+          : Math.min(totalDurationSec, span);
         const schedule = computeBgGainSchedule(
           timelineSec,
-          totalDurationSec,
+          effectiveFadeTotal,
           fadeIn,
           fadeOut,
           targetVol,

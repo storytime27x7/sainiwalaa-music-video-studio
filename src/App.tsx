@@ -256,6 +256,8 @@ export default function App() {
   const bgmAddAbortRef = useRef<AbortController | null>(null);
   const builtInDecodedCacheRef = useRef<Map<string, AudioBuffer>>(new Map());
   const playAttemptIdRef = useRef(0);
+  const lastBgGainSigRef = useRef<string>('');
+  const lastSfxGainSigRef = useRef<string>('');
   const [quickUndoStack, setQuickUndoStack] = useState<
     Array<{
       mainAudioMuted?: boolean;
@@ -552,19 +554,32 @@ export default function App() {
     audioEngine.setVolume(audioTrackEnabled && !mainAudioMuted ? activeVolume : 0);
   }, [audioEngine, audioTrackEnabled, mainAudioMuted, activeVolume]);
 
-  // Keep companion BG Music & SFX live gains synced
+  // Keep companion BG Music & SFX live gains synced ONLY when gain/mute/enabled actually changes
+  // (avoids canceling active fade-in/fade-out ramps on unrelated project/track updates)
   useEffect(() => {
     const bgCfg = resolvedActiveProject.bgMusicConfig;
     if (bgCfg) {
       const trackOn =
         resolvedActiveProject.tracks.find((t) => t.id === 'bgMusic')?.enabled ?? true;
-      companionAudio.updateBgVolume(bgCfg.volume, bgCfg.muted, bgCfg.enabled && trackOn);
+      const sig = `${bgCfg.volume}|${bgCfg.muted}|${bgCfg.enabled}|${trackOn}`;
+      if (sig !== lastBgGainSigRef.current) {
+        lastBgGainSigRef.current = sig;
+        companionAudio.updateBgVolume(bgCfg.volume, bgCfg.muted, bgCfg.enabled && trackOn);
+      }
+    } else {
+      lastBgGainSigRef.current = '';
     }
     const sfxCfg = resolvedActiveProject.sfxConfig;
     if (sfxCfg) {
       const sfxTrackOn =
         resolvedActiveProject.tracks.find((t) => t.id === 'sfx')?.enabled ?? true;
-      companionAudio.updateSfxVolume(sfxCfg.volume, sfxCfg.muted, sfxCfg.enabled && sfxTrackOn);
+      const sfxSig = `${sfxCfg.volume}|${sfxCfg.muted}|${sfxCfg.enabled}|${sfxTrackOn}`;
+      if (sfxSig !== lastSfxGainSigRef.current) {
+        lastSfxGainSigRef.current = sfxSig;
+        companionAudio.updateSfxVolume(sfxCfg.volume, sfxCfg.muted, sfxCfg.enabled && sfxTrackOn);
+      }
+    } else {
+      lastSfxGainSigRef.current = '';
     }
   }, [companionAudio, resolvedActiveProject.bgMusicConfig, resolvedActiveProject.sfxConfig, resolvedActiveProject.tracks]);
 
@@ -931,37 +946,49 @@ export default function App() {
       // Do NOT duplicate bundled built-in MP3 bytes into IndexedDB; remove any prior uploaded slot
       void deleteProjectMediaSlot(targetProjectId, 'bgMusic').catch(() => {});
 
-      let syncedNextCfg: BgMusicConfig | null = null;
-      let syncedNextTracks = resolvedActiveProject.tracks;
+      // Build next config/tracks synchronously so React 18/19 batching never leaves syncedNextCfg null
+      const syncedNextCfg: BgMusicConfig = {
+        enabled: true,
+        fileName: track.title,
+        fileSize: resolvedFileSize || resolvedActiveProject.bgMusicConfig?.fileSize || 0,
+        mimeType: resolvedMimeType,
+        duration: buf.duration,
+        trimStart: 0,
+        trimEnd: buf.duration,
+        volume: resolvedActiveProject.bgMusicConfig?.volume ?? RECOMMENDED_MIX_VOLUMES.bgm,
+        muted: false,
+        loop: resolvedActiveProject.bgMusicConfig?.loop ?? true,
+        fadeIn: resolvedActiveProject.bgMusicConfig?.fadeIn ?? 1.5,
+        fadeOut: resolvedActiveProject.bgMusicConfig?.fadeOut ?? 2.0,
+        source: 'builtin',
+        builtInTrackId: track.id,
+        builtInFilePath: track.filePath,
+      };
+      const baseDur = resolvedActiveProject.audioMeta
+        ? Math.max(0.5, resolvedActiveProject.audioMeta.trimEnd - resolvedActiveProject.audioMeta.trimStart)
+        : 180;
+      const syncedNextTracks = syncDynamicTimelineTracks(
+        { ...resolvedActiveProject, bgMusicConfig: syncedNextCfg },
+        baseDur,
+      );
+
       pushQuickUndo(resolvedActiveProject);
       updateActiveProject((p) => {
         if (p.id !== targetProjectId) return p;
         const nextCfg: BgMusicConfig = {
-          enabled: true,
-          fileName: track.title,
+          ...syncedNextCfg,
           fileSize: resolvedFileSize || p.bgMusicConfig?.fileSize || 0,
-          mimeType: resolvedMimeType,
-          duration: buf.duration,
-          trimStart: 0,
-          trimEnd: buf.duration,
           volume: p.bgMusicConfig?.volume ?? RECOMMENDED_MIX_VOLUMES.bgm,
-          muted: false,
           loop: p.bgMusicConfig?.loop ?? true,
           fadeIn: p.bgMusicConfig?.fadeIn ?? 1.5,
           fadeOut: p.bgMusicConfig?.fadeOut ?? 2.0,
-          source: 'builtin',
-          builtInTrackId: track.id,
-          builtInFilePath: track.filePath,
         };
-        syncedNextCfg = nextCfg;
         const dur = p.audioMeta ? Math.max(0.5, p.audioMeta.trimEnd - p.audioMeta.trimStart) : 180;
         const next = { ...p, bgMusicConfig: nextCfg };
-        const nextTracks = syncDynamicTimelineTracks(next, dur);
-        syncedNextTracks = nextTracks;
-        return { ...next, tracks: nextTracks };
+        return { ...next, tracks: syncDynamicTimelineTracks(next, dur) };
       });
 
-      if (isPlaying && syncedNextCfg) {
+      if (isPlaying) {
         startCompanionForTime(audioEngine.getCurrentAbsoluteTime(), {
           ...resolvedActiveProject,
           bgMusicConfig: syncedNextCfg,
@@ -1021,6 +1048,7 @@ export default function App() {
     // Immediately apply gain update using the FRESH enabled/muted state (avoids stale tracks bug on unmute!)
     if (nextCfgForEngine && ('volume' in patch || 'muted' in patch || 'enabled' in patch)) {
       const bgTrackOn = nextTracksForEngine.find((t) => t.id === 'bgMusic')?.enabled ?? true;
+      lastBgGainSigRef.current = `${nextCfgForEngine.volume}|${nextCfgForEngine.muted}|${nextCfgForEngine.enabled}|${bgTrackOn}`;
       companionAudio.updateBgVolume(
         nextCfgForEngine.volume,
         nextCfgForEngine.muted,
@@ -1028,7 +1056,18 @@ export default function App() {
       );
     }
 
+    const needsBgStartAfterMutedPlay = Boolean(
+      isPlaying &&
+        nextCfgForEngine &&
+        nextCfgForEngine.enabled &&
+        !nextCfgForEngine.muted &&
+        nextCfgForEngine.volume > 0 &&
+        companionAudio.isBgReady() &&
+        !companionAudio.isBgActive(),
+    );
+
     const needsReschedule =
+      needsBgStartAfterMutedPlay ||
       'loop' in patch ||
       'trimStart' in patch ||
       'trimEnd' in patch ||
@@ -1129,14 +1168,21 @@ export default function App() {
       const ctx = audioEngine.getAudioContext();
       setIsPlaying(true);
       if (ctx.state === 'running') {
-        void audioEngine.play();
+        void audioEngine.play().catch(() => {
+          if (attemptId === playAttemptIdRef.current) setIsPlaying(false);
+        });
         startCompanionForTime(cur, projSnapshot);
       } else {
-        void audioEngine.play().then(() => {
-          if (attemptId === playAttemptIdRef.current) {
-            startCompanionForTime(cur, projSnapshot);
-          }
-        });
+        void audioEngine
+          .play()
+          .then(() => {
+            if (attemptId === playAttemptIdRef.current) {
+              startCompanionForTime(cur, projSnapshot);
+            }
+          })
+          .catch(() => {
+            if (attemptId === playAttemptIdRef.current) setIsPlaying(false);
+          });
       }
     }
   };
@@ -1158,14 +1204,21 @@ export default function App() {
     const ctx = audioEngine.getAudioContext();
     setIsPlaying(true);
     if (ctx.state === 'running') {
-      void audioEngine.play(startAt);
+      void audioEngine.play(startAt).catch(() => {
+        if (attemptId === playAttemptIdRef.current) setIsPlaying(false);
+      });
       startCompanionForTime(startAt, projSnapshot);
     } else {
-      void audioEngine.play(startAt).then(() => {
-        if (attemptId === playAttemptIdRef.current) {
-          startCompanionForTime(startAt, projSnapshot);
-        }
-      });
+      void audioEngine
+        .play(startAt)
+        .then(() => {
+          if (attemptId === playAttemptIdRef.current) {
+            startCompanionForTime(startAt, projSnapshot);
+          }
+        })
+        .catch(() => {
+          if (attemptId === playAttemptIdRef.current) setIsPlaying(false);
+        });
     }
   };
 
