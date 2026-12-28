@@ -206,7 +206,7 @@ export function SettingsPage({
             </div>
           )}
           <p className="text-[11px] text-slate-400">
-            Never enter an OpenAI API key in browser settings. Keep <code className="text-slate-300">OPENAI_API_KEY</code> strictly on your backend server. Without a backend URL, the Studio uses its safe $0 local metadata draft generator.
+            Built-in Gemini AI runs automatically through the Studio server using <code className="text-slate-300">GEMINI_API_KEY</code> — never enter any API key in browser settings. Leave the custom backend URL blank to use built-in Gemini or the safe $0 local metadata draft fallback.
           </p>
         </div>
 

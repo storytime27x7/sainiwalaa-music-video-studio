@@ -136,7 +136,10 @@ import {
 import { ALL_STUDIO_FONT_FAMILIES } from '../src/utils/fonts.ts';
 import { HOT_TEMPLATE_CATEGORIES, MAX_SLIDE_ITEMS } from '../src/types/studio.ts';
 import {
+  applyEditingPlanToProject,
+  buildLocalEditingPlan,
   buildLocalMusicMetadataDraft,
+  buildLocalSeoFallback,
   detectMusicGenre,
   detectMusicLanguage,
   extractSongFilenameHints,
@@ -144,7 +147,19 @@ import {
   formatAiMetadataForCopy,
   isValidAiBackendUrl,
   requestAiMusicMetadata,
+  requestGeminiMusicAnalysis,
+  requestGeminiSeoResearch,
 } from '../src/utils/aiMusicAssistant.ts';
+import {
+  ALLOWED_TEMPLATE_IDS,
+  checkAndConsumeGeminiDailyQuota,
+  checkGeminiServerStatus,
+  extractUrlCitationsFromInteraction,
+  generateMusicAnalysisWithGemini,
+  normalizeGeminiError,
+  transcribeAudioWithGemini,
+  validateEditingPlan,
+} from '../backend/gemini-music-assistant.ts';
 import {
   buildMusicAssistantSystemPrompt,
   checkAndConsumeServerDailyQuota,
@@ -2755,7 +2770,7 @@ test('AI Music Assistant flags missing lyrics, filename guesses, and copyright c
   assert.ok(draft.youtubeTitle.includes('Desh Bhakti'));
   assert.ok(draft.uncertainties.some((u) => u.toLowerCase().includes('inferred from filename')));
   assert.ok(draft.uncertainties.some((u) => u.toLowerCase().includes('singer / artist')));
-  assert.ok(draft.uncertainties.some((u) => u.toLowerCase().includes('whisper')));
+  assert.ok(draft.uncertainties.some((u) => /transcription|whisper/i.test(u)));
   assert.ok(draft.uncertainties.some((u) => u.toLowerCase().includes('copyright')));
 
   const approvedDraft = {
@@ -4209,4 +4224,214 @@ test('cartoonDanceRenderer upgrade: 7 promo motions, 4 expressions, and 6 Canvas
     assert.ok(drawnTexts.includes(expected), `Expected Canvas overlay text "${expected}" to be rendered`);
   }
 });
+
+test('gemini-music-assistant: server status never leaks API key and enforces daily quota', () => {
+  const secretValue = 'AIzaSyFakeTestSecretValue123456789';
+  const status = checkGeminiServerStatus({ GEMINI_API_KEY: secretValue } as NodeJS.ProcessEnv);
+  assert.equal(status.configured, true);
+  assert.equal(status.model, 'gemini-helium');
+  assert.equal(status.transcribeModel, 'gemini-3.5-transcribe');
+  assert.ok(!JSON.stringify(status).includes(secretValue), 'API key must never appear in status response');
+
+  const unconfigured = checkGeminiServerStatus({} as NodeJS.ProcessEnv);
+  assert.equal(unconfigured.configured, false);
+
+  const caller = `quota-test-${Date.now()}`;
+  const first = checkAndConsumeGeminiDailyQuota(caller, 2, new Date('2026-12-27T12:00:00Z'));
+  const second = checkAndConsumeGeminiDailyQuota(caller, 2, new Date('2026-12-27T12:01:00Z'));
+  const third = checkAndConsumeGeminiDailyQuota(caller, 2, new Date('2026-12-27T12:02:00Z'));
+  assert.equal(first.allowed, true);
+  assert.equal(first.remaining, 1);
+  assert.equal(second.allowed, true);
+  assert.equal(second.remaining, 0);
+  assert.equal(third.allowed, false);
+});
+
+test('gemini-music-assistant: validateEditingPlan enforces allowlist and honest timing notes', () => {
+  const invalidPlan = validateEditingPlan(
+    {
+      templateId: 'non-existent-template-xyz',
+      colorGrade: 'hacker-green',
+      imageMotion: 'teleport',
+      visualizerType: 'lasers',
+      textAnimation: 'explode',
+      cartoonStyle: 'invalid-style',
+      cartoonMotion: 'moonwalk',
+      cartoonExpression: 'laser-eyes',
+      cartoonOverlay: 'fake-promo',
+      cartoonPlacement: 'roof',
+      videoEffectPresets: ['cinematic-glow', 'fake-effect', 'sparkle'],
+      videoEffectIntensity: 'extreme',
+      timingNotes: 'Includes full phoneme lip-sync animation.',
+    },
+    {
+      genre: 'Bhajan',
+      title: 'Shyam Dhun',
+      ctaFallback: 'Subscribe for more bhajans',
+      audioProfile: { energyLevel: 'low', estimatedBpm: 88 },
+    },
+  );
+
+  assert.ok((ALLOWED_TEMPLATE_IDS as readonly string[]).includes(invalidPlan.templateId));
+  assert.equal(invalidPlan.templateId, 'bhajan-general-devotional');
+  assert.equal(invalidPlan.colorGrade, 'cinematic');
+  assert.deepEqual(invalidPlan.videoEffectPresets, ['cinematic-glow', 'sparkle']);
+  assert.equal(invalidPlan.videoEffectIntensity, 'medium');
+  assert.equal(invalidPlan.estimatedBpm, 88);
+  assert.match(invalidPlan.timingNotes, /no phoneme lip-sync/i);
+
+  const validPlan = validateEditingPlan(
+    {
+      templateId: 'raj-folk-music',
+      colorGrade: 'warm',
+      imageMotion: 'pan-right',
+      visualizerType: 'equalizer',
+      cartoonEnabled: true,
+      cartoonStyle: 'royal-folk-dance',
+      cartoonMotion: 'dance',
+      cartoonExpression: 'excited',
+      cartoonOverlay: 'channel-badge',
+      cartoonPlacement: 'left',
+      videoEffectPresets: ['festival-celebration', 'music-equalizer'],
+      videoEffectIntensity: 'high',
+    },
+    { genre: 'Rajasthani Songs', title: 'Padharo', ctaFallback: 'Share' },
+  );
+  assert.equal(validPlan.templateId, 'raj-folk-music');
+  assert.equal(validPlan.cartoonEnabled, true);
+  assert.equal(validPlan.cartoonStyle, 'royal-folk-dance');
+  assert.equal(validPlan.cartoonPlacement, 'left');
+  assert.equal(validPlan.videoEffectIntensity, 'high');
+});
+
+test('gemini-music-assistant: citation extractor filters unsafe URLs and error normalizer maps status codes', () => {
+  const sources = extractUrlCitationsFromInteraction({
+    steps: [
+      {
+        type: 'model_output',
+        content: [
+          {
+            type: 'text',
+            annotations: [
+              { type: 'url_citation', url: 'https://www.youtube.com/results?search_query=bhajan', title: 'YouTube Search' },
+              { type: 'url_citation', url: 'https://www.youtube.com/results?search_query=bhajan', title: 'Duplicate' },
+              { type: 'url_citation', url: 'javascript:alert(1)', title: 'Unsafe JS' },
+              { type: 'url_citation', url: 'data:text/html,hi', title: 'Unsafe Data' },
+              { type: 'url_citation', url: 'https://trends.google.com/trends/', title: 'Google Trends' },
+            ],
+          },
+        ],
+      },
+    ],
+  });
+  assert.equal(sources.length, 2);
+  assert.equal(sources[0].url, 'https://www.youtube.com/results?search_query=bhajan');
+  assert.equal(sources[1].url, 'https://trends.google.com/trends/');
+
+  assert.equal(normalizeGeminiError({ status: 429, message: 'quota exceeded' }).status, 429);
+  assert.equal(normalizeGeminiError({ status: 403, message: 'permission denied' }).status, 403);
+  assert.equal(normalizeGeminiError({ status: 404, message: 'model not found' }).status, 404);
+  assert.equal(normalizeGeminiError(new Error('network timeout')).status, 503);
+});
+
+test('gemini-music-assistant: rejects missing key and invalid audio MIME types cleanly', async () => {
+  await assert.rejects(
+    () => generateMusicAnalysisWithGemini({ songTitle: 'Test' }, 'caller-missing-key', {} as NodeJS.ProcessEnv),
+    (err: unknown) => err instanceof Error && /GEMINI_API_KEY/i.test(err.message),
+  );
+  await assert.rejects(
+    () =>
+      transcribeAudioWithGemini(
+        { audioBase64: 'AAAA', mimeType: 'text/plain' },
+        'caller-bad-mime',
+        { GEMINI_API_KEY: 'dummy-test-key' } as NodeJS.ProcessEnv,
+      ),
+    (err: unknown) => err instanceof Error && /Unsupported audio MIME/i.test(err.message),
+  );
+});
+
+test('aiMusicAssistant: Instrumental genre, fallback SEO/editing plan, Gemini error fallback & applyEditingPlanToProject', async () => {
+  assert.equal(detectMusicGenre('Relaxing Bamboo Flute Instrumental BGM'), 'Instrumental');
+
+  const sampleProject = {
+    id: 'proj-gemini-test',
+    name: 'Morning Flute Test',
+    mode: 'music-video' as const,
+    format: 'shorts' as const,
+    fps: 30 as const,
+    activeTemplateId: 'static-album-cover',
+    audioMeta: {
+      fileName: 'morning_flute_instrumental.mp3',
+      fileSize: 123456,
+      mimeType: 'audio/mp3',
+      duration: 95,
+      sampleRate: 44100,
+      channels: 2,
+      trimStart: 0,
+      trimEnd: 95,
+      volume: 1,
+      peaks: [0.2, 0.5, 0.3],
+    },
+    background: { type: 'gradient' as const, style: 'linear' as const, colorA: '#000000', colorB: '#111111', accentGlow: '#222222', gradientAngle: 135 },
+    visualizer: { enabled: true, type: 'equalizer' as const, colorPrimary: '#f59e0b', colorSecondary: '#fbbf24', sensitivity: 1, barCount: 32, positionY: 75, height: 120, opacity: 0.9 },
+    effects: { vignette: 0.2 },
+    textOverlay: { title: 'Morning Flute', artist: '', album: '', subtitle: '', customText: '', fontFamily: 'Inter' as const, color: '#ffffff', accentColor: '#f59e0b', size: 1, position: 'center' as const, animation: 'fade' as const },
+    captions: [],
+    createdAt: '2026-12-27T00:00:00Z',
+    updatedAt: '2026-12-27T00:00:00Z',
+  } as unknown as Parameters<typeof buildLocalMusicMetadataDraft>[0]['project'];
+
+  const localDraft = buildLocalMusicMetadataDraft({ project: sampleProject });
+  assert.equal(localDraft.detectedGenre, 'Instrumental');
+  assert.ok(localDraft.editingPlan, 'Local draft must include an editingPlan');
+  assert.equal(localDraft.editingPlan?.templateId, 'anim-moving-gradient');
+
+  const localSeo = buildLocalSeoFallback('Morning Flute', 'Instrumental', 'en');
+  assert.equal(localSeo.source, 'local-fallback');
+  assert.equal(localSeo.verifiedSignals.length, 0);
+  assert.equal(localSeo.sources.length, 0);
+
+  // Mock 429 fallback
+  const fallbackRes = await requestGeminiMusicAnalysis(
+    { project: sampleProject },
+    {
+      fetchFn: async () =>
+        new Response(JSON.stringify({ error: 'Daily limit reached' }), { status: 429 }),
+    },
+  );
+  assert.equal(fallbackRes.draft.source, 'local-analyzer');
+  assert.match(fallbackRes.notice, /local draft/i);
+
+  // Mock network error SEO fallback
+  const seoFallbackRes = await requestGeminiSeoResearch(
+    { songTitle: 'Morning Flute', genre: 'Instrumental', language: 'en' },
+    {
+      fetchFn: async () => {
+        throw new Error('offline');
+      },
+    },
+  );
+  assert.equal(seoFallbackRes.result.source, 'local-fallback');
+  assert.equal(seoFallbackRes.result.verifiedSignals.length, 0);
+
+  // Pure editing plan application preserves audioMeta
+  const plan = buildLocalEditingPlan(sampleProject, 'Rajasthani Songs', 'Padharo Mhare Desh', 'Subscribe Now', {
+    durationSec: 95,
+    estimatedBpm: 112,
+    energyLevel: 'high',
+    peakRms: 0.8,
+    avgRms: 0.25,
+    dynamicRange: 'punchy',
+  });
+  const updated = applyEditingPlanToProject(sampleProject, plan);
+  assert.equal(updated.activeTemplateId, 'raj-folk-music');
+  assert.equal(updated.effects.colorGrade, 'warm');
+  assert.equal(updated.effects.imageMotion, 'pan-right');
+  assert.equal(updated.cartoonDanceConfig?.enabled, true);
+  assert.equal(updated.cartoonDanceConfig?.style, 'royal-folk-dance');
+  assert.equal(updated.videoEffectPresets?.intensity, 'high');
+  assert.equal(updated.audioMeta?.fileName, 'morning_flute_instrumental.mp3');
+  assert.equal(sampleProject.activeTemplateId, 'static-album-cover', 'Original project must remain unmutated');
+});
+
 

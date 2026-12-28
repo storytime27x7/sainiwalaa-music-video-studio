@@ -1355,9 +1355,64 @@ export type AiMusicGenre =
   | 'Romantic'
   | 'Sad / Emotional'
   | 'Pop / Independent'
+  | 'Instrumental'
   | 'Other';
 
 export type AiMusicLanguage = 'hi' | 'en' | 'raj' | 'hi-en' | 'pa' | 'other';
+
+export interface AudioProfileSummary {
+  durationSec: number;
+  estimatedBpm: number | null;
+  energyLevel: 'low' | 'medium' | 'high';
+  peakRms: number;
+  avgRms: number;
+  dynamicRange: 'calm' | 'moderate' | 'punchy';
+}
+
+export interface AiEditingPlan {
+  templateId: string;
+  templateName: string;
+  colorGrade: ColorGradePreset;
+  imageMotion: ImageMotionType;
+  visualizerType: VisualizerType;
+  textAnimation: TextAnimation;
+  headlineTitle: string;
+  subtitleText: string;
+  ctaText: string;
+  hookEnabled: boolean;
+  cartoonEnabled: boolean;
+  cartoonStyle: CartoonDanceStyleId;
+  cartoonMotion: CartoonPromoMotionId;
+  cartoonExpression: CartoonExpressionId;
+  cartoonOverlay: CartoonPromoOverlayId;
+  cartoonPlacement: CartoonDancePlacementPreset;
+  videoEffectPresets: VideoEffectPresetId[];
+  videoEffectIntensity: VideoEffectIntensity;
+  mood: string;
+  energyLevel: 'low' | 'medium' | 'high';
+  estimatedBpm: number | null;
+  reasoning: string;
+  timingNotes: string;
+}
+
+export interface AiSeoSource {
+  url: string;
+  title?: string;
+}
+
+export interface AiSeoResearchResult {
+  query: string;
+  verifiedSignals: string[];
+  relatedQueries: string[];
+  recommendedKeywords: string[];
+  relevantHashtags: string[];
+  generalSeoRecommendations: string[];
+  sources: AiSeoSource[];
+  disclaimer: string;
+  generatedAt: string;
+  source: 'gemini-grounded' | 'local-fallback';
+  model?: string;
+}
 
 export interface AiMetadataDraft {
   youtubeTitle: string;
@@ -1371,9 +1426,13 @@ export interface AiMetadataDraft {
   suggestedCategoryId: string;
   detectedLanguage: AiMusicLanguage;
   detectedGenre: AiMusicGenre;
-  lyricsConfidence?: 'provided' | 'unavailable';
+  mood?: string;
+  lyricsConfidence?: 'provided' | 'transcribed' | 'unavailable';
   uncertainties: string[];
-  source: 'openai-backend' | 'local-analyzer';
+  editingPlan?: AiEditingPlan;
+  seoResearch?: AiSeoResearchResult;
+  audioProfile?: AudioProfileSummary;
+  source: 'gemini-backend' | 'openai-backend' | 'local-analyzer';
   model?: string;
   estimatedCostUsd?: number;
   generatedAt: string;

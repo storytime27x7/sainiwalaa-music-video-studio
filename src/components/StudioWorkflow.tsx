@@ -38,6 +38,8 @@ import type { AudioStudioEngine } from '../utils/audioAnalysis';
 import { renderStudioFrame } from '../utils/canvasRenderer';
 import type { MediaSlot } from '../utils/mediaStorage';
 import { sanitizeText } from '../utils/security';
+import { STUDIO_TEMPLATES } from '../data/templates';
+import { applyEditingPlanToProject } from '../utils/aiMusicAssistant';
 import { AudioEditorPanel } from './AudioEditorPanel';
 import { AiMusicAssistantPanel } from './AiMusicAssistantPanel';
 import { ExportPanel } from './ExportPanel';
@@ -619,9 +621,13 @@ export function StudioWorkflow({
               project={project}
               aiBackendUrl={aiBackendUrl}
               aiDailyLimit={aiDailyLimit}
+              audioBuffer={audioEngine.getBuffer()}
               compact
               onSaveDraft={(draft: AiMetadataDraft) =>
                 onUpdateProject((p) => ({ ...p, aiMetadata: draft }))
+              }
+              onApplyEditingPlan={(plan) =>
+                onUpdateProject((p) => applyEditingPlanToProject(p, plan, STUDIO_TEMPLATES))
               }
               onApplyToYouTube={(_draft, navigateNow) => {
                 if (navigateNow) onOpenYouTubeUpload?.();
