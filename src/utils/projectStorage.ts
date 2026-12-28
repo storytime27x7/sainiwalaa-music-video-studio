@@ -189,10 +189,10 @@ export function createNewProject(name = 'Untitled Music Video'): StudioProject {
       motionDuration: 12,
     },
     textOverlay: {
-      title: 'Midnight Echoes',
-      artist: 'SAINIWALAA Studio Session',
-      album: 'Acoustic Sessions Vol. I',
-      subtitle: 'Official Visualizer',
+      title: '',
+      artist: '',
+      album: '',
+      subtitle: '',
       customText: '',
       fontFamily: 'Outfit',
       color: '#F8FAFC',
@@ -201,10 +201,7 @@ export function createNewProject(name = 'Untitled Music Video'): StudioProject {
       position: 'top',
       animation: 'fade',
     },
-    captions: [
-      { id: 'cue-demo-1', startTime: 1, endTime: 4.5, text: 'Turn up the studio lights and feel the pulse' },
-      { id: 'cue-demo-2', startTime: 5, endTime: 9, text: 'Every frequency mapped in golden motion' },
-    ],
+    captions: [],
     tracks: createDefaultTracks(180),
     exportSettings: {
       resolution: '1080p',

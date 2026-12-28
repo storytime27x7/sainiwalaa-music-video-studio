@@ -390,7 +390,27 @@ export function checkAndConsumeGeminiDailyQuota(
 }
 
 function clampString(value: unknown, maxLen: number): string {
-  return typeof value === 'string' ? value.trim().slice(0, maxLen) : '';
+  if (typeof value !== 'string') return '';
+  const trimmed = value.trim();
+  if (trimmed.length <= maxLen) return trimmed;
+  const sliced = trimmed.slice(0, maxLen);
+  const lastSentence = Math.max(sliced.lastIndexOf('. '), sliced.lastIndexOf('। '));
+  if (lastSentence >= Math.floor(maxLen * 0.55)) {
+    return sliced.slice(0, lastSentence + 1).trim();
+  }
+  const lastSpace = sliced.lastIndexOf(' ');
+  if (lastSpace >= Math.floor(maxLen * 0.65)) {
+    return `${sliced.slice(0, lastSpace).trim()}…`;
+  }
+  return sliced.trim();
+}
+
+function stripLegacyPlaceholder(value: unknown, maxLen: number): string {
+  const cleaned = clampString(value, maxLen);
+  if (/^(midnight echoes|sainiwalaa studio session|acoustic sessions vol\. i|artist name|unknown)$/i.test(cleaned)) {
+    return '';
+  }
+  return cleaned;
 }
 
 function pickAllowed<T extends readonly string[]>(
@@ -463,7 +483,8 @@ async function withRetry<T>(fn: () => Promise<T>, maxAttempts = 2): Promise<T> {
     } catch (err) {
       lastErr = err;
       const normalized = normalizeGeminiError(err);
-      const retryable = normalized.status === 503 || normalized.status === 429;
+      // Do NOT retry 429 quota/rate-limit errors — retrying immediately wastes quota and slows fallback
+      const retryable = normalized.status === 503;
       if (!retryable || attempt === maxAttempts) {
         throw normalized;
       }
@@ -564,11 +585,11 @@ export function validateEditingPlan(
     energyLevel: energy,
     estimatedBpm: bpm,
     reasoning:
-      clampString(input.reasoning, 420) ||
+      clampString(input.reasoning, 650) ||
       `Matched ${context.genre} visual tone with ${TEMPLATE_DISPLAY_NAMES[templateId] ?? templateId} and ${colorGrade} color grading.`,
     timingNotes: (() => {
       const safeDefault = 'Preview and MP4 export use the exact same Canvas layers and beat-reactive effects (no phoneme lip-sync).';
-      const rawNote = clampString(input.timingNotes, 260);
+      const rawNote = clampString(input.timingNotes, 420);
       if (!rawNote) return safeDefault;
       if (/phoneme\s+lip[-\s]?sync/i.test(rawNote) && !/\bno\s+phoneme\s+lip[-\s]?sync|not\s+(?:a\s+)?phoneme\s+lip[-\s]?sync/i.test(rawNote)) {
         return safeDefault;
@@ -649,9 +670,9 @@ export async function generateMusicAnalysisWithGemini(
 
   const sanitizedInput = {
     fileName: clampString(rawPayload.fileName, 160),
-    songTitle: clampString(rawPayload.songTitle, 120),
-    artist: clampString(rawPayload.artist, 100),
-    album: clampString(rawPayload.album, 100),
+    songTitle: stripLegacyPlaceholder(rawPayload.songTitle, 120),
+    artist: stripLegacyPlaceholder(rawPayload.artist, 100),
+    album: stripLegacyPlaceholder(rawPayload.album, 100),
     lyrics: clampString(rawPayload.lyrics, 3500),
     lyricsSource:
       rawPayload.lyricsSource === 'provided' || rawPayload.lyricsSource === 'transcribed'

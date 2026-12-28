@@ -31,6 +31,7 @@ import {
   analyzeAudioBufferProfile,
   checkGeminiBackendStatus,
   encodeAudioSnippetToBase64Wav,
+  extractSongFilenameHints,
   formatAiMetadataForCopy,
   isValidAiBackendUrl,
   loadAiUsageBudget,
@@ -38,6 +39,7 @@ import {
   requestGeminiMusicAnalysis,
   requestGeminiSeoResearch,
   requestGeminiTranscription,
+  stripLegacyPlaceholderValue,
   type GeminiBackendStatus,
 } from '../utils/aiMusicAssistant';
 import { sanitizeMultilineText, sanitizeText } from '../utils/security';
@@ -64,9 +66,17 @@ export function AiMusicAssistantPanel({
   onApplyEditingPlan,
   compact = false,
 }: AiMusicAssistantPanelProps) {
-  const [titleOverride, setTitleOverride] = useState(project.textOverlay.title || '');
-  const [artistOverride, setArtistOverride] = useState(project.textOverlay.artist || '');
-  const [albumOverride, setAlbumOverride] = useState(project.textOverlay.album || '');
+  const [titleOverride, setTitleOverride] = useState(
+    () =>
+      stripLegacyPlaceholderValue(project.textOverlay.title) ||
+      extractSongFilenameHints(project.audioMeta?.fileName),
+  );
+  const [artistOverride, setArtistOverride] = useState(() =>
+    stripLegacyPlaceholderValue(project.textOverlay.artist),
+  );
+  const [albumOverride, setAlbumOverride] = useState(() =>
+    stripLegacyPlaceholderValue(project.textOverlay.album),
+  );
   const [lyricsOverride, setLyricsOverride] = useState('');
   const [lyricsSource, setLyricsSource] = useState<'provided' | 'transcribed' | 'unavailable'>('unavailable');
   const [notes, setNotes] = useState('');
@@ -75,6 +85,7 @@ export function AiMusicAssistantPanel({
 
   const [draft, setDraft] = useState<AiMetadataDraft | null>(project.aiMetadata ?? null);
   const [geminiStatus, setGeminiStatus] = useState<GeminiBackendStatus | null>(null);
+  const [checkingStatus, setCheckingStatus] = useState(true);
   const [loading, setLoading] = useState(false);
   const [seoLoading, setSeoLoading] = useState(false);
   const [transcribing, setTranscribing] = useState(false);
@@ -87,6 +98,7 @@ export function AiMusicAssistantPanel({
   const geminiReady = Boolean(geminiStatus?.configured);
   const customOpenAiConfigured = isValidAiBackendUrl(aiBackendUrl);
   const anyLiveBackend = geminiReady || customOpenAiConfigured;
+  const activeSongKey = `${project.id}::${project.audioMeta?.fileName || ''}::${project.audioMeta?.fileSize || 0}`;
 
   const audioProfile = useMemo(() => {
     try {
@@ -96,10 +108,24 @@ export function AiMusicAssistantPanel({
     }
   }, [audioBuffer]);
 
+  const refreshGeminiStatus = async () => {
+    setCheckingStatus(true);
+    try {
+      const status = await checkGeminiBackendStatus();
+      setGeminiStatus(status);
+      return status;
+    } finally {
+      setCheckingStatus(false);
+    }
+  };
+
   useEffect(() => {
     let active = true;
+    setCheckingStatus(true);
     void checkGeminiBackendStatus().then((status) => {
-      if (active) setGeminiStatus(status);
+      if (!active) return;
+      setGeminiStatus(status);
+      setCheckingStatus(false);
     });
     return () => {
       active = false;
@@ -111,11 +137,24 @@ export function AiMusicAssistantPanel({
     setPlanApplied(false);
   }, [project.id, project.aiMetadata]);
 
+  // Reset song-specific context inputs when user switches projects or uploads a different song
   useEffect(() => {
-    setTitleOverride(project.textOverlay.title || '');
-    setArtistOverride(project.textOverlay.artist || '');
-    setAlbumOverride(project.textOverlay.album || '');
-  }, [project.id, project.textOverlay.title, project.textOverlay.artist, project.textOverlay.album]);
+    setLyricsOverride('');
+    setLyricsSource('unavailable');
+    setNotes('');
+    setLanguageHint('');
+    setGenreHint('');
+    setPlanApplied(false);
+    setNotice(null);
+    setErrorMsg(null);
+  }, [activeSongKey]);
+
+  useEffect(() => {
+    const cleanTitle = stripLegacyPlaceholderValue(project.textOverlay.title);
+    setTitleOverride(cleanTitle || extractSongFilenameHints(project.audioMeta?.fileName));
+    setArtistOverride(stripLegacyPlaceholderValue(project.textOverlay.artist));
+    setAlbumOverride(stripLegacyPlaceholderValue(project.textOverlay.album));
+  }, [project.id, project.audioMeta?.fileName, project.textOverlay.title, project.textOverlay.artist, project.textOverlay.album]);
 
   useEffect(() => {
     setUsage(loadAiUsageBudget(aiDailyLimit));
@@ -172,13 +211,19 @@ export function AiMusicAssistantPanel({
 
     try {
       setLoading(true);
+      let resolvedMode = mode;
+      if (mode === 'local' && !geminiReady) {
+        // Quick re-check so users recover automatically if the server warmed up after mount
+        const fresh = await refreshGeminiStatus();
+        if (fresh.configured) resolvedMode = 'gemini';
+      }
       const response =
-        mode === 'gemini'
+        resolvedMode === 'gemini'
           ? await requestGeminiMusicAnalysis(input, { dailyLimit: aiDailyLimit })
           : await requestAiMusicMetadata(input, {
               aiBackendUrl,
               dailyLimit: aiDailyLimit,
-              forceLocalDraft: mode === 'local',
+              forceLocalDraft: resolvedMode === 'local',
             });
 
       setDraft(response.draft);
@@ -358,24 +403,38 @@ export function AiMusicAssistantPanel({
       {/* Security & Backend Notice */}
       <div className="p-3 rounded-lg bg-[#080C17] border border-white/[0.08] flex items-start gap-2.5 text-[11px] text-slate-300">
         <ShieldCheck className="h-4 w-4 text-amber-400 shrink-0 mt-0.5" />
-        <div className="space-y-1">
-          <p>
-            {geminiReady ? (
-              <>
-                Connected to Studio&apos;s server-side Gemini engine (<code className="text-slate-200">{geminiStatus?.model}</code>). Audio stays in your browser unless you click <strong>Transcribe Audio</strong> to send a short 45s mono clip for lyrics.
-              </>
-            ) : customOpenAiConfigured ? (
-              <>
-                Using your configured server-side AI backend (est.{' '}
-                <strong className="text-amber-300">~${ESTIMATED_OPENAI_MINI_COST_USD.toFixed(4)}/req</strong>). Total est. today:{' '}
-                <strong className="text-white">${usage.totalEstimatedCostUsd.toFixed(4)}</strong>.
-              </>
-            ) : (
-              <>
-                <strong className="text-amber-200">Live Gemini backend unavailable right now:</strong> Safe local drafts work instantly at <strong className="text-emerald-300">$0</strong>.
-              </>
+        <div className="space-y-1 flex-1 min-w-0">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <p className="min-w-0">
+              {checkingStatus ? (
+                <span className="text-slate-300">Checking Studio Gemini server status…</span>
+              ) : geminiReady ? (
+                <>
+                  Connected to Studio&apos;s server-side Gemini engine (<code className="text-slate-200">{geminiStatus?.model}</code>). Audio stays in your browser unless you click <strong>Transcribe Audio</strong> to send a short 45s mono clip for lyrics.
+                </>
+              ) : customOpenAiConfigured ? (
+                <>
+                  Using your configured server-side AI backend (est.{' '}
+                  <strong className="text-amber-300">~${ESTIMATED_OPENAI_MINI_COST_USD.toFixed(4)}/req</strong>). Total est. today:{' '}
+                  <strong className="text-white">${usage.totalEstimatedCostUsd.toFixed(4)}</strong>.
+                </>
+              ) : (
+                <>
+                  <strong className="text-amber-200">Gemini server status unavailable right now:</strong> Safe local drafts work instantly at <strong className="text-emerald-300">$0</strong>. Click Check Status to retry the server connection.
+                </>
+              )}
+            </p>
+            {!geminiReady && !checkingStatus && (
+              <button
+                type="button"
+                onClick={() => void refreshGeminiStatus()}
+                className="inline-flex items-center gap-1 px-2 py-1 rounded bg-white/[0.06] hover:bg-white/[0.12] text-slate-200 border border-white/[0.1] text-[10px] shrink-0"
+              >
+                <RefreshCw className="h-3 w-3" />
+                Check Status
+              </button>
             )}
-          </p>
+          </div>
           <p className="text-slate-400">
             API keys remain strictly server-side and are never stored in browser storage. No lyrics, artist credits, search volumes, or rankings are invented.
           </p>
@@ -608,10 +667,10 @@ export function AiMusicAssistantPanel({
               <span className="text-slate-400">
                 Source:{' '}
                 {draft.source === 'gemini-backend'
-                  ? `Gemini (${draft.model || 'gemini-helium'})`
+                  ? `Gemini Generated Draft (${draft.model || 'gemini-helium'})`
                   : draft.source === 'openai-backend'
-                    ? draft.model || 'OpenAI API'
-                    : 'Local Rule Analyzer ($0)'}
+                    ? `Custom AI Draft (${draft.model || 'server-proxy'})`
+                    : 'Local Safe Draft ($0)'}
               </span>
               <span
                 className={`px-2 py-0.5 rounded border text-[10px] font-medium ${

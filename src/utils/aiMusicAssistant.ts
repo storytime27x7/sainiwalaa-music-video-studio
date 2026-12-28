@@ -352,6 +352,15 @@ function buildAlternativeTitles(
   return unique;
 }
 
+export function stripLegacyPlaceholderValue(value?: string | null): string {
+  const trimmed = (value || '').trim();
+  if (!trimmed) return '';
+  if (/^(midnight echoes|sainiwalaa studio session|acoustic sessions vol\. i|artist name|independent|unknown)$/i.test(trimmed)) {
+    return '';
+  }
+  return trimmed;
+}
+
 /**
  * Safe, zero-cost local analyzer that never invents singer credits, lyrics, facts, or copyright permissions.
  */
@@ -359,12 +368,13 @@ export function buildLocalMusicMetadataDraft(input: SongAnalysisInput): AiMetada
   const { project } = input;
   const uncertainties: string[] = [];
 
-  const userTitle = sanitizeText(input.titleOverride ?? project.textOverlay.title ?? '', 90);
+  const userTitle = sanitizeText(stripLegacyPlaceholderValue(input.titleOverride ?? project.textOverlay.title), 90);
   const fileHint = extractSongFilenameHints(project.audioMeta?.fileName);
+  const cleanProjectName = /^midnight echoes/i.test((project.name || '').trim()) ? '' : sanitizeText(project.name, 70);
   const resolvedTitle =
     userTitle ||
     fileHint ||
-    sanitizeText(project.name, 70) ||
+    cleanProjectName ||
     'Untitled Music Video';
 
   if (!userTitle && fileHint) {
@@ -373,16 +383,14 @@ export function buildLocalMusicMetadataDraft(input: SongAnalysisInput): AiMetada
     uncertainties.push('Song title missing — edit before uploading.');
   }
 
-  const rawArtist = sanitizeText(input.artistOverride ?? project.textOverlay.artist ?? '', 70);
-  const hasRealArtist =
-    Boolean(rawArtist) &&
-    !/^(artist name|independent|unknown)$/i.test(rawArtist);
+  const rawArtist = sanitizeText(stripLegacyPlaceholderValue(input.artistOverride ?? project.textOverlay.artist), 70);
+  const hasRealArtist = Boolean(rawArtist);
   if (!hasRealArtist) {
     uncertainties.push('Singer / artist credit not provided — left blank instead of guessing.');
   }
 
-  const rawAlbum = sanitizeText(input.albumOverride ?? project.textOverlay.album ?? '', 80);
-  const album = /^acoustic sessions vol\. i$/i.test(rawAlbum) ? '' : rawAlbum;
+  const rawAlbum = sanitizeText(stripLegacyPlaceholderValue(input.albumOverride ?? project.textOverlay.album), 80);
+  const album = rawAlbum;
   const lyricsFromProject = (project.captions ?? [])
     .filter((c) => !c.id.startsWith('cue-demo-'))
     .map((c) => c.text)
@@ -639,7 +647,7 @@ export async function requestAiMusicMetadata(
     return {
       draft: buildLocalMusicMetadataDraft(input),
       notice:
-        'Safe local draft generated ($0 API cost). Live ChatGPT/OpenAI generation requires a secure backend endpoint with OPENAI_API_KEY configured on the server.',
+        'Safe local draft generated ($0 API cost). Built-in Gemini runs automatically when connected to the Studio server.',
     };
   }
 
@@ -676,7 +684,7 @@ export async function requestAiMusicMetadata(
   });
 
   if (!res.ok) {
-    throw new Error(`AI backend returned HTTP ${res.status}. Verify server OPENAI_API_KEY, auth, and CORS allowlist.`);
+    throw new Error(`Custom AI backend returned HTTP ${res.status}. Verify server configuration, auth, and CORS allowlist.`);
   }
 
   const data = (await res.json()) as Partial<AiMetadataDraft>;
@@ -709,7 +717,7 @@ export async function requestAiMusicMetadata(
       generatedAt: new Date().toISOString(),
       approved: false,
     },
-    notice: `Generated via secure server-side OpenAI backend (${data.model || 'gpt-4o-mini'}, est. $${cost.toFixed(4)}). Review and approve before uploading.`,
+    notice: `Generated via configured server-side AI backend (${data.model || 'custom-model'}, est. $${cost.toFixed(4)}). Review and approve before uploading.`,
   };
 }
 
@@ -1139,7 +1147,7 @@ export async function checkGeminiBackendStatus(
   fetchFn: typeof fetch = fetch,
 ): Promise<GeminiBackendStatus> {
   try {
-    const res = await fetchFn('/api/gemini/status', { method: 'GET' });
+    const res = await fetchFn('/api/gemini/status', { method: 'GET', cache: 'no-store' });
     if (!res.ok) {
       return { configured: false, model: 'gemini-helium', transcribeModel: 'gemini-3.5-transcribe', dailyLimit: DEFAULT_AI_DAILY_LIMIT };
     }
@@ -1175,9 +1183,9 @@ export async function requestGeminiMusicAnalysis(
 
   const payload = {
     fileName: input.project.audioMeta?.fileName || '',
-    songTitle: input.titleOverride ?? input.project.textOverlay.title ?? '',
-    artist: input.artistOverride ?? input.project.textOverlay.artist ?? '',
-    album: input.albumOverride ?? input.project.textOverlay.album ?? '',
+    songTitle: stripLegacyPlaceholderValue(input.titleOverride ?? input.project.textOverlay.title),
+    artist: stripLegacyPlaceholderValue(input.artistOverride ?? input.project.textOverlay.artist),
+    album: stripLegacyPlaceholderValue(input.albumOverride ?? input.project.textOverlay.album),
     lyrics: lyricsText,
     lyricsSource: lyricsText.trim()
       ? input.lyricsSource === 'transcribed'

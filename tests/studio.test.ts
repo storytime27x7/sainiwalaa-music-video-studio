@@ -149,6 +149,7 @@ import {
   requestAiMusicMetadata,
   requestGeminiMusicAnalysis,
   requestGeminiSeoResearch,
+  stripLegacyPlaceholderValue,
 } from '../src/utils/aiMusicAssistant.ts';
 import {
   ALLOWED_TEMPLATE_IDS,
@@ -4433,5 +4434,45 @@ test('aiMusicAssistant: Instrumental genre, fallback SEO/editing plan, Gemini er
   assert.equal(updated.audioMeta?.fileName, 'morning_flute_instrumental.mp3');
   assert.equal(sampleProject.activeTemplateId, 'static-album-cover', 'Original project must remain unmutated');
 });
+
+test('no fake Midnight Echoes / Studio Session / Acoustic Sessions defaults or stale ChatGPT UI strings remain', () => {
+  const fresh = createNewProject('New Music Video');
+  assert.equal(fresh.textOverlay.title, '');
+  assert.equal(fresh.textOverlay.artist, '');
+  assert.equal(fresh.textOverlay.album, '');
+  assert.equal(fresh.captions.length, 0);
+
+  assert.equal(stripLegacyPlaceholderValue('Midnight Echoes'), '');
+  assert.equal(stripLegacyPlaceholderValue('SAINIWALAA Studio Session'), '');
+  assert.equal(stripLegacyPlaceholderValue('Acoustic Sessions Vol. I'), '');
+  assert.equal(stripLegacyPlaceholderValue('Basant'), 'Basant');
+
+  // Legacy saved project with old fake defaults still infers title from filename cleanly
+  const legacyProject = createNewProject('Midnight Echoes Session');
+  legacyProject.textOverlay.title = 'Midnight Echoes';
+  legacyProject.textOverlay.artist = 'SAINIWALAA Studio Session';
+  legacyProject.textOverlay.album = 'Acoustic Sessions Vol. I';
+  legacyProject.audioMeta = {
+    fileName: 'Aditya Verma - Basant.mp3',
+    duration: 180,
+    fileSize: 3_000_000,
+    sampleRate: 44100,
+    channels: 2,
+    mimeType: 'audio/mpeg',
+    trimStart: 0,
+    trimEnd: 180,
+    volume: 1,
+    peaks: [],
+  };
+  const draft = buildLocalMusicMetadataDraft({ project: legacyProject });
+  assert.ok(!draft.youtubeTitle.includes('Midnight Echoes'));
+  assert.ok(!draft.youtubeDescription.includes('SAINIWALAA Studio Session'));
+  assert.ok(!draft.youtubeDescription.includes('Acoustic Sessions Vol. I'));
+  assert.ok(draft.youtubeTitle.includes('Basant'));
+
+  const panelSource = fs.readFileSync(path.resolve('src/components/AiMusicAssistantPanel.tsx'), 'utf8');
+  assert.ok(!/ChatGPT|OpenAI API/i.test(panelSource), 'Panel UI must not show legacy ChatGPT/OpenAI wording');
+});
+
 
 

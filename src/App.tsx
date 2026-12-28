@@ -89,12 +89,13 @@ import {
   setActiveProjectId,
   syncDynamicTimelineTracks,
 } from './utils/projectStorage';
+import { extractSongFilenameHints } from './utils/aiMusicAssistant';
 
 export default function App() {
   const [settings, setSettings] = useState<StudioSettings>(() => loadSettingsFromStorage());
   const [projects, setProjects] = useState<StudioProject[]>(() => {
     const stored = loadProjectsFromStorage();
-    return stored.length > 0 ? stored : [createNewProject('Midnight Echoes Session')];
+    return stored.length > 0 ? stored : [createNewProject('New Music Video')];
   });
   const [activeId, setActiveId] = useState<string>(() => {
     const stored = loadProjectsFromStorage();
@@ -580,24 +581,43 @@ export default function App() {
       void saveProjectMedia(resolvedActiveProject.id, 'audio', file, file.name);
     }
 
-    updateActiveProject((p) => ({
-      ...p,
-      audioMeta: {
-        fileName: file.name,
-        fileSize: file.size,
-        mimeType: file.type || 'audio/mpeg',
-        duration,
-        sampleRate: buffer.sampleRate,
-        channels: buffer.numberOfChannels,
-        trimStart: 0,
-        trimEnd: duration,
-        volume: p.audioMeta?.volume ?? 0.9,
-        peaks,
-        songBoundaries: extraMeta?.songBoundaries,
-        songLabels: extraMeta?.songLabels,
-      },
-      tracks: createDefaultTracks(duration),
-    }));
+    updateActiveProject((p) => {
+      const isDifferentSong =
+        !p.audioMeta ||
+        p.audioMeta.fileName !== file.name ||
+        p.audioMeta.fileSize !== file.size;
+      const inferredTitle = extractSongFilenameHints(file.name);
+      return {
+        ...p,
+        audioMeta: {
+          fileName: file.name,
+          fileSize: file.size,
+          mimeType: file.type || 'audio/mpeg',
+          duration,
+          sampleRate: buffer.sampleRate,
+          channels: buffer.numberOfChannels,
+          trimStart: 0,
+          trimEnd: duration,
+          volume: p.audioMeta?.volume ?? 0.9,
+          peaks,
+          songBoundaries: extraMeta?.songBoundaries,
+          songLabels: extraMeta?.songLabels,
+        },
+        // Never reuse previous song's AI metadata, fake credits, or old lyrics
+        aiMetadata: isDifferentSong ? undefined : p.aiMetadata,
+        textOverlay: isDifferentSong
+          ? {
+              ...p.textOverlay,
+              title: inferredTitle,
+              artist: '',
+              album: '',
+              subtitle: '',
+            }
+          : p.textOverlay,
+        captions: isDifferentSong ? [] : p.captions,
+        tracks: createDefaultTracks(duration),
+      };
+    });
   };
 
   const handleRemoveAudio = () => {
@@ -609,6 +629,22 @@ export default function App() {
     updateActiveProject((p) => ({
       ...p,
       audioMeta: null,
+      aiMetadata: undefined,
+      textOverlay: {
+        ...p.textOverlay,
+        title:
+          /^(midnight echoes|untitled)$/i.test((p.textOverlay.title || '').trim())
+            ? ''
+            : p.textOverlay.title,
+        artist:
+          /^(sainiwalaa studio session)$/i.test((p.textOverlay.artist || '').trim())
+            ? ''
+            : p.textOverlay.artist,
+        album:
+          /^(acoustic sessions vol\. i)$/i.test((p.textOverlay.album || '').trim())
+            ? ''
+            : p.textOverlay.album,
+      },
       tracks: createDefaultTracks(180),
     }));
   };
@@ -1033,7 +1069,10 @@ export default function App() {
         shortFormDurationSec: nextPreset,
         textOverlay: {
           ...p.textOverlay,
-          title: sample && p.textOverlay.title === 'Midnight Echoes' ? sample : p.textOverlay.title,
+          title:
+            sample && (!p.textOverlay.title?.trim() || p.textOverlay.title === 'Midnight Echoes')
+              ? sample
+              : p.textOverlay.title,
         },
       };
       return applyShortFormDurationToProject(updated, nextPreset, audioEngine.getBuffer()?.duration);
@@ -1721,7 +1760,7 @@ export default function App() {
                 setCurrentAbsoluteTime(0);
                 revokeHydratedUrls();
                 void clearAllProjectMedia();
-                const fresh = createNewProject('Studio Session 1');
+                const fresh = createNewProject('New Music Video');
                 setProjects([fresh]);
                 setActiveId(fresh.id);
                 saveProjectsToStorage([fresh]);
