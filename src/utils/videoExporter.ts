@@ -1256,8 +1256,10 @@ async function exportWithWebCodecs(params: {
     });
     checkAbort();
 
+    const bgTrackOn = project.tracks.find((t) => t.id === 'bgMusic')?.enabled ?? true;
     const hasBgMix = Boolean(
       bgMusicBuffer &&
+        bgTrackOn &&
         project.bgMusicConfig?.enabled &&
         !project.bgMusicConfig.muted &&
         project.bgMusicConfig.volume > 0,
@@ -1684,8 +1686,10 @@ async function exportWithFfmpegWasm(params: {
   });
   checkAbort();
 
+  const bgTrackOnFfmpeg = project.tracks.find((t) => t.id === 'bgMusic')?.enabled ?? true;
   const hasBgMixFfmpeg = Boolean(
     bgMusicBuffer &&
+      bgTrackOnFfmpeg &&
       project.bgMusicConfig?.enabled &&
       !project.bgMusicConfig.muted &&
       project.bgMusicConfig.volume > 0,

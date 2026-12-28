@@ -40,8 +40,11 @@ import {
   reorderLayers,
 } from '../src/utils/easing.ts';
 import {
+  BGM_QUICK_VOLUME_PRESETS,
+  RECOMMENDED_MIX_VOLUMES,
   computeBgFadeGain,
   computeBgGainSchedule,
+  getBgmStatusInfo,
   mixStudioExportAudioWav,
   mixStudioExportStereoPcm,
 } from '../src/utils/audioAnalysis.ts';
@@ -4472,6 +4475,200 @@ test('no fake Midnight Echoes / Studio Session / Acoustic Sessions defaults or s
 
   const panelSource = fs.readFileSync(path.resolve('src/components/AiMusicAssistantPanel.tsx'), 'utf8');
   assert.ok(!/ChatGPT|OpenAI API/i.test(panelSource), 'Panel UI must not show legacy ChatGPT/OpenAI wording');
+});
+
+test('BGM presets, Recommended Mix, and status indicator cover active/muted/none accurately', () => {
+  assert.deepEqual([...BGM_QUICK_VOLUME_PRESETS], [0, 0.1, 0.2, 0.3, 0.5, 0.75, 1.0]);
+  assert.deepEqual(RECOMMENDED_MIX_VOLUMES, { main: 1.0, bgm: 0.2 });
+
+  const baseBg = {
+    fileName: 'The Soundlings - DaDaDum.mp3',
+    fileSize: 2_400_000,
+    mimeType: 'audio/mpeg',
+    duration: 99.71,
+    volume: 0.35,
+    muted: false,
+    enabled: true,
+    loop: true,
+    trimStart: 0,
+    trimEnd: 99.71,
+    fadeIn: 0,
+    fadeOut: 0,
+  };
+
+  assert.deepEqual(getBgmStatusInfo(null, false, true), {
+    status: 'none',
+    label: 'No BGM Added',
+    trackName: null,
+    volumePercent: 0,
+    includedInExport: false,
+  });
+  assert.deepEqual(getBgmStatusInfo(baseBg, false, true), {
+    status: 'none',
+    label: 'No BGM Added',
+    trackName: null,
+    volumePercent: 0,
+    includedInExport: false,
+  });
+
+  const active = getBgmStatusInfo({ ...baseBg, volume: 0.2 }, true, true);
+  assert.equal(active.status, 'active');
+  assert.equal(active.label, 'BGM Active');
+  assert.equal(active.trackName, 'The Soundlings - DaDaDum.mp3');
+  assert.equal(active.volumePercent, 20);
+  assert.equal(active.includedInExport, true);
+
+  assert.equal(getBgmStatusInfo({ ...baseBg, muted: true }, true, true).status, 'muted');
+  assert.equal(getBgmStatusInfo({ ...baseBg, muted: true }, true, true).label, 'BGM Muted');
+  assert.equal(getBgmStatusInfo({ ...baseBg, muted: true }, true, true).includedInExport, false);
+  assert.equal(getBgmStatusInfo({ ...baseBg, volume: 0 }, true, true).status, 'muted');
+  assert.equal(getBgmStatusInfo({ ...baseBg, enabled: false }, true, true).status, 'muted');
+  assert.equal(getBgmStatusInfo(baseBg, true, false).status, 'muted');
+});
+
+test('BGM export mix verifies all 5 volume combinations, mute exclusion, and soft-clip limiting', () => {
+  const sampleRate = 44100;
+  const durationSec = 1.0;
+  const samples = Math.floor(sampleRate * durationSec);
+  const mainFreq = 440;
+  const bgmFreq = 1100;
+  const baseAmp = 0.55;
+
+  const makeSinePcm = (freq: number, amp: number) => {
+    const left = new Float32Array(samples);
+    const right = new Float32Array(samples);
+    for (let i = 0; i < samples; i++) {
+      const v = amp * Math.sin((2 * Math.PI * freq * i) / sampleRate);
+      left[i] = v;
+      right[i] = v;
+    }
+    return { left, right, sampleRate, duration: durationSec };
+  };
+
+  const measureToneAmp = (buf: Float32Array, freq: number): number => {
+    let re = 0;
+    let im = 0;
+    for (let i = 0; i < buf.length; i++) {
+      const angle = (2 * Math.PI * freq * i) / sampleRate;
+      re += buf[i] * Math.cos(angle);
+      im -= buf[i] * Math.sin(angle);
+    }
+    return (2 * Math.hypot(re, im)) / buf.length;
+  };
+
+  const mainPcm = makeSinePcm(mainFreq, baseAmp);
+  const bgmPcm = makeSinePcm(bgmFreq, baseAmp);
+
+  const runMix = (mainVolume: number, bgmVolume: number, bgmMuted = false) =>
+    mixStudioExportStereoPcm({
+      mainPcm,
+      mainTrimStart: 0,
+      mainTrimEnd: durationSec,
+      mainVolume,
+      mainMuted: false,
+      bgMusic: {
+        pcm: bgmPcm,
+        config: {
+          fileName: 'test-bgm.mp3',
+          fileSize: 256_000,
+          mimeType: 'audio/mpeg',
+          duration: durationSec,
+          volume: bgmVolume,
+          muted: bgmMuted,
+          enabled: true,
+          loop: false,
+          trimStart: 0,
+          trimEnd: durationSec,
+          fadeIn: 0,
+          fadeOut: 0,
+        },
+      },
+      sampleRate,
+      segmentStartSec: 0,
+      segmentDurationSec: durationSec,
+      totalDurationSec: durationSec,
+    });
+
+  const combos = [
+    { label: 'Original 100%, BGM 20%', main: 1.0, bgm: 0.2 },
+    { label: 'Original 100%, BGM 10%', main: 1.0, bgm: 0.1 },
+    { label: 'Original 100%, BGM 0%', main: 1.0, bgm: 0.0 },
+    { label: 'Original 70%, BGM 30%', main: 0.7, bgm: 0.3 },
+    { label: 'Original 100%, BGM 100%', main: 1.0, bgm: 1.0 },
+  ];
+
+  const results = combos.map((c) => {
+    const out = runMix(c.main, c.bgm);
+    const mainAmp = measureToneAmp(out.left, mainFreq);
+    const bgmAmp = measureToneAmp(out.left, bgmFreq);
+    let peak = 0;
+    for (let i = 0; i < out.left.length; i++) {
+      peak = Math.max(peak, Math.abs(out.left[i]), Math.abs(out.right[i]));
+    }
+    return { ...c, mainAmp, bgmAmp, peak, out };
+  });
+
+  // Combinations 1–4 remain below the 0.96 limiter threshold so tone amplitudes match linearly
+  for (const r of results.slice(0, 4)) {
+    const expectedMain = baseAmp * r.main;
+    const expectedBgm = baseAmp * r.bgm;
+    assert.ok(
+      Math.abs(r.mainAmp - expectedMain) < 0.005,
+      `${r.label}: expected main amp ~${expectedMain.toFixed(4)}, got ${r.mainAmp.toFixed(4)}`,
+    );
+    assert.ok(
+      Math.abs(r.bgmAmp - expectedBgm) < 0.005,
+      `${r.label}: expected BGM amp ~${expectedBgm.toFixed(4)}, got ${r.bgmAmp.toFixed(4)}`,
+    );
+    assert.ok(r.peak <= 0.96, `${r.label}: unexpected clipping peak ${r.peak.toFixed(4)}`);
+  }
+
+  // Combination 3 (0% BGM) matches solo main and has zero BGM bleed
+  const zeroBgm = results[2];
+  assert.ok(zeroBgm.bgmAmp < 1e-5, `BGM 0% leaked amplitude ${zeroBgm.bgmAmp}`);
+
+  // Combination 5 (100% / 100%, raw peak 1.10) engages soft-clip limiter cleanly <= 1.0
+  const fullMix = results[4];
+  assert.ok(fullMix.peak <= 1.0 && fullMix.peak > 0.78, `Soft-clip peak out of range: ${fullMix.peak}`);
+  assert.ok(fullMix.mainAmp > 0.5 && fullMix.bgmAmp > 0.5, 'Both 100% tracks must remain strongly present');
+  assert.ok(Math.abs(fullMix.mainAmp - fullMix.bgmAmp) < 0.005, '100%/100% mix should balance both sources equally');
+
+  // Muted BGM (even with volume 50%) is bit-identical to BGM 0%
+  const mutedOut = runMix(1.0, 0.5, true);
+  assert.deepEqual(mutedOut.left, zeroBgm.out.left);
+  assert.deepEqual(mutedOut.right, zeroBgm.out.right);
+
+  console.log(
+    '[BGM_MIX_VERIFICATION]',
+    JSON.stringify(
+      results.map((r) => ({
+        label: r.label,
+        mainAmp: Number(r.mainAmp.toFixed(4)),
+        bgmAmp: Number(r.bgmAmp.toFixed(4)),
+        mainPctOfBase: Number(((r.mainAmp / baseAmp) * 100).toFixed(1)),
+        bgmPctOfBase: Number(((r.bgmAmp / baseAmp) * 100).toFixed(1)),
+        peak: Number(r.peak.toFixed(4)),
+      })),
+    ),
+  );
+});
+
+test('BGM UI controls, status indicators, and export parity wiring are present', () => {
+  const toolbarSrc = fs.readFileSync(path.resolve('src/components/StudioQuickToolsBar.tsx'), 'utf8');
+  assert.ok(toolbarSrc.includes('Recommended Mix'), 'Toolbar must include Recommended Mix button');
+  assert.ok(toolbarSrc.includes('BGM_QUICK_VOLUME_PRESETS'), 'Toolbar must render quick volume presets');
+  assert.ok(toolbarSrc.includes('getBgmStatusInfo'), 'Toolbar must derive status from getBgmStatusInfo');
+  assert.ok(toolbarSrc.includes('Original Song Volume'), 'Toolbar must show Original Song Volume label');
+
+  const exportPanelSrc = fs.readFileSync(path.resolve('src/components/ExportPanel.tsx'), 'utf8');
+  assert.ok(exportPanelSrc.includes('getBgmStatusInfo'), 'ExportPanel must derive status from getBgmStatusInfo');
+  assert.ok(exportPanelSrc.includes('Export Audio Mix'), 'ExportPanel must show Export Audio Mix summary');
+  assert.ok(exportPanelSrc.includes('mainExportVolPct'), 'ExportPanel cache key must track main song volume');
+  assert.ok(exportPanelSrc.includes('bgmNameSig'), 'ExportPanel cache key must track BGM track filename');
+
+  const exporterSrc = fs.readFileSync(path.resolve('src/utils/videoExporter.ts'), 'utf8');
+  const bgTrackChecks = exporterSrc.match(/bgTrackOn/g) ?? [];
+  assert.ok(bgTrackChecks.length >= 2, 'Both WebCodecs and FFmpeg export paths must respect bgTrackOn');
 });
 
 

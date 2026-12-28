@@ -1312,6 +1312,59 @@ export function mixStudioExportAudioWav(params: StudioExportAudioMixParams): Uin
   return encodeStereoPcmToWav(mixed.left, mixed.right, sr);
 }
 
+export const BGM_QUICK_VOLUME_PRESETS = [0, 0.1, 0.2, 0.3, 0.5, 0.75, 1.0] as const;
+
+export const RECOMMENDED_MIX_VOLUMES = {
+  main: 1.0,
+  bgm: 0.2,
+} as const;
+
+export type BgmStatusKind = 'active' | 'muted' | 'none';
+
+export interface BgmStatusInfo {
+  status: BgmStatusKind;
+  label: 'BGM Active' | 'BGM Muted' | 'No BGM Added';
+  trackName: string | null;
+  volumePercent: number;
+  includedInExport: boolean;
+}
+
+/**
+ * Single source of truth for BGM status across toolbar, mixer drawer, export summary, and MP4 export.
+ */
+export function getBgmStatusInfo(
+  bgConfig?: BgMusicConfig | null,
+  hasBgBuffer = true,
+  bgTrackEnabled = true,
+): BgmStatusInfo {
+  if (!bgConfig || !hasBgBuffer) {
+    return {
+      status: 'none',
+      label: 'No BGM Added',
+      trackName: null,
+      volumePercent: 0,
+      includedInExport: false,
+    };
+  }
+  const volumePercent = Math.round(Math.max(0, Math.min(1.5, bgConfig.volume)) * 100);
+  if (!bgConfig.enabled || !bgTrackEnabled || bgConfig.muted || bgConfig.volume <= 0) {
+    return {
+      status: 'muted',
+      label: 'BGM Muted',
+      trackName: bgConfig.fileName,
+      volumePercent,
+      includedInExport: false,
+    };
+  }
+  return {
+    status: 'active',
+    label: 'BGM Active',
+    trackName: bgConfig.fileName,
+    volumePercent,
+    includedInExport: true,
+  };
+}
+
 /**
  * Exact instantaneous Background Music gain matching the export fade envelope.
  * Prevents seek jumps inside the fade-in or fade-out windows.
@@ -1439,7 +1492,7 @@ export class CompanionAudioPlayer {
     if (!ctx) return;
     const { timelineSec, totalDurationSec, bgConfig, sfxConfig } = params;
 
-    if (this.bgBuffer && bgConfig?.enabled && !bgConfig.muted && bgConfig.volume > 0) {
+    if (this.bgBuffer && bgConfig?.enabled) {
       const trimStart = Math.max(0, Math.min(this.bgBuffer.duration - 0.1, bgConfig.trimStart));
       const trimEnd = Math.max(
         trimStart + 0.1,
@@ -1456,7 +1509,8 @@ export class CompanionAudioPlayer {
           src.loopEnd = trimEnd;
         }
         const gain = ctx.createGain();
-        const targetVol = Math.max(0, Math.min(1.5, bgConfig.volume));
+        // Create node even when muted or 0% so live unmute / volume slider drag takes effect immediately
+        const targetVol = bgConfig.muted ? 0 : Math.max(0, Math.min(1.5, bgConfig.volume));
         const now = ctx.currentTime;
         const fadeIn = Math.max(0, bgConfig.fadeIn);
         const fadeOut = Math.max(0, bgConfig.fadeOut);

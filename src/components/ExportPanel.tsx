@@ -43,6 +43,7 @@ import {
   saveRenderSegmentBlob,
 } from '../utils/segmentStorage';
 import { formatTime } from '../utils/srt';
+import { getBgmStatusInfo } from '../utils/audioAnalysis';
 import {
   LONG_VIDEO_EXPORT_PRESETS,
   SegmentRenderError,
@@ -260,7 +261,13 @@ export function ExportPanel({
   });
   const spec = FORMAT_SPECS[format];
   const capabilities = getExportCapabilities();
-  const mixSig = `${project.mainAudioMuted ? 'm1' : 'm0'}_bg${project.bgMusicConfig?.enabled && !project.bgMusicConfig.muted ? Math.round(project.bgMusicConfig.volume * 100) : 0}_sfx${project.sfxConfig?.enabled && !project.sfxConfig.muted ? Math.round(project.sfxConfig.volume * 100) : 0}_cd${project.cartoonDanceConfig?.enabled ? project.cartoonDanceConfig.style : 'none'}_fx${project.videoEffectPresets?.activePresets?.length ?? 0}`;
+  const bgTrackOnExport = project.tracks.find((t) => t.id === 'bgMusic')?.enabled ?? true;
+  const bgmExportStatus = getBgmStatusInfo(project.bgMusicConfig, Boolean(bgMusicBuffer), bgTrackOnExport);
+  const mainExportVolPct = project.mainAudioMuted
+    ? 0
+    : Math.round((project.audioMeta?.volume ?? 0.9) * 100);
+  const bgmNameSig = (project.bgMusicConfig?.fileName || '').replace(/[^a-zA-Z0-9]/g, '').slice(0, 12);
+  const mixSig = `${project.mainAudioMuted ? 'm1' : 'm0'}_mv${mainExportVolPct}_bg${bgmExportStatus.includedInExport ? bgmExportStatus.volumePercent : 0}_${bgmNameSig}_sfx${project.sfxConfig?.enabled && !project.sfxConfig.muted ? Math.round(project.sfxConfig.volume * 100) : 0}_cd${project.cartoonDanceConfig?.enabled ? project.cartoonDanceConfig.style : 'none'}_fx${project.videoEffectPresets?.activePresets?.length ?? 0}`;
   const configKey = `${project.id}_${format}_${resolution}_${fps}_${normalizedQuality}_${plan.estimatedVideoKbps}_${plan.audioKbps}_${plan.totalSegments}_${Math.round(duration)}_${mixSig}`;
   const canResume =
     savedSegmentCount > 0 &&
@@ -706,6 +713,34 @@ export function ExportPanel({
                   : 'Standard 2D Canvas'}
             </span>
           </div>
+        </div>
+        {/* Audio Mix Parity Readout */}
+        <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-white/[0.06] text-[11px]">
+          <span className="text-slate-400">Export Audio Mix:</span>
+          <span
+            className={`px-2 py-0.5 rounded-md font-mono border ${
+              !project.mainAudioMuted && mainExportVolPct > 0
+                ? 'bg-amber-500/15 border-amber-500/30 text-amber-200'
+                : 'bg-white/[0.04] border-white/[0.08] text-slate-400'
+            }`}
+          >
+            Original: {project.mainAudioMuted ? 'Muted (0%)' : `${mainExportVolPct}%`}
+          </span>
+          <span
+            className={`px-2 py-0.5 rounded-md font-mono border truncate max-w-[320px] ${
+              bgmExportStatus.status === 'active'
+                ? 'bg-emerald-500/15 border-emerald-500/30 text-emerald-200'
+                : bgmExportStatus.status === 'muted'
+                  ? 'bg-rose-500/15 border-rose-500/30 text-rose-200'
+                  : 'bg-white/[0.04] border-white/[0.08] text-slate-400'
+            }`}
+          >
+            {bgmExportStatus.status === 'active'
+              ? `${bgmExportStatus.label} · ${bgmExportStatus.trackName} (${bgmExportStatus.volumePercent}%)`
+              : bgmExportStatus.status === 'muted'
+                ? `${bgmExportStatus.label} · ${bgmExportStatus.trackName}`
+                : bgmExportStatus.label}
+          </span>
         </div>
         <p className="text-[10px] text-slate-500">
           {plan.ramEstimateNote}

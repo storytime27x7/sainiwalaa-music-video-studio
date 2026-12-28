@@ -48,6 +48,11 @@ import {
   type MissingBuiltInMusicTrack,
 } from '../utils/builtInMusicLibrary';
 import { BuiltInMusicLibraryPanel } from './BuiltInMusicLibraryPanel';
+import {
+  BGM_QUICK_VOLUME_PRESETS,
+  RECOMMENDED_MIX_VOLUMES,
+  getBgmStatusInfo,
+} from '../utils/audioAnalysis';
 
 export type QuickToolTab = 'none' | 'bg-music' | 'cartoon-dance' | 'video-effects';
 
@@ -234,9 +239,32 @@ export function StudioQuickToolsBar({
   const danceCfg = project.cartoonDanceConfig ?? createDefaultCartoonDanceConfig(false);
   const fxCfg = project.videoEffectPresets ?? createDefaultVideoEffectPresetsConfig();
 
-  const activeBgCount = bgCfg?.enabled && !bgCfg.muted && hasBgMusicBuffer ? 1 : 0;
+  const bgTrackOn = project.tracks.find((t) => t.id === 'bgMusic')?.enabled ?? true;
+  const bgmStatus = getBgmStatusInfo(bgCfg, hasBgMusicBuffer, bgTrackOn);
+  const activeBgCount = bgmStatus.includedInExport ? 1 : 0;
   const activeSfxCount = sfxCfg?.enabled && !sfxCfg.muted && hasSfxBuffer ? 1 : 0;
   const activeFxCount = fxCfg.activePresets.length;
+
+  const handleApplyRecommendedMix = () => {
+    setErrorMsg(null);
+    if (hasAudioBuffer) {
+      if (mainMuted) onToggleMainAudioMute();
+      onUpdateMainAudioVolume(RECOMMENDED_MIX_VOLUMES.main);
+    }
+    if (bgCfg) {
+      onUpdateBgMusicConfig({
+        enabled: true,
+        muted: false,
+        volume: RECOMMENDED_MIX_VOLUMES.bgm,
+      });
+    }
+    setBusyMsg(
+      bgCfg
+        ? `Recommended Mix applied: Original Song ${Math.round(RECOMMENDED_MIX_VOLUMES.main * 100)}%, BGM ${Math.round(RECOMMENDED_MIX_VOLUMES.bgm * 100)}%.`
+        : `Original Song set to ${Math.round(RECOMMENDED_MIX_VOLUMES.main * 100)}%. Add a BGM track to balance both.`,
+    );
+    window.setTimeout(() => setBusyMsg(null), 2600);
+  };
 
   const toggleTab = (tab: QuickToolTab) => {
     setErrorMsg(null);
@@ -357,18 +385,20 @@ export function StudioQuickToolsBar({
               className={`text-[10px] font-mono px-1.5 py-0.5 rounded-md shrink-0 ${
                 openTab === 'bg-music'
                   ? 'bg-slate-950/15 text-slate-950'
-                  : activeBgCount || activeSfxCount
+                  : bgmStatus.status === 'active'
                     ? 'bg-emerald-500/25 text-emerald-200'
-                    : 'bg-white/[0.06] text-slate-400'
+                    : bgmStatus.status === 'muted'
+                      ? 'bg-rose-500/20 text-rose-200'
+                      : 'bg-white/[0.06] text-slate-400'
               }`}
             >
-              {activeBgCount
-                ? activeSfxCount
-                  ? 'BG + FX'
-                  : 'Active'
-                : builtInTracks.length > 0
-                  ? `${builtInTracks.length} Tracks`
-                  : 'Add'}
+              {bgmStatus.status === 'active'
+                ? `${bgmStatus.volumePercent}%${activeSfxCount ? ' + FX' : ''}`
+                : bgmStatus.status === 'muted'
+                  ? 'Muted'
+                  : builtInTracks.length > 0
+                    ? `${builtInTracks.length} Tracks`
+                    : 'No BGM'}
             </span>
           </button>
 
@@ -440,20 +470,27 @@ export function StudioQuickToolsBar({
                   : 'bg-white/[0.04] border-white/[0.08] text-slate-400'
               }`}
             >
-              {hasAudioBuffer ? (mainMuted ? 'Main (Muted)' : 'Original Song') : 'No Main Song'}
+              {hasAudioBuffer
+                ? mainMuted
+                  ? 'Original: Muted'
+                  : `Original: ${Math.round(mainVolume * 100)}%`
+                : 'No Main Song'}
             </span>
-            {bgCfg && (
-              <span
-                className={`px-2 py-0.5 rounded-md border truncate max-w-[180px] ${
-                  bgCfg.enabled && !bgCfg.muted && hasBgMusicBuffer
-                    ? 'bg-emerald-500/15 border-emerald-500/30 text-emerald-200'
+            <span
+              className={`px-2 py-0.5 rounded-md border truncate max-w-[260px] ${
+                bgmStatus.status === 'active'
+                  ? 'bg-emerald-500/15 border-emerald-500/30 text-emerald-200'
+                  : bgmStatus.status === 'muted'
+                    ? 'bg-rose-500/15 border-rose-500/30 text-rose-200'
                     : 'bg-white/[0.04] border-white/[0.08] text-slate-400'
-                }`}
-              >
-                BG: {bgCfg.fileName}
-                {bgCfg.loop ? ' (Loop)' : ''}
-              </span>
-            )}
+              }`}
+            >
+              {bgmStatus.status === 'active'
+                ? `BGM Active · ${bgmStatus.trackName} (${bgmStatus.volumePercent}%)`
+                : bgmStatus.status === 'muted'
+                  ? `BGM Muted · ${bgmStatus.trackName}`
+                  : 'No BGM Added'}
+            </span>
             {sfxCfg && (
               <span
                 className={`px-2 py-0.5 rounded-md border truncate max-w-[140px] ${
@@ -505,34 +542,46 @@ export function StudioQuickToolsBar({
       {/* BACKGROUND MUSIC DRAWER */}
       {openTab === 'bg-music' && (
         <div className="rounded-xl bg-[#080C17] border border-white/[0.08] p-3.5 space-y-4">
-          <div className="flex items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
               <h3 className="text-sm font-semibold text-white">Background Music & Audio Mix</h3>
               <p className="text-[11px] text-slate-400">
-                Original song stays intact. Add MP3/WAV background music, adjust volumes, trim, loop & fade.
+                Balance Original Song and Background Music independently. Preview and exported MP4 share these exact settings.
               </p>
             </div>
-            <button
-              type="button"
-              onClick={() => setOpenTab('none')}
-              aria-label="Close Background Music panel"
-              className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-white/[0.06]"
-            >
-              <X className="h-4 w-4" />
-            </button>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={handleApplyRecommendedMix}
+                disabled={!hasAudioBuffer && !bgCfg}
+                title="Sets Original Song to 100% and Background Music to 20% (unmutes both)"
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[11px] font-semibold bg-amber-400/15 hover:bg-amber-400/25 text-amber-200 border border-amber-400/35 disabled:opacity-40 cursor-pointer"
+              >
+                <Sparkles className="h-3.5 w-3.5" />
+                Recommended Mix (100% / 20%)
+              </button>
+              <button
+                type="button"
+                onClick={() => setOpenTab('none')}
+                aria-label="Close Background Music panel"
+                className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-white/[0.06]"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
           </div>
 
           {/* Independent Volume: Original Song */}
           <div className="rounded-lg bg-[#0D1322] border border-white/[0.07] p-3 space-y-2">
             <div className="flex items-center justify-between gap-2">
-              <span className="text-xs font-semibold text-amber-300">
-                1. Original Song {project.audioMeta ? `· ${project.audioMeta.fileName}` : '(Not added yet)'}
+              <span className="text-xs font-semibold text-amber-300 truncate">
+                1. Original Song Volume {project.audioMeta ? `· ${project.audioMeta.fileName}` : '(Not added yet)'}
               </span>
               <button
                 type="button"
                 onClick={onToggleMainAudioMute}
                 disabled={!hasAudioBuffer}
-                className={`inline-flex items-center gap-1 px-2 py-1 rounded-md text-[11px] border disabled:opacity-40 cursor-pointer ${
+                className={`inline-flex items-center gap-1 px-2 py-1 rounded-md text-[11px] border disabled:opacity-40 cursor-pointer shrink-0 ${
                   mainMuted
                     ? 'bg-rose-500/15 border-rose-500/35 text-rose-200'
                     : 'bg-white/[0.05] border-white/[0.08] text-slate-200'
@@ -546,16 +595,17 @@ export function StudioQuickToolsBar({
               <span className="text-[11px] text-slate-400 w-16 shrink-0">Volume</span>
               <input
                 type="range"
+                aria-label="Original Song Volume"
                 min={0}
-                max={1.25}
+                max={1}
                 step={0.01}
-                value={mainVolume}
+                value={Math.min(1, Math.max(0, mainVolume))}
                 disabled={!hasAudioBuffer}
                 onChange={(e) => onUpdateMainAudioVolume(parseFloat(e.target.value))}
                 className="flex-1 accent-amber-400"
               />
-              <span className="text-[11px] font-mono text-slate-200 w-10 text-right tabular-nums">
-                {Math.round(mainVolume * 100)}%
+              <span className="text-[11px] font-mono text-slate-200 w-11 text-right tabular-nums">
+                {mainMuted ? '0%' : `${Math.round(mainVolume * 100)}%`}
               </span>
             </div>
           </div>
@@ -563,9 +613,23 @@ export function StudioQuickToolsBar({
           {/* Background Music Track */}
           <div className="rounded-lg bg-[#0D1322] border border-white/[0.07] p-3 space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <span className="text-xs font-semibold text-emerald-300">
-                2. Background Music (MP3 / WAV)
-              </span>
+              <div className="flex flex-wrap items-center gap-2 min-w-0">
+                <span className="text-xs font-semibold text-emerald-300">
+                  2. Background Music Volume (MP3 / WAV)
+                </span>
+                <span
+                  className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-mono border ${
+                    bgmStatus.status === 'active'
+                      ? 'bg-emerald-500/15 border-emerald-500/35 text-emerald-200'
+                      : bgmStatus.status === 'muted'
+                        ? 'bg-rose-500/15 border-rose-500/35 text-rose-200'
+                        : 'bg-white/[0.05] border-white/[0.1] text-slate-400'
+                  }`}
+                >
+                  {bgmStatus.label}
+                  {bgmStatus.status === 'active' ? ` · ${bgmStatus.volumePercent}%` : ''}
+                </span>
+              </div>
               <div className="flex flex-wrap items-center gap-1.5">
                 {bgCfg && (
                   <button
@@ -697,21 +761,56 @@ export function StudioQuickToolsBar({
                   );
                 })()}
 
-                {/* BG Volume */}
-                <div className="flex items-center gap-3">
-                  <span className="text-[11px] text-slate-400 w-20 shrink-0">BG Volume</span>
-                  <input
-                    type="range"
-                    min={0}
-                    max={1.25}
-                    step={0.01}
-                    value={bgCfg.volume}
-                    onChange={(e) => onUpdateBgMusicConfig({ volume: parseFloat(e.target.value) })}
-                    className="flex-1 accent-emerald-400"
-                  />
-                  <span className="text-[11px] font-mono text-slate-200 w-10 text-right tabular-nums">
-                    {Math.round(bgCfg.volume * 100)}%
-                  </span>
+                {/* BG Volume (0% - 100%) + Quick Presets */}
+                <div className="space-y-2">
+                  <div className="flex items-center gap-3">
+                    <span className="text-[11px] text-slate-400 w-24 shrink-0">BGM Volume</span>
+                    <input
+                      type="range"
+                      aria-label="Background Music Volume"
+                      min={0}
+                      max={1}
+                      step={0.01}
+                      value={Math.min(1, Math.max(0, bgCfg.volume))}
+                      onChange={(e) => {
+                        const nextVol = parseFloat(e.target.value);
+                        onUpdateBgMusicConfig({
+                          volume: nextVol,
+                          muted: nextVol === 0 ? bgCfg.muted : false,
+                        });
+                      }}
+                      className="flex-1 accent-emerald-400"
+                    />
+                    <span className="text-[11px] font-mono text-slate-200 w-11 text-right tabular-nums">
+                      {bgCfg.muted ? '0%' : `${Math.round(bgCfg.volume * 100)}%`}
+                    </span>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="text-[10px] text-slate-400 mr-1">Quick:</span>
+                    {BGM_QUICK_VOLUME_PRESETS.map((preset) => {
+                      const pct = Math.round(preset * 100);
+                      const isSelected = !bgCfg.muted && Math.round(bgCfg.volume * 100) === pct;
+                      return (
+                        <button
+                          key={pct}
+                          type="button"
+                          onClick={() =>
+                            onUpdateBgMusicConfig({
+                              volume: preset,
+                              muted: preset === 0 ? true : false,
+                            })
+                          }
+                          className={`px-2 py-0.5 rounded-md text-[10px] font-mono border transition-colors cursor-pointer ${
+                            isSelected
+                              ? 'bg-emerald-400 text-slate-950 border-emerald-300 font-semibold'
+                              : 'bg-[#080C17] text-slate-300 border-white/[0.1] hover:border-emerald-400/50'
+                          }`}
+                        >
+                          {pct}%
+                        </button>
+                      );
+                    })}
+                  </div>
                 </div>
 
                 {/* Trim Start / End */}

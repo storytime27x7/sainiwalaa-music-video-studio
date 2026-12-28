@@ -696,11 +696,15 @@ export default function App() {
     const trimEnd = proj.audioMeta?.trimEnd ?? Math.max(trimStart + 1, audioEngine.getBuffer()?.duration ?? 90);
     const totalDur = Math.max(0.5, trimEnd - trimStart);
     const relTime = Math.max(0, absTimeSec - trimStart);
+    const bgTrackOn = proj.tracks.find((t) => t.id === 'bgMusic')?.enabled ?? true;
+    const effectiveBgConfig = proj.bgMusicConfig
+      ? { ...proj.bgMusicConfig, enabled: proj.bgMusicConfig.enabled && bgTrackOn }
+      : undefined;
     companionAudio.attachContext(audioEngine.getAudioContext());
     companionAudio.startSynced({
       timelineSec: relTime,
       totalDurationSec: totalDur,
-      bgConfig: proj.bgMusicConfig,
+      bgConfig: effectiveBgConfig,
       sfxConfig: proj.sfxConfig,
     });
   };
@@ -851,14 +855,20 @@ export default function App() {
       return { ...next, tracks: syncDynamicTimelineTracks(next, dur) };
     });
 
+    // Immediately apply gain update in WebAudio for zero-latency audible slider/mute feedback
+    if (baseCfg && ('volume' in patch || 'muted' in patch || 'enabled' in patch)) {
+      const nextCfg = { ...baseCfg, ...patch };
+      const bgTrackOn = resolvedActiveProject.tracks.find((t) => t.id === 'bgMusic')?.enabled ?? true;
+      companionAudio.updateBgVolume(nextCfg.volume, nextCfg.muted, nextCfg.enabled && bgTrackOn);
+    }
+
     const needsReschedule =
       'loop' in patch ||
       'trimStart' in patch ||
       'trimEnd' in patch ||
       'fadeIn' in patch ||
       'fadeOut' in patch ||
-      'enabled' in patch ||
-      'muted' in patch;
+      'enabled' in patch;
     if (isPlaying && baseCfg && needsReschedule) {
       const nextCfg = { ...baseCfg, ...patch };
       startCompanionForTime(audioEngine.getCurrentAbsoluteTime(), {
