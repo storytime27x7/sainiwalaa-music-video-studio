@@ -14,8 +14,10 @@ import {
 import {
   encodeBuiltInMusicUrl,
   filterBuiltInTracks,
+  getCachedBuiltInTrackBlob,
   getCachedBuiltInTrackIds,
   sortBuiltInTracks,
+  type BuiltInAddProgressState,
   type BuiltInMusicTrack,
   type BuiltInSortMode,
   type MissingBuiltInMusicTrack,
@@ -30,8 +32,10 @@ interface BuiltInMusicLibraryPanelProps {
   addedTrackId?: string | null;
   /** True ONLY when the active BGM AudioBuffer is decoded and attached to CompanionAudioPlayer. */
   activeBgConnected?: boolean;
-  /** Optional live phase message (e.g., Downloading 3.2/8.6 MB, Decoding, Connecting). */
+  /** Optional live phase message (e.g., Loading first time 3.2/5.7 MB, Decoding, Connecting). */
   statusMessage?: string | null;
+  /** Track-scoped add progress state so one track's download never mislabels another track. */
+  addProgressState?: BuiltInAddProgressState | null;
   onRefresh: () => void;
   onAddToVideo?: (track: BuiltInMusicTrack) => Promise<void> | void;
   onUseAsMainSong?: (track: BuiltInMusicTrack) => Promise<void> | void;
@@ -40,6 +44,8 @@ interface BuiltInMusicLibraryPanelProps {
   stopPreviewSignal?: number;
   compact?: boolean;
   title?: string;
+  /** Optional custom button text when switching/replacing an active BGM track. */
+  addButtonLabel?: string;
 }
 
 type TrackAddState = {
@@ -55,6 +61,7 @@ export function BuiltInMusicLibraryPanel({
   addedTrackId = null,
   activeBgConnected = true,
   statusMessage = null,
+  addProgressState = null,
   onRefresh,
   onAddToVideo,
   onUseAsMainSong,
@@ -62,6 +69,7 @@ export function BuiltInMusicLibraryPanel({
   stopPreviewSignal = 0,
   compact = false,
   title = 'Built-in Music Library',
+  addButtonLabel = 'Add to Video',
 }: BuiltInMusicLibraryPanelProps) {
   const [searchQuery, setSearchQuery] = useState('');
   const [sortMode, setSortMode] = useState<BuiltInSortMode>('title-asc');
@@ -71,16 +79,27 @@ export function BuiltInMusicLibraryPanel({
   const [trackAddStates, setTrackAddStates] = useState<Record<string, TrackAddState>>({});
   const [cachedTrackIds, setCachedTrackIds] = useState<Set<string>>(() => new Set());
   const audioRef = useRef<HTMLAudioElement | null>(null);
+  const previewBlobUrlRef = useRef<string | null>(null);
+  const previewReqIdRef = useRef(0);
   const addAttemptRef = useRef<Record<string, number>>({});
   const latestAddTrackRef = useRef<string | null>(null);
   const inFlightClickRef = useRef<string | null>(null);
 
   const stopPreview = () => {
+    previewReqIdRef.current += 1;
     const audio = audioRef.current;
     if (audio) {
       audio.pause();
       audio.currentTime = 0;
       audioRef.current = null;
+    }
+    if (previewBlobUrlRef.current) {
+      try {
+        URL.revokeObjectURL(previewBlobUrlRef.current);
+      } catch {
+        // ignore
+      }
+      previewBlobUrlRef.current = null;
     }
     setActiveTrackId(null);
     setIsPreviewPlaying(false);
@@ -122,7 +141,7 @@ export function BuiltInMusicLibraryPanel({
     }
   }, [addedTrackId, activeBgConnected]);
 
-  const handlePlayTrack = (track: BuiltInMusicTrack) => {
+  const handlePlayTrack = async (track: BuiltInMusicTrack) => {
     if (activeTrackId === track.id && audioRef.current) {
       void audioRef.current.play().then(() => {
         setIsPreviewPlaying(true);
@@ -134,20 +153,26 @@ export function BuiltInMusicLibraryPanel({
     }
 
     stopPreview();
+    const reqId = previewReqIdRef.current;
     try {
-      const audio = new Audio(encodeBuiltInMusicUrl(track.filePath));
+      // Check in-memory File cache & Cache Storage first so previewing cached tracks makes 0 network GETs
+      const cachedBlob = await getCachedBuiltInTrackBlob(track);
+      if (reqId !== previewReqIdRef.current) return;
+      let srcUrl = encodeBuiltInMusicUrl(track.filePath);
+      if (cachedBlob) {
+        const blobUrl = URL.createObjectURL(cachedBlob);
+        previewBlobUrlRef.current = blobUrl;
+        srcUrl = blobUrl;
+      }
+      const audio = new Audio(srcUrl);
       audio.onended = () => {
         if (audioRef.current === audio) {
-          audioRef.current = null;
-          setActiveTrackId(null);
-          setIsPreviewPlaying(false);
+          stopPreview();
         }
       };
       audio.onerror = () => {
         if (audioRef.current === audio) {
-          audioRef.current = null;
-          setActiveTrackId(null);
-          setIsPreviewPlaying(false);
+          stopPreview();
         }
         onError?.(`Preview failed: "${track.filePath}" could not be played.`);
       };
@@ -156,14 +181,15 @@ export function BuiltInMusicLibraryPanel({
       setIsPreviewPlaying(true);
       void audio.play().catch(() => {
         if (audioRef.current === audio) {
-          audioRef.current = null;
-          setActiveTrackId(null);
-          setIsPreviewPlaying(false);
+          stopPreview();
         }
         onError?.(`Preview could not start for "${track.title}".`);
       });
     } catch {
-      onError?.(`Preview could not start for "${track.title}".`);
+      if (reqId === previewReqIdRef.current) {
+        stopPreview();
+        onError?.(`Preview could not start for "${track.title}".`);
+      }
     }
   };
 
@@ -253,6 +279,12 @@ export function BuiltInMusicLibraryPanel({
     setBusyMainSongId(track.id);
     try {
       await onUseAsMainSong(track);
+      setCachedTrackIds((prev) => {
+        if (prev.has(track.id)) return prev;
+        const next = new Set(prev);
+        next.add(track.id);
+        return next;
+      });
     } finally {
       setBusyMainSongId(null);
     }
@@ -413,9 +445,19 @@ export function BuiltInMusicLibraryPanel({
             const isMainBusy = busyMainSongId === track.id;
 
             const isTrackCached = cachedTrackIds.has(track.id);
+            const scopedPhase =
+              addProgressState && addProgressState.trackId === track.id
+                ? addProgressState.phase
+                : null;
             const isFirstTimeLoading =
               isTrackLoading &&
-              (!isTrackCached || Boolean(statusMessage && /first time/i.test(statusMessage)));
+              (scopedPhase === 'loading-first-time' || (!scopedPhase && !isTrackCached));
+            const isDecoding = isTrackLoading && scopedPhase === 'decoding';
+            const loadingLabel = isFirstTimeLoading
+              ? 'Loading first time'
+              : isDecoding
+                ? 'Decoding'
+                : 'Connecting...';
 
             return (
               <div
@@ -458,11 +500,15 @@ export function BuiltInMusicLibraryPanel({
                     ) : isTrackLoading ? (
                       <span className="inline-flex items-center gap-1 text-[10px] font-mono text-amber-300 shrink-0">
                         <Loader2 className="h-3 w-3 animate-spin" />
-                        {isFirstTimeLoading ? 'Loading first time' : 'Connecting...'}
+                        {loadingLabel}
                       </span>
                     ) : !isTrackFailed ? (
-                      <span className="text-[10px] font-mono text-slate-400 shrink-0">
-                        {isTrackCached ? 'Ready · Cached' : 'Ready'}
+                      <span
+                        className={`text-[10px] font-mono shrink-0 ${
+                          isTrackCached ? 'text-emerald-300/90' : 'text-slate-500'
+                        }`}
+                      >
+                        {isTrackCached ? 'Ready · Cached' : 'Not cached'}
                       </span>
                     ) : null}
                   </div>
@@ -535,7 +581,7 @@ export function BuiltInMusicLibraryPanel({
                       {isTrackLoading ? (
                         <>
                           <Loader2 className="h-3 w-3 shrink-0 animate-spin" />
-                          {isFirstTimeLoading ? 'Loading first time' : 'Adding...'}
+                          {isFirstTimeLoading ? 'Loading first time' : isDecoding ? 'Decoding' : 'Adding...'}
                         </>
                       ) : isAdded ? (
                         <>
@@ -548,7 +594,7 @@ export function BuiltInMusicLibraryPanel({
                           Failed — Retry
                         </>
                       ) : (
-                        'Add to Video'
+                        addButtonLabel
                       )}
                     </button>
                   )}

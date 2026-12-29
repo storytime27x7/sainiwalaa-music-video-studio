@@ -10,6 +10,7 @@ import {
   encodeBuiltInMusicUrl,
   fetchBuiltInTrackAsFile,
   filterBuiltInTracks,
+  getCachedBuiltInTrackBlob,
   isSafeBuiltInMusicPath,
   loadBuiltInMusicManifest,
   loadBuiltInTrackAsset,
@@ -49,6 +50,7 @@ import {
 } from '../src/utils/easing.ts';
 import {
   BGM_QUICK_VOLUME_PRESETS,
+  CompanionAudioPlayer,
   RECOMMENDED_MIX_VOLUMES,
   computeBgFadeGain,
   computeBgGainSchedule,
@@ -4963,8 +4965,12 @@ test('builtInMusicLibrary persistent Cache Storage: no repeat downloads, HEAD sk
     appSrc.includes("void deleteProjectMediaSlot(targetProjectId, 'bgMusic')"),
     'Built-in tracks must not duplicate MP3 bytes into IndexedDB',
   );
+  const builtInHandlerStart = appSrc.indexOf('const handleSelectBuiltInBgMusic =');
+  const builtInHandlerEnd = appSrc.indexOf('const handleRemoveBgMusic =', builtInHandlerStart);
+  assert.ok(builtInHandlerStart !== -1 && builtInHandlerEnd > builtInHandlerStart);
+  const builtInHandlerSrc = appSrc.slice(builtInHandlerStart, builtInHandlerEnd);
   assert.ok(
-    !appSrc.includes("saveProjectMedia(targetProjectId, 'bgMusic'"),
+    !builtInHandlerSrc.includes("saveProjectMedia("),
     'Built-in add handler must never write MP3 bytes to IndexedDB',
   );
 });
@@ -5109,4 +5115,376 @@ test('ALL 19 built-in tracks: zero HEAD probes, 1st-load cache write, repeat-add
   assert.ok(appSrc.includes('Loading first time:'), 'App must display honest Loading first time status');
   assert.ok(appSrc.includes('skipHeadProbes: true'), 'App must skip HEAD probes on built-in manifest load');
 });
+
+test('runtime fix: Basant, Campfire Song & DaDaDum cache-first preview, absolute-origin key fallback & unified connect pipeline', async () => {
+  clearBuiltInRuntimeCaches();
+
+  const createFakeCacheStorage = () => {
+    const buckets = new Map<string, Map<string, Response>>();
+    const storage: CacheStorageLike = {
+      async open(name: string) {
+        if (!buckets.has(name)) buckets.set(name, new Map());
+        const map = buckets.get(name)!;
+        return {
+          async match(req: RequestInfo | URL) {
+            const key = typeof req === 'string' ? req : req.toString();
+            const found = map.get(key);
+            return found ? found.clone() : undefined;
+          },
+          async put(req: RequestInfo | URL, res: Response) {
+            const key = typeof req === 'string' ? req : req.toString();
+            map.set(key, res.clone());
+          },
+          async delete(req: RequestInfo | URL) {
+            const key = typeof req === 'string' ? req : req.toString();
+            return map.delete(key);
+          },
+          async keys() {
+            return Array.from(map.keys()).map((k) => new Request(k.startsWith('http') ? k : `http://localhost:3000${k}`));
+          },
+          async add() {},
+          async addAll() {},
+          async matchAll() {
+            return [];
+          },
+        } as unknown as Cache;
+      },
+      async keys() {
+        return Array.from(buckets.keys());
+      },
+      async delete(name: string) {
+        return buckets.delete(name);
+      },
+    };
+    return { storage, buckets };
+  };
+
+  const { storage, buckets } = createFakeCacheStorage();
+  const manifestPath = path.resolve(process.cwd(), 'public/music/manifest.json');
+  const rawBytes = fs.readFileSync(manifestPath, 'utf8');
+  const getCounts = new Map<string, number>();
+
+  const diskFetch = async (url: string): Promise<Response> => {
+    if (url === '/music/manifest.json') {
+      return new Response(rawBytes, {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      });
+    }
+    getCounts.set(url, (getCounts.get(url) ?? 0) + 1);
+    const diskPath = path.resolve(process.cwd(), 'public', url.replace(/^\/+/, ''));
+    const buf = fs.readFileSync(diskPath);
+    return new Response(buf, {
+      status: 200,
+      headers: { 'content-type': 'audio/mpeg', 'content-length': String(buf.byteLength) },
+    });
+  };
+
+  const manifest = await loadBuiltInMusicManifest(diskFetch, storage, { skipHeadProbes: true });
+  const targetTitles = ['Basant', 'Campfire Song', 'DaDaDum'];
+
+  for (const title of targetTitles) {
+    const track = manifest.playable.find((t) => t.title === title);
+    assert.ok(track, `Track ${title} must exist in manifest`);
+    const diskPath = path.resolve(process.cwd(), 'public', track.filePath.replace(/^\/+/, ''));
+    const expectedSize = fs.statSync(diskPath).size;
+
+    // 1. Uncached: preview helper returns null with 0 network GETs
+    const beforeBlob = await getCachedBuiltInTrackBlob(track, storage);
+    assert.equal(beforeBlob, null, `${title} should not report cached blob before first load`);
+    assert.equal(getCounts.get(track.filePath) ?? 0, 0);
+
+    // 2. First Add: single network GET, exact disk size, persisted in Cache Storage
+    const first = await loadBuiltInTrackAsset(track, diskFetch, { cacheStorage: storage });
+    assert.equal(first.source, 'network');
+    assert.equal(first.file.size, expectedSize);
+    assert.equal(getCounts.get(track.filePath), 1);
+
+    // 3. Second Add (Cache Storage hit with injected diskFetch): 0 extra GETs
+    const second = await loadBuiltInTrackAsset(track, diskFetch, { cacheStorage: storage });
+    assert.equal(second.source, 'cache');
+    assert.equal(second.file.size, expectedSize);
+    assert.equal(getCounts.get(track.filePath), 1);
+
+    // 4. Remove/Re-add + Refresh simulation (memory cleared, Cache Storage intact): cache hit, 0 extra GETs
+    clearBuiltInFileCache();
+    const afterRefresh = await loadBuiltInTrackAsset(track, diskFetch, { cacheStorage: storage });
+    assert.equal(afterRefresh.source, 'cache');
+    assert.equal(afterRefresh.file.size, expectedSize);
+    assert.equal(getCounts.get(track.filePath), 1);
+
+    // 5. Cache-first preview blob returns exact MP3 bytes with 0 extra GETs
+    clearBuiltInFileCache();
+    const previewBlob = await getCachedBuiltInTrackBlob(track, storage);
+    assert.ok(previewBlob, `${title} preview blob must resolve from Cache Storage`);
+    assert.equal(previewBlob.size, expectedSize);
+    assert.equal(getCounts.get(track.filePath), 1);
+  }
+
+  // Absolute-origin Cache Storage key fallback (e.g., cached under https/http origin URL)
+  clearBuiltInRuntimeCaches();
+  const campfire = manifest.playable.find((t) => t.title === 'Campfire Song');
+  assert.ok(campfire);
+  const absStorage = createFakeCacheStorage();
+  const absCache = await absStorage.storage.open(BUILT_IN_MUSIC_CACHE_NAME);
+  const absUrl = `http://localhost:3000${encodeBuiltInMusicUrl(campfire.filePath)}`;
+  const campfireBytes = fs.readFileSync(path.resolve(process.cwd(), 'public', campfire.filePath.replace(/^\/+/, '')));
+  await absCache.put(
+    absUrl,
+    new Response(campfireBytes, {
+      status: 200,
+      headers: { 'content-type': 'audio/mpeg', 'content-length': String(campfireBytes.byteLength) },
+    }),
+  );
+
+  const origLocationDesc = Object.getOwnPropertyDescriptor(globalThis, 'location');
+  Object.defineProperty(globalThis, 'location', {
+    configurable: true,
+    value: { origin: 'http://localhost:3000' },
+  });
+  try {
+    let absFetchCalls = 0;
+    const failIfFetched = async (): Promise<Response> => {
+      absFetchCalls += 1;
+      throw new Error('Should hit absolute-origin cache entry without fetching');
+    };
+    const matched = await loadBuiltInTrackAsset(campfire, failIfFetched, { cacheStorage: absStorage.storage });
+    assert.equal(matched.source, 'cache');
+    assert.equal(matched.file.size, campfireBytes.byteLength);
+    assert.equal(absFetchCalls, 0);
+    const absBlob = await getCachedBuiltInTrackBlob(campfire, absStorage.storage);
+    assert.ok(absBlob);
+    assert.equal(absBlob.size, campfireBytes.byteLength);
+  } finally {
+    if (origLocationDesc) {
+      Object.defineProperty(globalThis, 'location', origLocationDesc);
+    } else {
+      delete (globalThis as Record<string, unknown>).location;
+    }
+  }
+  assert.ok(absStorage.buckets.get(BUILT_IN_MUSIC_CACHE_NAME)?.has(absUrl));
+
+  // Verify unified audio connect pipeline & honest track-scoped UI wiring
+  const libSrc = fs.readFileSync(path.resolve('src/utils/builtInMusicLibrary.ts'), 'utf8');
+  assert.ok(libSrc.includes('matchBuiltInCacheEntry'), 'Must match both relative and absolute-origin cache keys');
+  assert.ok(libSrc.includes('export async function getCachedBuiltInTrackBlob'), 'Must expose zero-network preview blob helper');
+
+  const appSrc = fs.readFileSync(path.resolve('src/App.tsx'), 'utf8');
+  const connectCallMatches = appSrc.match(/\bconnectDecodedBgBuffer\s*\(/g) ?? [];
+  assert.ok(appSrc.includes('const connectDecodedBgBuffer ='), 'connectDecodedBgBuffer helper must be defined');
+  assert.equal(connectCallMatches.length, 3, 'connectDecodedBgBuffer must be called by upload, local library, and built-in handlers');
+  assert.ok(appSrc.includes('bgmAddProgressState'), 'App must track per-track built-in add progress state');
+
+  const workflowSrc = fs.readFileSync(path.resolve('src/components/StudioWorkflow.tsx'), 'utf8');
+  assert.ok(workflowSrc.includes('bgmAddProgressState'), 'StudioWorkflow must forward bgmAddProgressState');
+
+  const quickBarSrc = fs.readFileSync(path.resolve('src/components/StudioQuickToolsBar.tsx'), 'utf8');
+  assert.ok(quickBarSrc.includes('addProgressState={bgmAddProgressState}'), 'StudioQuickToolsBar must pass addProgressState to BuiltInMusicLibraryPanel');
+
+  const libraryPageSrc = fs.readFileSync(path.resolve('src/components/MusicLibraryPage.tsx'), 'utf8');
+  assert.ok(libraryPageSrc.includes('addProgressState={bgmAddProgressState}'), 'MusicLibraryPage must pass addProgressState to BuiltInMusicLibraryPanel');
+
+  const panelSrc = fs.readFileSync(path.resolve('src/components/BuiltInMusicLibraryPanel.tsx'), 'utf8');
+  assert.ok(panelSrc.includes('Ready · Cached'), 'Panel must label cached tracks explicitly as Ready · Cached');
+  assert.ok(panelSrc.includes('Not cached'), 'Panel must label uncached tracks honestly as Not cached');
+  assert.ok(panelSrc.includes('Decoding'), 'Panel must display Decoding phase');
+  assert.ok(panelSrc.includes('Loading first time'), 'Panel must display Loading first time phase per track');
+  assert.ok(panelSrc.includes('getCachedBuiltInTrackBlob'), 'Preview player must read Cache Storage first');
+});
+
+test('BGM UX & audio engine fix: fade-preserving volume, safe crossfade switching, immediate remove, Hindi labels & single slider', () => {
+  // Fake WebAudio context capturing scheduled gain ramps and start/stop/disconnect calls
+  const createdSources: Array<{ started: boolean; stopped: boolean; disconnected: boolean }> = [];
+  const createdGains: Array<{
+    value: number;
+    ramps: Array<{ target: number; time: number }>;
+    canceled: number;
+    disconnected: boolean;
+  }> = [];
+  const fakeCtx = {
+    currentTime: 0,
+    destination: {},
+    createBufferSource() {
+      const s = {
+        buffer: null as AudioBuffer | null,
+        loop: false,
+        loopStart: 0,
+        loopEnd: 0,
+        started: false,
+        stopped: false,
+        disconnected: false,
+        connect() {},
+        start() {
+          s.started = true;
+        },
+        stop() {
+          s.stopped = true;
+        },
+        disconnect() {
+          s.disconnected = true;
+        },
+      };
+      createdSources.push(s);
+      return s as unknown as AudioBufferSourceNode;
+    },
+    createGain() {
+      const g = {
+        value: 1,
+        ramps: [] as Array<{ target: number; time: number }>,
+        canceled: 0,
+        disconnected: false,
+        gain: {
+          get value() {
+            return g.value;
+          },
+          set value(v: number) {
+            g.value = v;
+          },
+          setValueAtTime(v: number) {
+            g.value = v;
+          },
+          linearRampToValueAtTime(target: number, time: number) {
+            g.ramps.push({ target, time });
+            g.value = target;
+          },
+          setTargetAtTime(target: number, time: number) {
+            g.ramps.push({ target, time });
+            g.value = target;
+          },
+          cancelScheduledValues() {
+            g.canceled += 1;
+          },
+        },
+        connect() {},
+        disconnect() {
+          g.disconnected = true;
+        },
+      };
+      createdGains.push(g);
+      return g as unknown as GainNode;
+    },
+  } as unknown as AudioContext;
+
+  const makeBuf = (dur: number) => ({ duration: dur, sampleRate: 44100, numberOfChannels: 2 } as unknown as AudioBuffer);
+  const basantCfg = {
+    enabled: true,
+    fileName: 'Basant',
+    artist: 'Aditya Verma',
+    fileSize: 4994649,
+    mimeType: 'audio/mpeg',
+    duration: 124.8,
+    trimStart: 0,
+    trimEnd: 124.8,
+    volume: 0.3,
+    muted: false,
+    loop: true,
+    fadeIn: 2.0,
+    fadeOut: 3.0,
+    source: 'builtin' as const,
+    builtInTrackId: 'basant',
+  };
+
+  const player = new CompanionAudioPlayer();
+  player.attachContext(fakeCtx);
+  player.setBgBuffer(makeBuf(124.8));
+  assert.equal(player.isBgReady(), true);
+  player.startSynced({ timelineSec: 1.0, totalDurationSec: 30, bgConfig: basantCfg });
+  assert.equal(player.isBgActive(), true);
+  assert.equal(player.getRetiringBgCount(), 0);
+
+  // Changing volume mid-fade MUST reschedule remaining fade-in/out ramps rather than wiping them
+  const firstGain = createdGains[0];
+  firstGain.ramps = [];
+  (fakeCtx as unknown as { currentTime: number }).currentTime = 0.25;
+  player.updateBgVolume(0.5, false, true);
+  assert.ok(
+    firstGain.ramps.some((r) => Math.abs(r.target - 0.5) < 0.001),
+    'Mid-fade volume change must preserve and reschedule target peak gain',
+  );
+  assert.ok(
+    firstGain.ramps.some((r) => r.target === 0),
+    'Mid-fade volume change must preserve trailing fade-out to 0',
+  );
+
+  // Setting volume to 0% must NOT disconnect active source
+  player.updateBgVolume(0, false, true);
+  assert.equal(player.isBgActive(), true, '0% volume must keep active BGM source connected');
+
+  // Switching Basant -> DaDaDum during playback smoothly retires outgoing node (<=1 retiring node)
+  player.setBgBuffer(makeBuf(99.7), { crossfadeMs: 80 });
+  assert.equal(player.getRetiringBgCount(), 1);
+  player.startSynced({
+    timelineSec: 1.5,
+    totalDurationSec: 30,
+    bgConfig: { ...basantCfg, fileName: 'DaDaDum', artist: 'The Soundlings', duration: 99.7, builtInTrackId: 'dadadum' },
+    crossfadeInMs: 80,
+  });
+  assert.equal(player.isBgActive(), true);
+  assert.equal(player.getRetiringBgCount(), 1);
+
+  // Rapid third switch immediately stops prior retiring node so duplicates never stack
+  player.setBgBuffer(makeBuf(164.2), { crossfadeMs: 80 });
+  assert.equal(createdSources[0].stopped, true, 'Previous retiring source must be stopped immediately on rapid switch');
+  assert.equal(player.getRetiringBgCount(), 1);
+
+  // Remove BGM stops & disconnects active AND retiring nodes immediately
+  player.setBgBuffer(null);
+  assert.equal(player.isBgActive(), false);
+  assert.equal(player.isBgReady(), false);
+  assert.equal(player.getRetiringBgCount(), 0);
+  assert.equal(createdSources[1].stopped, true);
+
+  // Source assertions: always-visible Hindi-friendly panel, Change Music modal, no duplicate BGM volume slider
+  const barSrc = fs.readFileSync(path.resolve('src/components/StudioQuickToolsBar.tsx'), 'utf8');
+  for (const required of [
+    'always-visible-bgm-panel',
+    'बैकग्राउंड म्यूजिक',
+    'आवाज़ कम-ज्यादा करें',
+    'म्यूजिक बदलें',
+    'म्यूजिक हटाएँ',
+    'म्यूजिक चालू',
+    'म्यूजिक म्यूट',
+    'BGM ACTIVE ✓',
+    'No BGM Added',
+    'Loading First Time',
+    'Decoding',
+    'Connecting',
+    'Failed — Retry',
+    'Select & Replace',
+    'role="dialog"',
+    'loadCategorizedMedia',
+  ]) {
+    assert.ok(barSrc.includes(required), `StudioQuickToolsBar missing required UX element: ${required}`);
+  }
+  const bgmSliderCount = (barSrc.match(/aria-label="Background Music Volume"/g) ?? []).length;
+  assert.equal(bgmSliderCount, 1, 'Must keep exactly one synchronized BGM volume slider (no confusing duplicates)');
+
+  // Verify App.tsx hydration guard, artist field & crossfade switch wiring
+  const appSrc = fs.readFileSync(path.resolve('src/App.tsx'), 'utf8');
+  assert.ok(appSrc.includes("savedBgCfg?.source !== 'builtin'"), 'Saved built-in track must not be overridden by stale IndexedDB blob');
+  assert.ok(appSrc.includes('crossfadeMs: 80'), 'Live track switching must crossfade safely');
+  assert.ok(appSrc.includes('artist: track.artist'), 'Built-in track artist must be preserved on BgMusicConfig');
+  assert.ok(appSrc.includes('bgmAddError'), 'App must pass bgmAddError so panel shows Failed — Retry');
+
+  // Verify BgMusicConfig includes optional artist
+  const typesSrc = fs.readFileSync(path.resolve('src/types/studio.ts'), 'utf8');
+  assert.ok(typesSrc.includes('artist?: string;'));
+
+  // Verify workflow & panel props
+  const workflowSrc = fs.readFileSync(path.resolve('src/components/StudioWorkflow.tsx'), 'utf8');
+  assert.ok(workflowSrc.includes('bgmAddError={bgmAddError}'));
+  const libPanelSrc = fs.readFileSync(path.resolve('src/components/BuiltInMusicLibraryPanel.tsx'), 'utf8');
+  assert.ok(libPanelSrc.includes('addButtonLabel'));
+
+  // Verify normalization preserves artist & clears on removal
+  const proj = createNewProject('BGM UX Test');
+  const withBg = normalizeProject({ ...proj, bgMusicConfig: basantCfg });
+  assert.equal(withBg.bgMusicConfig?.artist, 'Aditya Verma');
+  assert.equal(withBg.bgMusicConfig?.volume, 0.3);
+  const removed = normalizeProject({ ...withBg, bgMusicConfig: null });
+  assert.equal(removed.bgMusicConfig, undefined);
+});
+
+
+
 

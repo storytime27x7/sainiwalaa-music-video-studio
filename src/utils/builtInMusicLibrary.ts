@@ -41,6 +41,17 @@ export type BuiltInAddPhase =
   | 'added'
   | 'failed';
 
+export type BuiltInUiAddPhase =
+  | 'idle'
+  | 'loading-first-time'
+  | 'decoding'
+  | 'connecting';
+
+export interface BuiltInAddProgressState {
+  trackId: string | null;
+  phase: BuiltInUiAddPhase;
+}
+
 export type BuiltInAssetSource = 'memory' | 'cache' | 'network';
 
 export interface BuiltInTrackAssetResult {
@@ -185,6 +196,30 @@ async function syncManifestCacheVersion(
   }
 }
 
+async function matchBuiltInCacheEntry(
+  cache: Cache,
+  filePath: string,
+): Promise<Response | undefined> {
+  const cacheKey = encodeBuiltInMusicUrl(filePath);
+  const directHit = await cache.match(cacheKey);
+  if (directHit) return directHit;
+  if (
+    typeof globalThis !== 'undefined' &&
+    'location' in globalThis &&
+    globalThis.location &&
+    typeof globalThis.location.origin === 'string' &&
+    globalThis.location.origin.startsWith('http')
+  ) {
+    try {
+      const absoluteKey = new URL(cacheKey, globalThis.location.origin).href;
+      return await cache.match(absoluteKey);
+    } catch {
+      return undefined;
+    }
+  }
+  return undefined;
+}
+
 export async function isBuiltInTrackCached(
   track: BuiltInMusicTrack,
   fetchFn: FetchLike = fetch,
@@ -196,11 +231,37 @@ export async function isBuiltInTrackCached(
   const cache = await openBuiltInCache(storage);
   if (!cache) return false;
   try {
-    const hit = await cache.match(encodeBuiltInMusicUrl(track.filePath));
+    const hit = await matchBuiltInCacheEntry(cache, track.filePath);
     return Boolean(hit && isPlausibleAudioResponse(hit));
   } catch {
     return false;
   }
+}
+
+/**
+ * Returns the cached Blob for a built-in track from memory or persistent Cache Storage
+ * with ZERO network requests. Used for instant cache-first preview playback.
+ */
+export async function getCachedBuiltInTrackBlob(
+  track: BuiltInMusicTrack,
+  explicitStorage?: CacheStorageLike | null,
+): Promise<Blob | null> {
+  if (!isSafeBuiltInMusicPath(track.filePath)) return null;
+  const memFile = builtInFileCache.get(track.filePath);
+  if (memFile && memFile.size > 0) return memFile;
+  const storage = getDefaultCacheStorage(fetch, explicitStorage);
+  const cache = await openBuiltInCache(storage);
+  if (!cache) return null;
+  try {
+    const hit = await matchBuiltInCacheEntry(cache, track.filePath);
+    if (hit && isPlausibleAudioResponse(hit)) {
+      const blob = await hit.blob();
+      if (blob.size > 0) return blob;
+    }
+  } catch {
+    // Fall back gracefully to streaming URL
+  }
+  return null;
 }
 
 /**
@@ -223,7 +284,7 @@ export async function getCachedBuiltInTrackIds(
       }
       if (!cache) return;
       try {
-        const hit = await cache.match(encodeBuiltInMusicUrl(track.filePath));
+        const hit = await matchBuiltInCacheEntry(cache, track.filePath);
         if (hit && isPlausibleAudioResponse(hit)) {
           cachedIds.add(track.id);
         }
@@ -784,7 +845,7 @@ export async function loadBuiltInTrackAsset(
 
   if (persistentCache) {
     try {
-      const cachedRes = await persistentCache.match(cacheKey);
+      const cachedRes = await matchBuiltInCacheEntry(persistentCache, track.filePath);
       if (cachedRes && isPlausibleAudioResponse(cachedRes)) {
         const blob = await cachedRes.blob();
         if (blob.size > 0) {

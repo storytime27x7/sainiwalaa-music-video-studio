@@ -1506,6 +1506,18 @@ export class CompanionAudioPlayer {
   private sfxBuffer: AudioBuffer | null = null;
   private bgSource: AudioBufferSourceNode | null = null;
   private bgGain: GainNode | null = null;
+  private retiringBgNodes: Array<{
+    src: AudioBufferSourceNode;
+    gain: GainNode;
+    timer: ReturnType<typeof setTimeout> | null;
+  }> = [];
+  private bgFadeContext: {
+    timelineStartSec: number;
+    ctxStartTime: number;
+    effectiveFadeTotal: number;
+    fadeIn: number;
+    fadeOut: number;
+  } | null = null;
   private sfxSource: AudioBufferSourceNode | null = null;
   private sfxGain: GainNode | null = null;
 
@@ -1513,8 +1525,19 @@ export class CompanionAudioPlayer {
     this.ctx = ctx;
   }
 
-  setBgBuffer(buffer: AudioBuffer | null) {
-    this.stopBg();
+  /**
+   * Swaps or clears the active BGM AudioBuffer.
+   * When `crossfadeMs > 0` and a BGM source is actively playing, smoothly fades out
+   * the outgoing track over a short window while guaranteeing zero lingering duplicate nodes.
+   * Passing `null` or omitting `crossfadeMs` stops and disconnects immediately.
+   */
+  setBgBuffer(buffer: AudioBuffer | null, options?: { crossfadeMs?: number }) {
+    const crossfadeMs = buffer && options?.crossfadeMs ? Math.max(0, Math.min(250, options.crossfadeMs)) : 0;
+    if (crossfadeMs > 0 && this.bgSource && this.bgGain && this.ctx) {
+      this.retireActiveBgSmoothly(crossfadeMs);
+    } else {
+      this.stopBg();
+    }
     this.bgBuffer = buffer;
   }
 
@@ -1535,6 +1558,10 @@ export class CompanionAudioPlayer {
     return Boolean(this.bgSource && this.bgGain);
   }
 
+  getRetiringBgCount(): number {
+    return this.retiringBgNodes.length;
+  }
+
   getBgBufferDuration(): number {
     return this.bgBuffer && Number.isFinite(this.bgBuffer.duration) ? this.bgBuffer.duration : 0;
   }
@@ -1543,17 +1570,66 @@ export class CompanionAudioPlayer {
     return this.sfxBuffer;
   }
 
+  /**
+   * Updates BGM volume/mute/enabled immediately without restarting playback
+   * and without canceling an active fade-in or fade-out envelope.
+   */
   updateBgVolume(volume: number, muted: boolean, enabled: boolean) {
     if (!this.bgGain || !this.ctx) return;
     const now = this.ctx.currentTime;
     const safeVol = Number.isFinite(volume) ? volume : 0;
-    const target = enabled && !muted ? Math.max(0, Math.min(1.5, safeVol)) : 0;
+    const targetVol = enabled && !muted ? Math.max(0, Math.min(1.5, safeVol)) : 0;
+    const fadeCtx = this.bgFadeContext;
+
     try {
       this.bgGain.gain.cancelScheduledValues(now);
     } catch {
       // ignore
     }
-    this.bgGain.gain.setTargetAtTime(target, now, 0.03);
+
+    if (fadeCtx && fadeCtx.effectiveFadeTotal > 0 && (fadeCtx.fadeIn > 0 || fadeCtx.fadeOut > 0)) {
+      const elapsed = Math.max(0, now - fadeCtx.ctxStartTime);
+      const currentTimelineSec = Math.min(
+        fadeCtx.effectiveFadeTotal,
+        fadeCtx.timelineStartSec + elapsed,
+      );
+      const currentGain = computeBgFadeGain(
+        currentTimelineSec,
+        fadeCtx.effectiveFadeTotal,
+        fadeCtx.fadeIn,
+        fadeCtx.fadeOut,
+        targetVol,
+      );
+      const rampSec = 0.025;
+      try {
+        this.bgGain.gain.setValueAtTime(this.bgGain.gain.value, now);
+        this.bgGain.gain.linearRampToValueAtTime(currentGain, now + rampSec);
+      } catch {
+        this.bgGain.gain.setTargetAtTime(currentGain, now, 0.02);
+      }
+      const resumeTimelineSec = Math.min(
+        fadeCtx.effectiveFadeTotal,
+        currentTimelineSec + rampSec,
+      );
+      const schedule = computeBgGainSchedule(
+        resumeTimelineSec,
+        fadeCtx.effectiveFadeTotal,
+        fadeCtx.fadeIn,
+        fadeCtx.fadeOut,
+        targetVol,
+      );
+      for (let s = 1; s < schedule.length; s++) {
+        const offsetFromNow = Math.max(rampSec + 0.005, schedule[s].timeSec - currentTimelineSec);
+        try {
+          this.bgGain.gain.linearRampToValueAtTime(schedule[s].gain, now + offsetFromNow);
+        } catch {
+          // ignore scheduling edge case
+        }
+      }
+      return;
+    }
+
+    this.bgGain.gain.setTargetAtTime(targetVol, now, 0.03);
   }
 
   updateSfxVolume(volume: number, muted: boolean, enabled: boolean) {
@@ -1573,8 +1649,15 @@ export class CompanionAudioPlayer {
     totalDurationSec: number;
     bgConfig?: BgMusicConfig | null;
     sfxConfig?: SfxConfig | null;
+    crossfadeInMs?: number;
   }) {
-    this.stopAll();
+    const keepRetiring = Boolean(params.crossfadeInMs && params.crossfadeInMs > 0);
+    if (keepRetiring) {
+      this.stopBgActiveOnly();
+      this.stopSfx();
+    } else {
+      this.stopAll();
+    }
     const ctx = this.ctx;
     if (!ctx) return;
     const { timelineSec, totalDurationSec, bgConfig, sfxConfig } = params;
@@ -1611,9 +1694,15 @@ export class CompanionAudioPlayer {
           fadeOut,
           targetVol,
         );
-        gain.gain.setValueAtTime(schedule[0].gain, now);
+        const crossfadeInSec = params.crossfadeInMs ? Math.max(0, Math.min(0.25, params.crossfadeInMs / 1000)) : 0;
+        if (crossfadeInSec > 0 && schedule[0].gain > 0) {
+          gain.gain.setValueAtTime(0, now);
+          gain.gain.linearRampToValueAtTime(schedule[0].gain, now + crossfadeInSec);
+        } else {
+          gain.gain.setValueAtTime(schedule[0].gain, now);
+        }
         for (let s = 1; s < schedule.length; s++) {
-          const offsetSec = Math.max(0, schedule[s].timeSec - timelineSec);
+          const offsetSec = Math.max(crossfadeInSec + 0.005, schedule[s].timeSec - timelineSec);
           gain.gain.linearRampToValueAtTime(schedule[s].gain, now + offsetSec);
         }
         const remaining = Math.max(0, totalDurationSec - timelineSec);
@@ -1625,6 +1714,13 @@ export class CompanionAudioPlayer {
           src.start(now, trimStart + offsetInClip, playDur);
           this.bgSource = src;
           this.bgGain = gain;
+          this.bgFadeContext = {
+            timelineStartSec: timelineSec,
+            ctxStartTime: now,
+            effectiveFadeTotal,
+            fadeIn,
+            fadeOut,
+          };
         } catch {
           try {
             src.disconnect();
@@ -1663,7 +1759,90 @@ export class CompanionAudioPlayer {
     }
   }
 
-  private stopBg() {
+  private retireActiveBgSmoothly(crossfadeMs: number) {
+    // Immediately clean up any previously retiring nodes so duplicates can never accumulate
+    this.clearRetiringBgNodes();
+    const src = this.bgSource;
+    const gain = this.bgGain;
+    const ctx = this.ctx;
+    this.bgSource = null;
+    this.bgGain = null;
+    this.bgFadeContext = null;
+    if (!src || !gain || !ctx) {
+      if (src) {
+        try {
+          src.stop();
+          src.disconnect();
+        } catch {
+          // ignore
+        }
+      }
+      if (gain) {
+        try {
+          gain.disconnect();
+        } catch {
+          // ignore
+        }
+      }
+      return;
+    }
+
+    const fadeSec = Math.max(0.02, crossfadeMs / 1000);
+    const now = ctx.currentTime;
+    try {
+      gain.gain.cancelScheduledValues(now);
+      gain.gain.setValueAtTime(gain.gain.value, now);
+      gain.gain.linearRampToValueAtTime(0, now + fadeSec);
+    } catch {
+      // ignore
+    }
+
+    const entry: {
+      src: AudioBufferSourceNode;
+      gain: GainNode;
+      timer: ReturnType<typeof setTimeout> | null;
+    } = { src, gain, timer: null };
+
+    entry.timer = setTimeout(() => {
+      try {
+        src.stop();
+        src.disconnect();
+      } catch {
+        // ignore
+      }
+      try {
+        gain.disconnect();
+      } catch {
+        // ignore
+      }
+      this.retiringBgNodes = this.retiringBgNodes.filter((n) => n !== entry);
+    }, Math.ceil(crossfadeMs) + 35);
+
+    this.retiringBgNodes.push(entry);
+  }
+
+  private clearRetiringBgNodes() {
+    for (const node of this.retiringBgNodes) {
+      if (node.timer !== null) {
+        clearTimeout(node.timer);
+      }
+      try {
+        node.src.stop();
+        node.src.disconnect();
+      } catch {
+        // ignore
+      }
+      try {
+        node.gain.disconnect();
+      } catch {
+        // ignore
+      }
+    }
+    this.retiringBgNodes = [];
+  }
+
+  private stopBgActiveOnly() {
+    this.bgFadeContext = null;
     if (this.bgSource) {
       try {
         this.bgSource.stop();
@@ -1681,6 +1860,11 @@ export class CompanionAudioPlayer {
       }
       this.bgGain = null;
     }
+  }
+
+  private stopBg() {
+    this.clearRetiringBgNodes();
+    this.stopBgActiveOnly();
   }
 
   private stopSfx() {

@@ -1024,6 +1024,7 @@ export type TrackId =
 export interface BgMusicConfig {
   enabled: boolean;
   fileName: string;
+  artist?: string;
   fileSize: number;
   mimeType: string;
   duration: number;

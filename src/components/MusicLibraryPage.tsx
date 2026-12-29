@@ -41,6 +41,7 @@ import { formatTime } from '../utils/srt';
 import {
   fetchBuiltInTrackAsFile,
   loadBuiltInMusicManifest,
+  type BuiltInAddProgressState,
   type BuiltInMusicTrack,
   type MissingBuiltInMusicTrack,
 } from '../utils/builtInMusicLibrary';
@@ -54,6 +55,7 @@ interface MusicLibraryPageProps {
   activeBgBuiltInTrackId?: string | null;
   isBgConnected?: boolean;
   bgmAddStatusMessage?: string | null;
+  bgmAddProgressState?: BuiltInAddProgressState | null;
 }
 
 async function measureAudioDuration(file: File): Promise<number> {
@@ -78,6 +80,7 @@ export function MusicLibraryPage({
   activeBgBuiltInTrackId = null,
   isBgConnected = false,
   bgmAddStatusMessage = null,
+  bgmAddProgressState = null,
 }: MusicLibraryPageProps) {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const audioPlayerRef = useRef<HTMLAudioElement | null>(null);
@@ -323,6 +326,7 @@ export function MusicLibraryPage({
         addedTrackId={activeBgBuiltInTrackId}
         activeBgConnected={isBgConnected}
         statusMessage={bgmAddStatusMessage}
+        addProgressState={bgmAddProgressState}
         onRefresh={() => void refreshBuiltInLibrary(true)}
         onAddToVideo={
           onAddBuiltInAsBgMusic

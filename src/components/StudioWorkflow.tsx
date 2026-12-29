@@ -49,7 +49,7 @@ import { PreviewStage } from './PreviewStage';
 import { ShortFormDurationBar } from './ShortFormDurationBar';
 import { SlideTemplateEditor } from './SlideTemplateEditor';
 import { StudioQuickToolsBar } from './StudioQuickToolsBar';
-import type { BuiltInMusicTrack } from '../utils/builtInMusicLibrary';
+import type { BuiltInAddProgressState, BuiltInMusicTrack } from '../utils/builtInMusicLibrary';
 import { TimelinePanel } from './TimelinePanel';
 import { VideoDesignerPanel, type DesignSection } from './VideoDesignerPanel';
 import { MusicBundlePage } from './MusicBundlePage';
@@ -111,6 +111,8 @@ interface StudioWorkflowProps {
     recordUndo?: boolean,
   ) => void;
   bgmAddStatusMessage?: string | null;
+  bgmAddProgressState?: BuiltInAddProgressState | null;
+  bgmAddError?: string | null;
   onOpenSavedProjects?: () => void;
   onSendBundleToStudio?: (payload: {
     audioFile: File;
@@ -169,6 +171,8 @@ export function StudioWorkflow({
   onUpdateCartoonDance,
   onUpdateVideoEffectPresets,
   bgmAddStatusMessage = null,
+  bgmAddProgressState = null,
+  bgmAddError = null,
   onOpenSavedProjects,
   onSendBundleToStudio,
 }: StudioWorkflowProps) {
@@ -698,6 +702,8 @@ export function StudioWorkflow({
                     onUpdateCartoonDance={onUpdateCartoonDance}
                     onUpdateVideoEffectPresets={onUpdateVideoEffectPresets}
                     bgmAddStatusMessage={bgmAddStatusMessage}
+                    bgmAddProgressState={bgmAddProgressState}
+                    bgmAddError={bgmAddError}
                   />
                 )}
             </div>
@@ -886,6 +892,8 @@ export function StudioWorkflow({
                 onUpdateCartoonDance={onUpdateCartoonDance}
                 onUpdateVideoEffectPresets={onUpdateVideoEffectPresets}
                 bgmAddStatusMessage={bgmAddStatusMessage}
+                bgmAddProgressState={bgmAddProgressState}
+                bgmAddError={bgmAddError}
               />
             )}
 
