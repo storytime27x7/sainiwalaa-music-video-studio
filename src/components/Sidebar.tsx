@@ -7,6 +7,7 @@ import {
   FolderKanban,
   HardDrive,
   HelpCircle,
+  ImagePlus,
   Instagram,
   LayoutGrid,
   Library,
@@ -87,6 +88,7 @@ const EXPLORE_TOOL_ITEMS: Array<{
   { id: 'shayari', label: 'Shayari Reel', icon: Type },
   { id: 'instagram-templates', label: 'IG 2026 Reels', icon: Sparkles },
   { id: 'hot-templates', label: 'Hot Templates', icon: Flame },
+  { id: 'product-post', label: 'Product Post Studio', icon: ImagePlus },
   { id: 'instagram', label: 'Instagram Reels', icon: Instagram },
 ];
 

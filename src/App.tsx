@@ -11,6 +11,10 @@ import { MobileBottomNav } from './components/MobileBottomNav';
 import { MusicBundlePage } from './components/MusicBundlePage';
 import { MusicLibraryPage } from './components/MusicLibraryPage';
 import { PrivacyPolicyPage } from './components/PrivacyPolicyPage';
+import {
+  ProductPostStudioPage,
+  type ProductPostMusicReelPayload,
+} from './components/ProductPostStudioPage';
 import { ProjectsPage } from './components/ProjectsPage';
 import { SettingsPage } from './components/SettingsPage';
 import { ShayariReelCreatorPage } from './components/ShayariReelCreatorPage';
@@ -1629,6 +1633,49 @@ export default function App() {
     navigateToPage('affiliate', created.id);
   };
 
+  const handleCreateMusicReelFromProductPost = useCallback(
+    async (payload: ProductPostMusicReelPayload) => {
+      audioEngine.clear();
+      setHasAudioBuffer(false);
+      setIsPlaying(false);
+      setCurrentAbsoluteTime(0);
+
+      const base = createNewProject(payload.title || `Product Reel ${projects.length + 1}`);
+      const imageUrl = URL.createObjectURL(payload.imageFile);
+      hydratedBlobUrlsRef.current.push(imageUrl);
+
+      const created: StudioProject = {
+        ...base,
+        format: payload.format,
+        background: {
+          ...base.background,
+          mode: 'image',
+          imageUrl,
+          imageName: payload.imageFile.name,
+          fit: 'contain',
+          dimOverlay: 0,
+        },
+        textOverlay: {
+          ...base.textOverlay,
+          title: '',
+          artist: '',
+          album: '',
+          subtitle: '',
+        },
+        aiMetadata: payload.aiMetadata,
+      };
+
+      if (settings.autoSaveLocal) {
+        await saveProjectMedia(created.id, 'bgImage', payload.imageFile, payload.imageFile.name);
+      }
+
+      setProjects((prev) => [created, ...prev]);
+      setActiveId(created.id);
+      navigateToPage('studio', created.id);
+    },
+    [audioEngine, navigateToPage, projects.length, settings.autoSaveLocal],
+  );
+
   const handleExportLifecycleChange = useCallback(
     (status: ExportLifecycleStatus, message?: string) => {
       setExportLifecycle(status);
@@ -2025,6 +2072,10 @@ export default function App() {
               onUpdateCartoonDance={handleUpdateCartoonDance}
               onUpdateVideoEffectPresets={handleUpdateVideoEffectPresets}
             />
+          )}
+
+          {activePage === 'product-post' && (
+            <ProductPostStudioPage onCreateMusicReel={handleCreateMusicReelFromProductPost} />
           )}
 
           {activePage === 'instagram' && (

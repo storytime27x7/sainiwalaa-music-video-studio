@@ -6,6 +6,7 @@ export type PageId =
   | 'studio'
   | 'shayari'
   | 'affiliate'
+  | 'product-post'
   | 'projects'
   | 'templates'
   | 'instagram-templates'

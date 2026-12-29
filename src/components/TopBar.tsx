@@ -26,6 +26,7 @@ const PAGE_TITLES: Record<PageId, string> = {
   studio: 'Song Create',
   shayari: 'Shayari Reel',
   affiliate: 'Affiliate Video',
+  'product-post': 'Product Post Studio',
   projects: 'Saved Projects',
   templates: 'Video Templates',
   'instagram-templates': 'Instagram Reels 2026',

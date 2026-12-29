@@ -28,6 +28,16 @@ import {
   toApprovedYouTubeAiMetadata,
 } from '../src/utils/aiAffiliateAssistant.ts';
 import {
+  MAX_PRODUCT_POST_PHOTOS,
+  PRODUCT_POST_CANVAS_SIZE,
+  PRODUCT_POST_TEMPLATES,
+  buildProductPostSeoDraft,
+  computeProductPricing,
+  toProductPostAiMetadata,
+  type ProductMarketplace,
+  type ProductPostInput,
+} from '../src/utils/productPostDesigner.ts';
+import {
   sanitizeHashtags,
   sanitizeMultilineText,
   sanitizeTags,
@@ -5484,6 +5494,140 @@ test('BGM UX & audio engine fix: fade-preserving volume, safe crossfade switchin
   const removed = normalizeProject({ ...withBg, bgMusicConfig: null });
   assert.equal(removed.bgMusicConfig, undefined);
 });
+
+test('Product Post Studio: 1080x1080 templates, verified discount math, grounded SEO, route & Music Reel handoff', () => {
+  // 1. Canvas & template invariants
+  assert.equal(PRODUCT_POST_CANVAS_SIZE, 1080);
+  assert.equal(MAX_PRODUCT_POST_PHOTOS, 4);
+  assert.equal(PRODUCT_POST_TEMPLATES.length, 6);
+  const uniqueIds = new Set(PRODUCT_POST_TEMPLATES.map((t) => t.id));
+  assert.equal(uniqueIds.size, 6, 'All 6 templates must have unique IDs');
+
+  // 2. Pricing, discount & savings math (strictly verified, never invented)
+  const valid = computeProductPricing('₹999', '₹1,999');
+  assert.equal(valid.hasValidDiscount, true);
+  assert.equal(valid.discountLabel, '50% OFF');
+  assert.equal(valid.formattedSavings, '₹1,000');
+  assert.equal(valid.warning, null);
+
+  const equal = computeProductPricing('999', '999');
+  assert.equal(equal.hasValidDiscount, false);
+  assert.equal(equal.discountLabel, null);
+  assert.ok(equal.warning);
+
+  const inverted = computeProductPricing('1499', '999');
+  assert.equal(inverted.hasValidDiscount, false);
+  assert.equal(inverted.discountLabel, null);
+  assert.ok(inverted.warning);
+
+  const missingMrp = computeProductPricing('499', '');
+  assert.equal(missingMrp.hasValidDiscount, false);
+  assert.equal(missingMrp.formattedOffer, '₹499');
+  assert.equal(missingMrp.formattedMrp, null);
+  assert.equal(missingMrp.discountLabel, null);
+  assert.equal(missingMrp.formattedSavings, null);
+
+  const missingBoth = computeProductPricing('', '');
+  assert.equal(missingBoth.formattedOffer, null);
+  assert.equal(missingBoth.formattedMrp, null);
+  assert.equal(missingBoth.discountLabel, null);
+
+  // 3. Grounded SEO across Amazon, Flipkart & Meesho with 0..4 photos
+  const marketplaces: ProductMarketplace[] = ['Amazon', 'Flipkart', 'Meesho'];
+  for (const [idx, marketplace] of marketplaces.entries()) {
+    const sparseInput: ProductPostInput = {
+      productName: '',
+      marketplace,
+      mrp: '',
+      offerPrice: '',
+      productUrl: 'http://insecure.example.com/item',
+      highlights: '',
+      ctaText: '',
+      includeBranding: false,
+      includeDisclosure: true,
+      templateId: PRODUCT_POST_TEMPLATES[idx].id,
+    };
+    const sparse = buildProductPostSeoDraft(sparseInput, 0);
+    assert.ok(sparse.title.includes(marketplace));
+    assert.ok(!sparse.description.includes('OFF'), 'Must not invent discount when MRP/offer missing');
+    assert.ok(!sparse.description.includes('http://insecure.example.com'), 'Must omit non-https URLs');
+    assert.ok(sparse.description.includes('#ad'));
+    assert.ok(sparse.confirmations.length >= 4);
+
+    const richInput: ProductPostInput = {
+      productName: 'Cotton Printed Kurta Set',
+      marketplace,
+      mrp: '1999',
+      offerPrice: '799',
+      productUrl: 'https://example.com/product/kurta',
+      highlights: 'Soft breathable cotton\nIncludes matching dupatta',
+      ctaText: 'BUY NOW',
+      includeBranding: true,
+      includeDisclosure: true,
+      templateId: PRODUCT_POST_TEMPLATES[idx + 3].id,
+    };
+    const rich = buildProductPostSeoDraft(richInput, idx + 1);
+    assert.ok(rich.title.includes('Cotton Printed Kurta Set'));
+    assert.ok(rich.title.includes('60% OFF'));
+    assert.ok(rich.description.includes('₹1,200'));
+    assert.ok(rich.description.includes('https://example.com/product/kurta'));
+    assert.ok(rich.description.includes('Soft breathable cotton'));
+    assert.ok(rich.hashtags.includes('#SAINIWALAA'));
+    assert.ok(rich.hashtags.includes('#ad'));
+    assert.ok(rich.communityPostText.includes(marketplace));
+
+    // Verify mapping into existing Studio AiMetadataDraft for YouTube Upload reuse
+    const aiMeta = toProductPostAiMetadata(rich, richInput);
+    assert.equal(aiMeta.youtubeTitle, rich.title);
+    assert.equal(aiMeta.youtubeDescription, rich.description);
+    assert.equal(aiMeta.source, 'local-analyzer');
+    assert.ok(aiMeta.youtubeTagsInput.includes('SAINIWALAA'));
+    assert.ok(aiMeta.hashtagsInput.includes('#ad'));
+  }
+
+  // 4. Route & navigation registration
+  assert.equal(resolvePageFromLocation('/product-post'), 'product-post');
+  assert.equal(resolvePageFromLocation('/', '', '?page=product-post'), 'product-post');
+  assert.equal(resolvePageFromLocation('/', '#/product-post'), 'product-post');
+  assert.equal(getUrlPathForPage('product-post'), '/?page=product-post');
+
+  // 5. Explore Tools separation (kept separate from Affiliate Video & Song Create)
+  const sidebarSrc = fs.readFileSync(path.resolve('src/components/Sidebar.tsx'), 'utf8');
+  assert.ok(
+    sidebarSrc.includes("{ id: 'product-post', label: 'Product Post Studio', icon: ImagePlus }"),
+    'Product Post Studio must be listed in Explore Tools',
+  );
+  const topBarSrc = fs.readFileSync(path.resolve('src/components/TopBar.tsx'), 'utf8');
+  assert.ok(topBarSrc.includes("'product-post': 'Product Post Studio'"));
+
+  // 6. Existing Studio Music Reel reuse & real product pixel preservation
+  const appSrc = fs.readFileSync(path.resolve('src/App.tsx'), 'utf8');
+  assert.ok(appSrc.includes("activePage === 'product-post'"));
+  assert.ok(appSrc.includes('handleCreateMusicReelFromProductPost'));
+  assert.ok(appSrc.includes("saveProjectMedia(created.id, 'bgImage', payload.imageFile, payload.imageFile.name)"));
+  assert.ok(appSrc.includes("fit: 'contain'"));
+  assert.ok(appSrc.includes('dimOverlay: 0'));
+  assert.ok(appSrc.includes('aiMetadata: payload.aiMetadata'));
+
+  const pageSrc = fs.readFileSync(path.resolve('src/components/ProductPostStudioPage.tsx'), 'utf8');
+  for (const required of [
+    'Download PNG',
+    'Download JPG',
+    'Create Music Reel',
+    'validateImageFile',
+    'renderProductPostCanvas',
+    'manual',
+  ]) {
+    assert.ok(pageSrc.includes(required), `ProductPostStudioPage missing required element: ${required}`);
+  }
+
+  const designerSrc = fs.readFileSync(path.resolve('src/utils/productPostDesigner.ts'), 'utf8');
+  assert.ok(
+    designerSrc.includes('Math.min(innerW / natW, innerH / natH)'),
+    'Canvas renderer must use contain-fit scaling to preserve uploaded product appearance',
+  );
+});
+
 
 
 
